@@ -283,3 +283,9 @@ def test_non_looping_anim_ends_on_its_final_key_pose(rendered):
     # La dernière image rendue montre bien la pose finale : torse plié au maximum (sommet le plus bas).
     tops = [np.flatnonzero((alpha(out, "corps", 0, f) > 0).any(axis=1))[0] for f in range(5)]
     assert tops[-1] == max(tops)
+
+
+def test_equipment_depth_fits_in_8_bits():
+    """Le biais d'équipement ne doit jamais faire déborder un niveau 8 bits (sinon 256 → 0 = fond)."""
+    from factory.render import DEPTH_BODY_RANGE, EQUIPMENT_DEPTH_BIAS
+    assert DEPTH_BODY_RANGE[1] + EQUIPMENT_DEPTH_BIAS <= 255

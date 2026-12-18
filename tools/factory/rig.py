@@ -48,7 +48,9 @@ HEAD_FIT = 1.15
 # Armures recalées : centrées en x, y sur leur région ; leur sommet dépasse celui de la région de
 # ARMOUR_ABOVE × leur hauteur. Le casque descend ainsi sur la nuque au lieu de laisser le crâne
 # dépasser, et le plastron (souvent prolongé d'une jupe ou de tassettes) part des épaules vers le bas.
-ARMOUR_ABOVE = {"head": 0.05, "torso": 0.05}
+# Casque : 0,15 mesuré sur le casque Meshy à heaume fermé (avec 0,05 le crâne perçait le dessus du
+# heaume dans 20 à 30 % de ses pixels en idle/walk).
+ARMOUR_ABOVE = {"head": 0.15, "torso": 0.05}
 HELM_ABOVE = ARMOUR_ABOVE["head"]
 # Plastron : largeur (x) de sa bande médiane en hauteur (TORSO_BAND, fractions de sa hauteur, sous
 # les manches en T-pose) = TORSO_FIT × largeur de la région du torse.

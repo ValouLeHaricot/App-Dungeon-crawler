@@ -19,10 +19,10 @@ Conventions (partagées avec la page de jeu) :
 - ancre : le point au sol sous le centre du corps (centre de sa boîte englobante au repos, z minimal)
   tombe sur le coin de pixel `anchor` (x vers la droite, y vers le bas), le même pour tous les
   calques, animations, directions et images ;
-- profondeur : 8 bits, 0 = fond ; corps dans [1, 253], 253 = point le plus proche de la caméra de la
+- profondeur : 8 bits, 0 = fond ; corps dans [1, 251], 251 = point le plus proche de la caméra de la
   sphère englobante du corps au repos, 1 = le plus lointain (valeurs hors sphère écrêtées) ;
-  pièces d'équipement décalées de +2 niveaux vers la caméra (donc dans [3, 255]) pour ne pas être
-  traversées par le corps. La normalisation est la même pour tous les calques, images et directions.
+  pièces d'équipement décalées de EQUIPMENT_DEPTH_BIAS = 4 niveaux vers la caméra (donc dans
+  [5, 255]) pour ne pas être traversées par le corps. La normalisation est la même pour tous les calques, images et directions.
   Un pixel de contour prend la profondeur de son voisin le plus proche moins 2 niveaux ; à égalité,
   le calque dessiné en dernier (l'équipement) doit l'emporter (test de profondeur « >= »).
 
@@ -65,8 +65,10 @@ COLOR_SAMPLES = 32
 FILTER_WIDTH = 0.01
 OUTLINE_PX = 1
 MARGIN_PX = 1                      # marge transparente au-delà du contour
-DEPTH_BODY_RANGE = (1, 253)
-EQUIPMENT_DEPTH_BIAS = 2
+DEPTH_BODY_RANGE = (1, 251)          # + EQUIPMENT_DEPTH_BIAS = 255 au plus
+# 4 niveaux (~3,5 cm pour un héros de 1,9 m) : avec 2, les surfaces d'armure à peine décollées du corps
+# (dessus du heaume Meshy) perdaient le test de profondeur.
+EQUIPMENT_DEPTH_BIAS = 4
 # Animations jouées en boucle (noms logiques) ; toutes les autres (attack, hit…) se terminent sur leur pose finale.
 LOOP_ANIMS = {"idle", "walk"}
 # Dérive horizontale des hanches (fraction de la hauteur du corps) au-delà de laquelle une boucle est
