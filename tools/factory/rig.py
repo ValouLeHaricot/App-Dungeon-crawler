@@ -43,6 +43,9 @@ TORSO_BAND = (0.35, 0.65)
 # Une armure qui recoupe déjà sa région et dont la taille est à ce facteur près de la cible est
 # gardée telle quelle (pièce modélisée sur ce corps).
 SIZE_TOLERANCE = 1.25
+# Ruling R17 : au-delà de ce nombre de faces, une pièce est décimée avant calage et transfert de poids
+# (les pièces Meshy font jusqu'à 2,5 M de faces ; à ~56 px de haut la différence est invisible).
+MAX_PIECE_FACES = 25_000
 # Avant du personnage : -Y Blender (= +Z glTF, convention Meshy).
 FORWARD = Vector((0.0, -1.0, 0.0))
 
@@ -156,7 +159,21 @@ def _import_piece(glb: Path) -> bpy.types.Object:
     if len(meshes) > 1:
         with bpy.context.temp_override(object=meshes[0], active_object=meshes[0], selected_editable_objects=meshes):
             bpy.ops.object.join()
+    _decimate(meshes[0], glb.name)
     return meshes[0]
+
+
+def _decimate(piece, name: str) -> None:
+    """Réduit la pièce à MAX_PIECE_FACES faces au plus (fusion d'arêtes, UV conservées)."""
+    faces = len(piece.data.polygons)
+    if faces <= MAX_PIECE_FACES:
+        return
+    mod = piece.modifiers.new("Decimation", "DECIMATE")
+    mod.decimate_type = "COLLAPSE"
+    mod.ratio = MAX_PIECE_FACES / faces
+    with bpy.context.temp_override(object=piece, active_object=piece):
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    print(f"{name} : {faces} faces, décimé à {len(piece.data.polygons)}")
 
 
 def _anchor_names(body, slot) -> dict:

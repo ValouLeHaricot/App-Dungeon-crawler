@@ -225,3 +225,39 @@ def test_parse_fit():
     for bad in ("casque_1", "casque_1=", "casque_1=1,2", "casque_1=a", "=1", "casque_1=0"):
         with pytest.raises(ValueError, match="--fit"):
             parse_fit(bad)
+
+
+def test_mixamo_prefixed_bones_are_recognised_and_hands_skip_fingers():
+    """Exports Meshy/Mixamo : os « mixamorig:Head », « mixamorig:RightHand »… et doigts
+    « mixamorig:RightHandIndex1 » : tête/torse/jambes reconnus, pièces tenues sur la main, pas un doigt."""
+    body, arm = load_body(make_test_character(prefix="mixamorig:", fingers=True))
+    assert "mixamorig:RightHandIndex1" in arm.data.bones
+    sword = attach_equipment(body, arm, make_test_sword())
+    shield = attach_equipment(body, arm, make_test_shield())
+    assert [g.name for g in sword.vertex_groups] == ["mixamorig:RightHand"]
+    assert [g.name for g in shield.vertex_groups] == ["mixamorig:LeftHand"]
+    helmet = attach_equipment(body, arm, make_test_helmet())
+    names = {helmet.vertex_groups[g.group].name for v in helmet.data.vertices for g in v.groups if g.weight > 0.05}
+    assert {"mixamorig:Head", "mixamorig:Spine"} <= names
+
+
+def test_dense_piece_is_decimated_before_fitting(monkeypatch, capsys):
+    """Ruling R17 : une pièce plus dense que MAX_PIECE_FACES est décimée avant calage et transfert."""
+    from factory import rig
+    monkeypatch.setattr(rig, "MAX_PIECE_FACES", 60)
+    body, arm = load_body(make_test_character())
+    helmet = attach_equipment(body, arm, make_test_helmet())          # 284 triangles une fois importé
+    assert 0 < len(helmet.data.polygons) <= 60
+    assert bbox_overlap(helmet, body) > 0
+    assert "décimé" in capsys.readouterr().out
+
+
+def test_light_piece_is_not_decimated():
+    import bpy
+    glb = make_test_helmet()
+    bpy.ops.import_scene.gltf(filepath=str(glb))
+    imported = sum(len(o.data.polygons) for o in bpy.context.scene.objects if o.type == "MESH")
+    reset_scene()
+    body, arm = load_body(make_test_character())
+    helmet = attach_equipment(body, arm, glb)
+    assert len(helmet.data.polygons) == imported

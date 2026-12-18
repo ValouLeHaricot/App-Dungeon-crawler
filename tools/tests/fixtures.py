@@ -137,11 +137,21 @@ def _arm_weights(ax: float) -> dict:
     return {"HAND": 1.0}
 
 
-def make_test_character() -> Path:
-    """GLB : corps cylindrique de 1,8 m, armature LegRoot/Spine/Head, action `bend` (torse plié de 60°)."""
+def make_test_character(prefix: str = "", fingers: bool = False) -> Path:
+    """GLB : corps cylindrique de 1,8 m, armature LegRoot/Spine/Head, action `bend` (torse plié de 60°).
+
+    `prefix` précède chaque nom d'os (ex. « mixamorig: » comme les exports Meshy/Mixamo) ; `fingers`
+    ajoute au bout de chaque main des os de doigts sans sommets (`<côté>HandIndex1`, `…Thumb1`).
+    """
+    bones = [(prefix + n, h, t, prefix + p if p else None, c) for n, h, t, p, c in BONES]
+    if fingers:
+        for side, sx in (("Right", 1), ("Left", -1)):
+            for finger, dy in (("Index1", 0.02), ("Thumb1", -0.03)):
+                bones.append((f"{prefix}{side}Hand{finger}", (sx * ARM_END, dy, ARM_Z),
+                              (sx * (ARM_END + 0.08), dy, ARM_Z), f"{prefix}{side}Hand", False))
     body = bpy.data.objects.new("Body", _body_mesh())
     _link(body)
-    for bone in BONES:
+    for bone in bones:
         body.vertex_groups.new(name=bone[0])
     for v in body.data.vertices:
         ax = abs(v.co.x)
@@ -153,14 +163,14 @@ def make_test_character() -> Path:
             weights = _weights_for_z(v.co.z)
         for name, w in weights.items():
             if w > 0:
-                body.vertex_groups[name].add([v.index], w, "REPLACE")
+                body.vertex_groups[prefix + name].add([v.index], w, "REPLACE")
 
     arm_data = bpy.data.armatures.new("Armature")
     arm = bpy.data.objects.new("Armature", arm_data)
     _link(arm)
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode="EDIT")
-    for name, head, tail, parent, connected in BONES:
+    for name, head, tail, parent, connected in bones:
         b = arm_data.edit_bones.new(name)
         b.head, b.tail = head, tail
         if parent:
@@ -176,7 +186,7 @@ def make_test_character() -> Path:
     # Torse +60°, tête -40° (relatif au torse, donc la zone de fondu torse/tête se déforme vraiment),
     # main droite +60° (relatif à l'avant-bras).
     for bone, degrees in (("Spine", 60), ("Head", -40), ("RightHand", 60)):
-        pb = arm.pose.bones[bone]
+        pb = arm.pose.bones[prefix + bone]
         pb.rotation_mode = "XYZ"
         pb.rotation_euler = Euler((0, 0, 0))
         pb.keyframe_insert("rotation_euler", frame=1)
