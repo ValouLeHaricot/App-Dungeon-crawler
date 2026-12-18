@@ -8,6 +8,7 @@ import {
   flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
 import { HeroLayers } from './hero.js';
+import { textureBytes, megabytes, MAX_TEXTURE_SIDE } from './memoire.js';
 
 const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
 const DK = TILE.w / 36;                             // idem pour le décor (case de 36 px « gros » × DK)
@@ -154,12 +155,18 @@ async function loadAssets() {
     if (!decorIndex[name]) throw new Error(`pièce de décor « ${name} » absente de ${CONF.decor}index.json`);
     decor[name] = { meta: decorIndex[name], texture: await loadTexture(`${CONF.decor}${name}.png`) };
   }));
-  const sheets = {};
-  const layers = ['corps', ...heroIndex.calques.filter(n => n !== 'corps')];
-  const loaded = await Promise.all(layers.map(async name =>
-    [name, { meta: await loadJSON(`${CONF.hero}${name}.json`), texture: await loadTexture(`${CONF.hero}${name}.png`, false) }]));
-  for (const [name, sheet] of loaded) sheets[name] = sheet;   // ordre de dessin : corps d'abord
-  return { decor, sheets };
+  // Héros : seul le corps est chargé ici ; les pièces le sont quand elles sont portées (R32).
+  const corps = await loadHeroLayer('corps');
+  return { decor, corps, calques: heroIndex.calques };
+}
+
+async function loadHeroLayer(name) {
+  const [meta, texture] = await Promise.all([loadJSON(`${CONF.hero}${name}.json`), loadTexture(`${CONF.hero}${name}.png`, false)]);
+  const { width, height } = texture.image;
+  if (Math.max(width, height) > MAX_TEXTURE_SIDE) {
+    console.warn(`${name} : ${width} × ${height} px dépasse ${MAX_TEXTURE_SIDE} px (taille de texture garantie, R32)`);
+  }
+  return { meta, texture };
 }
 
 // --- scène -----------------------------------------------------------------------------------
@@ -309,7 +316,7 @@ async function main() {
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // couleurs de la palette telles quelles
   renderer.setClearColor(0x000000, 1);
 
-  const { decor, sheets } = await loadAssets();
+  const { decor, corps, calques } = await loadAssets();
 
   const lightUniforms = {
     ambient: { value: AMBIENT },
@@ -336,7 +343,7 @@ async function main() {
   if (lit.dropped) console.warn(`${lit.dropped} flamme(s) sans lumière (au plus ${MAX_LIGHTS - 1})`);
   const flames = lit.kept;
 
-  const hero = new HeroLayers(renderer, sheets);
+  const hero = new HeroLayers(renderer, corps, { names: calques, load: loadHeroLayer });
   const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
   scene.add(heroSprite.mesh);
   const player = { gx: 2, gy: 2, dir: 0, action: 'idle' };
@@ -393,11 +400,16 @@ async function main() {
     slotGroups.get(slotOf(name)).append(b);
     buttons.set(name, b);
   }
+  // Le bouton suit le choix tout de suite ; le héros change dès que les pièces sont chargées et
+  // envoyées au GPU (la tenue précédente reste affichée d'ici là).
   function applyWorn() {
-    hero.setWorn(worn);
     for (const [name, b] of buttons) b.setAttribute('aria-pressed', String(worn.includes(name)));
+    return hero.setWorn(worn).then(done => { if (done) showDebug(); return done; }, err => {
+      console.error(err);
+      showError(`équipement : ${err.message}`);
+      return false;
+    });
   }
-  applyWorn();
 
   // Attaque au premier contact du doigt (pointerdown) : un `click` n'arrive pas quand un autre doigt
   // tient le joystick. `click` reste pour le clavier et l'accessibilité, ignoré juste après un contact.
@@ -411,14 +423,32 @@ async function main() {
   attackButton.addEventListener('pointerdown', () => { pressedAt = performance.now(); attack(); });
   attackButton.addEventListener('click', () => { if (performance.now() - pressedAt > 1000) attack(); });
 
+  // Ligne de débogage : échelle, et mémoire GPU des textures (décor, calques du héros chargés, cibles
+  // de rendu ; RGBA 8 bits, budget R32).
   const debug = document.getElementById('debug');
-  const relayout = () => {
-    const v = layout(canvas, ui, renderer);
-    debug.textContent = `échelle ×${v.scale} · dpr ${v.dpr} · ${GAME.w}×${GAME.h}`;
-    return v;
+  const gpu = () => {
+    const sizes = [
+      ...Object.values(decor).map(d => ({ w: d.texture.image.width, h: d.texture.image.height })),
+      ...hero.textureSizes, { w: GAME.w, h: GAME.h },
+    ];
+    return {
+      bytes: sizes.reduce((s, t) => s + textureBytes(t.w, t.h), 0),
+      maxSide: Math.max(...sizes.map(t => Math.max(t.w, t.h))),
+      layers: Object.keys(hero.layers),
+    };
   };
-  let view = relayout();
-  addEventListener('resize', () => { view = relayout(); });
+  let view;
+  const showDebug = () => {
+    debug.textContent = `échelle ×${view.scale} · dpr ${view.dpr} · ${GAME.w}×${GAME.h} · textures ${megabytes(gpu().bytes)} Mo`;
+  };
+  const relayout = () => {
+    view = layout(canvas, ui, renderer);
+    showDebug();
+    return view;
+  };
+  relayout();
+  await applyWorn();
+  addEventListener('resize', relayout);
 
   // Joystick flottant (R29) : il naît là où le pouce se pose dans les 60 % bas de l'écran (hors
   // boutons : ils captent leurs propres touchers), suit le doigt et disparaît au relâcher.
@@ -537,7 +567,9 @@ async function main() {
 
   let frames = 0;   // images affichées (la vérification s'assure que la page s'anime)
   function frame(now) {
-    const dt = Math.min(0.1, (now - clock) / 1000);
+    // L'horodatage de requestAnimationFrame est le début de l'image : il peut précéder `clock` (pris
+    // juste avant) ; un dt négatif ferait reculer l'animation avant sa première image.
+    const dt = Math.min(0.1, Math.max(0, (now - clock) / 1000));
     clock = now;
     step(dt);
     render();
@@ -555,13 +587,17 @@ async function main() {
     /** Position du héros à l'écran (pixels de jeu de la fenêtre). */
     heroOnScreen() { const h = heroScreen(); return { x: h.x - cam.px, y: h.y - cam.py }; },
     get stickVisible() { return stickEl.style.display === 'block'; },
-    setWorn(names) { worn = names; applyWorn(); },
+    /** Porte `names` ; résout une fois la tenue affichée. */
+    setWorn(names) { worn = names; return applyWorn(); },
+    /** Mémoire GPU des textures : octets, plus grand côté, calques du héros chargés. */
+    get gpu() { return gpu(); },
     /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`). */
-    layerCoverage(item, dir, frame = 0) {
+    async layerCoverage(item, dir, frame = 0) {
       const { w, h } = hero.cell;
       const saved = { ...hero.state };
+      await hero.setWorn([...worn.filter(n => slotOf(n) !== slotOf(item)), item]);
       const read = names => {
-        hero.setWorn(names);
+        hero.show(names);
         if (!names.includes('corps')) hero.layers.corps.mesh.visible = false;
         hero.state.dir = dir; hero.state.mode = 'loop'; hero.state.t = frame / hero.meta.anims[hero.state.name].fps;
         hero.draw();
@@ -577,7 +613,7 @@ async function main() {
         if (alone[i] === both[i] && alone[i + 1] === both[i + 1] && alone[i + 2] === both[i + 2]) kept++;
       }
       hero.state = saved;
-      applyWorn();
+      await applyWorn();
       return { total, kept, ratio: total ? kept / total : 0 };
     },
     /** Flammes des torches (pixels de jeu) et couleur d'un pixel de l'image de jeu (y vers le bas). */

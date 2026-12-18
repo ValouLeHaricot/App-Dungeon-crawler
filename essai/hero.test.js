@@ -8,7 +8,7 @@ const checkLayers = new Function(`${body.replace('export ', '')}; return checkLa
 
 const meta = (over = {}) => ({
   cell: [98, 75], anchor: [49, 69], directions: 8,
-  anims: { idle: { fps: 12, frames: 6, loop: true, row0: 0 } }, ...over,
+  anims: { idle: { fps: 12, frames: 6, loop: true, rects: [] } }, ...over,
 });
 
 test('calques compatibles : aucune erreur', () => {
@@ -22,6 +22,6 @@ test('calque incompatible : erreur qui nomme le calque et la différence', () =>
     /calque « epee_1 ».*cellule/);
   assert.throws(() => checkLayers({
     corps: { meta: meta() },
-    epee_1: { meta: meta({ anims: { idle: { fps: 12, frames: 5, loop: true, row0: 0 } } }) },
+    epee_1: { meta: meta({ anims: { idle: { fps: 12, frames: 5, loop: true, rects: [] } } }) },
   }), /calque « epee_1 ».*animations/);
 });

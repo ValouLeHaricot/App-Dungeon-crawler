@@ -8,6 +8,10 @@ erreur console, facteur entier, rien sous l'encoche, rendu net (chaque pixel de 
 casque au-dessus du corps dans les 8 directions, flammes cuites visibles et émissives, boutons ≥ 44 px
 dans le tiers bas, joystick au pouce (R29 : un glisser simulé fait marcher le héros dans la direction du
 doigt, relâcher l'arrête, collision avec les murs), caméra qui suit le héros (R28), équipement, attaque.
+Mémoire (R32) : la page tourne sur un appareil simulé à MAX_TEXTURE_SIZE = 4096 (taille garantie) ;
+chaque envoi de texture au GPU est relevé : aucun côté au-delà de 4096, aucun redimensionnement par
+Three.js, tenue la plus lourde sous le budget, pièce retirée libérée, pièce choisie envoyée au GPU
+avant d'être affichée (pas d'envoi au premier affichage), l'animation continue pendant le changement.
 `--three` sert Three.js depuis un fichier local quand le CDN n'est pas joignable.
 """
 from __future__ import annotations
@@ -31,6 +35,27 @@ SAFE = {"top": 59, "bottom": 34}   # iPhone 15 en portrait
 W, H, DPR = 393, 852, 3
 SCALE = 3                            # facteur entier attendu (340 × 740 sur 1179 × 2556)
 STICK_AT = (W / 2, H * 0.55)         # où le pouce se pose (pixels CSS) : bas de l'écran, au-dessus des boutons
+MAX_TEXTURE = 4096                   # R32 : taille de texture simulée (garantie sur les téléphones)
+GPU_BUDGET_MB = 120                  # R32 : tenue complète portée
+# Appareil simulé : MAX_TEXTURE_SIZE plafonné, et relevé des envois de textures (taille ; fait ou non
+# pendant le dessin d'une image, c.-à-d. au premier affichage d'une texture).
+GPU_PROBE = """
+window.__envois = [];
+window.__dansImage = false;
+const raf = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = cb => raf(t => { window.__dansImage = true; try { cb(t); } finally { window.__dansImage = false; } });
+const P = WebGL2RenderingContext.prototype, getParameter = P.getParameter;
+P.getParameter = function (p) { return p === this.MAX_TEXTURE_SIZE ? %d : getParameter.call(this, p); };
+for (const fn of ['texImage2D', 'texStorage2D']) {
+  const orig = P[fn];
+  P[fn] = function (...a) {
+    let w = a[3], h = a[4];
+    if (fn === 'texImage2D' && a.length === 6) { const src = a[5]; w = src.naturalWidth || src.width; h = src.naturalHeight || src.height; }
+    window.__envois.push({ w, h, inFrame: window.__dansImage });
+    return orig.apply(this, a);
+  };
+}
+""" % MAX_TEXTURE
 
 
 @contextlib.contextmanager
@@ -83,8 +108,9 @@ def check_page(pw, base: str, args, failures: list) -> None:
     page = ctx.new_page()
     if args.three:
         page.route(CDN, lambda r: r.fulfill(path=str(args.three), content_type="text/javascript"))
-    page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    page.on("console", lambda m: (m.type == "error" or "resized" in m.text) and errors.append(m.text))
     page.on("pageerror", lambda e: errors.append(str(e)))
+    page.add_init_script(GPU_PROBE)
     page.add_init_script(f"""document.addEventListener('DOMContentLoaded', () => {{
         document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
         document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
@@ -125,7 +151,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
     lit = scene.reshape(-1, 3).max(axis=1)
     check((lit > 40).mean() > 0.2, f"scène visible ({(lit > 40).mean():.0%} des pixels non noirs)", failures)
 
-    layers = page.evaluate("Object.keys(window.__essai.hero.layers)")
+    layers = page.evaluate("window.__essai.hero.names")
     helmet = next((n for n in layers if n.startswith("casque")), None)
     check(helmet is not None, f"calque de casque présent ({layers})", failures)
     if helmet:
@@ -259,6 +285,8 @@ def check_page(pw, base: str, args, failures: list) -> None:
           f"pouce tenu + Attaque d'un second doigt : marche → attaque → marche ({walking}, {seen2}, {after['action']})", failures)
     page.wait_for_timeout(300)
 
+    check_memory(page, layers, failures)
+
     # Boutons d'équipement : un par pièce ; un seul casque porté ; retoucher la pièce portée l'enlève.
     labels = page.evaluate("[...document.querySelectorAll('#equipement button, #armes button')].map(b => b.textContent)")
     check(len(labels) == len(layers) - 1, f"un bouton par pièce : {labels}", failures)
@@ -267,6 +295,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
     check(sum(n in worn for n in helmets) == 1, f"un seul casque porté au départ ({worn})", failures)
     if len(helmets) > 1:
         page.get_by_role("button", name="Casque 2", exact=True).click()
+        page.wait_for_function(f"window.__essai.hero.worn.includes('{helmets[1]}')", timeout=10000)
         page.wait_for_timeout(150)
         worn = page.evaluate("window.__essai.hero.worn")
         check(helmets[1] in worn and helmets[0] not in worn, f"Casque 2 remplace Casque 1 ({worn})", failures)
@@ -274,6 +303,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
         page.get_by_role("button", name="Casque 2", exact=True).click()
     else:
         page.get_by_role("button", name="Casque", exact=True).click()
+    page.wait_for_function("!window.__essai.hero.worn.some(n => n.startsWith('casque'))", timeout=10000)
     page.wait_for_timeout(200)
     worn = page.evaluate("window.__essai.hero.worn")
     check(not any(n in worn for n in helmets), f"retoucher le casque porté l'enlève ({worn})", failures)
@@ -299,6 +329,53 @@ def check_page(pw, base: str, args, failures: list) -> None:
         check(after > before + 3, f"{n} flamme(s) : la page s'anime ({before} → {after} images)", failures)
     check(not errors, f"aucune erreur console ({errors})", failures)
     browser.close()
+
+
+def check_memory(page, layers: list, failures: list) -> None:
+    """R32 : textures ≤ 4096, aucun redimensionnement, tenue la plus lourde sous le budget, seuls les
+    calques portés en mémoire, pièce envoyée au GPU avant son premier affichage."""
+    sent = page.evaluate("window.__envois")
+    side = max(max(e["w"], e["h"]) for e in sent)
+    check(side <= MAX_TEXTURE, f"envois au GPU ≤ {MAX_TEXTURE} px de côté (plus grand : {side})", failures)
+    # Tenue la plus lourde : par emplacement, la pièce à l'atlas le plus grand.
+    sizes = page.evaluate("""Promise.all(window.__essai.hero.items.map(async n => {
+        const m = await (await fetch(`../assets/hero/${n}.json`)).json(); return [n, m.atlas[0] * m.atlas[1]]; }))""")
+    best = {}
+    for name, area in sizes:
+        slot = name.split("_")[0]
+        if slot not in best or area > best[slot][1]:
+            best[slot] = (name, area)
+    heaviest = [n for n, _ in best.values()]
+    before = page.evaluate("window.__essai.gpu")
+    page.evaluate(f"window.__essai.setWorn({heaviest})")
+    gpu = page.evaluate("window.__essai.gpu")
+    debug = page.evaluate("document.getElementById('debug').textContent")
+    mb = gpu["bytes"] / 2 ** 20
+    check(mb < GPU_BUDGET_MB, f"tenue la plus lourde {heaviest} : textures {mb:.1f} Mo < {GPU_BUDGET_MB} Mo "
+          f"(tenue de départ : {before['bytes'] / 2 ** 20:.1f} Mo)", failures)
+    check(f"textures {mb:.1f} Mo" in debug, f"mémoire affichée dans la ligne de débogage (« {debug} »)", failures)
+    check(sorted(gpu["layers"]) == sorted(["corps", *heaviest]),
+          f"seuls le corps et les pièces portées sont chargés ({gpu['layers']})", failures)
+    # Changer de pièce : l'ancienne est libérée, la nouvelle envoyée au GPU avant d'être affichée,
+    # l'animation ne s'arrête pas.
+    other = next((n for n in layers if n != "corps" and n not in heaviest and n.split("_")[0] in best), None)
+    if other:
+        n0 = page.evaluate("window.__envois.length")
+        page.evaluate("window.__dts = []; (function c(t0) { requestAnimationFrame(t => { __dts.push(t - t0); c(t); }); })(performance.now())")
+        swapped = [n for n in heaviest if n.split("_")[0] != other.split("_")[0]] + [other]
+        page.evaluate(f"window.__essai.setWorn({swapped})")
+        page.wait_for_timeout(500)
+        new = page.evaluate(f"window.__envois.slice({n0})")
+        gpu2 = page.evaluate("window.__essai.gpu")
+        dts = page.evaluate("window.__dts")
+        replaced = next(n for n in heaviest if n.split("_")[0] == other.split("_")[0])
+        check(other in gpu2["layers"] and replaced not in gpu2["layers"],
+              f"{other} chargé, {replaced} libéré ({gpu2['layers']})", failures)
+        check(len(new) >= 1 and not any(e["inFrame"] for e in new),
+              f"{other} envoyé au GPU hors du dessin d'une image, avant d'être affiché "
+              f"({len(new)} envoi(s), pendant une image : {[e['inFrame'] for e in new]})", failures)
+        print(f"     image la plus longue pendant le changement : {max(dts):.0f} ms")
+    page.evaluate("window.__essai.setWorn(window.__essai.hero.items.filter((n, i, a) => a.findIndex(m => m.split('_')[0] === n.split('_')[0]) === i))")
 
 
 if __name__ == "__main__":
