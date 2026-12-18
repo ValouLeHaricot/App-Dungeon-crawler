@@ -10,13 +10,23 @@ from pathlib import Path
 
 import bmesh
 import bpy
-from mathutils import Euler, Vector
+from mathutils import Euler, Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 BODY_HEIGHT = 1.8
 BODY_RADIUS = 0.2
-# (nom, tête z, queue z, parent) — "LegRoot" porte le mot-clé « leg » exigé par load_body.
-BONES = [("LegRoot", 0.0, 0.9, None), ("Spine", 0.9, 1.5, "LegRoot"), ("Head", 1.5, 1.8, "Spine")]
+ARM_Z = 1.3          # hauteur des bras
+ARM_START, ARM_END = 0.15, 1.5   # les bras (|x|) partent du torse ; très longs pour porter une épée entière
+# (nom, tête, queue, parent, connecté) — "LegRoot" porte le mot-clé « leg » exigé par load_body.
+BONES = [
+    ("LegRoot", (0, 0, 0.0), (0, 0, 0.9), None, False),
+    ("Spine", (0, 0, 0.9), (0, 0, 1.5), "LegRoot", True),
+    ("Head", (0, 0, 1.5), (0, 0, 1.8), "Spine", True),
+    ("RightArm", (0.2, 0, ARM_Z), (0.55, 0, ARM_Z), "Spine", False),
+    ("RightHand", (0.55, 0, ARM_Z), (ARM_END, 0, ARM_Z), "RightArm", True),
+    ("LeftArm", (-0.2, 0, ARM_Z), (-0.55, 0, ARM_Z), "Spine", False),
+    ("LeftHand", (-0.55, 0, ARM_Z), (-ARM_END, 0, ARM_Z), "LeftArm", True),
+]
 
 
 def reset_scene() -> None:
@@ -56,23 +66,48 @@ def _export_only(objs: list, path: Path, animations: bool = False) -> None:
             bpy.data.actions.remove(act)
 
 
-def _cylinder_mesh(name: str, radius: float, z0: float, z1: float, rings: int, seg: int = 16) -> bpy.types.Mesh:
-    bm = bmesh.new()
+def _add_cylinder(bm, radius: float, z0: float, z1: float, rings: int, seg: int = 16, matrix=None) -> None:
+    """Ajoute un cylindre fermé d'axe z (transformé par `matrix` si donnée) à `bm`."""
+    matrix = matrix or Matrix.Identity(4)
     grid = []
     for i in range(rings + 1):
         z = z0 + (z1 - z0) * i / rings
-        grid.append([bm.verts.new((radius * math.cos(2 * math.pi * k / seg),
-                                   radius * math.sin(2 * math.pi * k / seg), z)) for k in range(seg)])
+        grid.append([bm.verts.new(matrix @ Vector((radius * math.cos(2 * math.pi * k / seg),
+                                                   radius * math.sin(2 * math.pi * k / seg), z)))
+                     for k in range(seg)])
     for i in range(rings):
         for k in range(seg):
             bm.faces.new((grid[i][k], grid[i][(k + 1) % seg], grid[i + 1][(k + 1) % seg], grid[i + 1][k]))
     bm.faces.new(grid[0][::-1])
     bm.faces.new(grid[-1])
+
+
+def _finish(bm, name: str) -> bpy.types.Mesh:
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
     return mesh
+
+
+def _cylinder_mesh(name: str, radius: float, z0: float, z1: float, rings: int, seg: int = 16,
+                   matrix=None) -> bpy.types.Mesh:
+    bm = bmesh.new()
+    _add_cylinder(bm, radius, z0, z1, rings, seg, matrix)
+    return _finish(bm, name)
+
+
+def _along_x(side: int, z: float = ARM_Z) -> Matrix:
+    """Matrice qui couche l'axe z du cylindre sur l'axe x (côté +1 ou -1), à la hauteur `z`."""
+    return Matrix.Translation((0, 0, z)) @ Matrix.Rotation(math.radians(90 * side), 4, "Y")
+
+
+def _body_mesh() -> bpy.types.Mesh:
+    bm = bmesh.new()
+    _add_cylinder(bm, BODY_RADIUS, 0.0, BODY_HEIGHT, rings=18)
+    for side in (1, -1):
+        _add_cylinder(bm, 0.05, ARM_START, ARM_END, rings=27, matrix=_along_x(side))
+    return _finish(bm, "Body")
 
 
 def _weights_for_z(z: float) -> dict:
@@ -89,14 +124,34 @@ def _weights_for_z(z: float) -> dict:
     return {"Head": 1.0}
 
 
+def _arm_weights(ax: float) -> dict:
+    """Poids d'un sommet de bras à la distance `ax` de l'axe du corps (côté choisi par l'appelant)."""
+    if ax < 0.3:
+        t = (ax - 0.2) / 0.1
+        return {"Spine": 1 - t, "ARM": t}
+    if ax <= 0.5:
+        return {"ARM": 1.0}
+    if ax < 0.6:
+        t = (ax - 0.5) / 0.1
+        return {"ARM": 1 - t, "HAND": t}
+    return {"HAND": 1.0}
+
+
 def make_test_character() -> Path:
     """GLB : corps cylindrique de 1,8 m, armature LegRoot/Spine/Head, action `bend` (torse plié de 60°)."""
-    body = bpy.data.objects.new("Body", _cylinder_mesh("Body", BODY_RADIUS, 0.0, BODY_HEIGHT, rings=18))
+    body = bpy.data.objects.new("Body", _body_mesh())
     _link(body)
-    for name, *_ in BONES:
-        body.vertex_groups.new(name=name)
+    for bone in BONES:
+        body.vertex_groups.new(name=bone[0])
     for v in body.data.vertices:
-        for name, w in _weights_for_z(v.co.z).items():
+        ax = abs(v.co.x)
+        if ax > BODY_RADIUS + 1e-6:
+            side = "Right" if v.co.x > 0 else "Left"
+            weights = {k.replace("ARM", f"{side}Arm").replace("HAND", f"{side}Hand"): w
+                       for k, w in _arm_weights(ax).items()}
+        else:
+            weights = _weights_for_z(v.co.z)
+        for name, w in weights.items():
             if w > 0:
                 body.vertex_groups[name].add([v.index], w, "REPLACE")
 
@@ -105,12 +160,12 @@ def make_test_character() -> Path:
     _link(arm)
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode="EDIT")
-    for name, z0, z1, parent in BONES:
+    for name, head, tail, parent, connected in BONES:
         b = arm_data.edit_bones.new(name)
-        b.head, b.tail = (0, 0, z0), (0, 0, z1)
+        b.head, b.tail = head, tail
         if parent:
             b.parent = arm_data.edit_bones[parent]
-            b.use_connect = True
+            b.use_connect = connected
     bpy.ops.object.mode_set(mode="OBJECT")
 
     body.parent = arm
@@ -118,13 +173,16 @@ def make_test_character() -> Path:
 
     arm.animation_data_create()
     arm.animation_data.action = bpy.data.actions.new("bend")
-    pb = arm.pose.bones["Spine"]
-    pb.rotation_mode = "XYZ"
-    pb.rotation_euler = Euler((0, 0, 0))
-    pb.keyframe_insert("rotation_euler", frame=1)
-    pb.rotation_euler = Euler((math.radians(60), 0, 0))
-    pb.keyframe_insert("rotation_euler", frame=10)
-    pb.rotation_euler = Euler((0, 0, 0))
+    # Torse +60°, tête -40° (relatif au torse, donc la zone de fondu torse/tête se déforme vraiment),
+    # main droite +60° (relatif à l'avant-bras).
+    for bone, degrees in (("Spine", 60), ("Head", -40), ("RightHand", 60)):
+        pb = arm.pose.bones[bone]
+        pb.rotation_mode = "XYZ"
+        pb.rotation_euler = Euler((0, 0, 0))
+        pb.keyframe_insert("rotation_euler", frame=1)
+        pb.rotation_euler = Euler((math.radians(degrees), 0, 0))
+        pb.keyframe_insert("rotation_euler", frame=10)
+        pb.rotation_euler = Euler((0, 0, 0))
 
     path = _tmp_glb("personnage_test.glb")
     _export_only([arm, body], path, animations=True)
@@ -136,12 +194,33 @@ def make_test_helmet(offset=(0, 0, 0), scale: float = 1.0) -> Path:
 
     Le fichier s'appelle `casque_test.glb` : le préfixe donne l'emplacement d'équipement.
     """
-    mesh = _cylinder_mesh("Casque", BODY_RADIUS + 0.01, 1.6, BODY_HEIGHT, rings=4)
+    # Part de z = 1,4 : le bas du casque traverse la zone de fondu des poids torse/tête (1,4–1,6).
+    mesh = _cylinder_mesh("Casque", BODY_RADIUS + 0.01, 1.4, BODY_HEIGHT, rings=8)
     obj = bpy.data.objects.new("Casque", mesh)
     _link(obj)
     obj.scale = (scale, scale, scale)
     obj.location = offset
     path = _tmp_glb("casque_test.glb")
+    _export_only([obj], path)
+    return path
+
+
+def make_test_sword(offset=(0, 0, 0), scale: float = 1.0) -> Path:
+    """GLB `epee_test.glb` : tige couchée sur l'axe de la main droite (côté +x), 0,9 m."""
+    return _make_piece("epee_test.glb", "Epee", 0.045, 0.575, 1.475, 6, 1, offset, scale)
+
+
+def make_test_shield(offset=(0, 0, 0), scale: float = 1.0) -> Path:
+    """GLB `bouclier_test.glb` : disque épais de 0,06 m posé sur la main gauche (côté -x)."""
+    return _make_piece("bouclier_test.glb", "Bouclier", 0.27, 0.995, 1.055, 1, -1, offset, scale)
+
+
+def _make_piece(filename, name, radius, z0, z1, rings, side, offset, scale) -> Path:
+    obj = bpy.data.objects.new(name, _cylinder_mesh(name, radius, z0, z1, rings, matrix=_along_x(side)))
+    _link(obj)
+    obj.scale = (scale, scale, scale)
+    obj.location = offset
+    path = _tmp_glb(filename)
     _export_only([obj], path)
     return path
 
@@ -178,6 +257,12 @@ def _evaluated_world_vertices(obj: bpy.types.Object):
     polys = [tuple(p.vertices) for p in mesh.polygons]
     ev.to_mesh_clear()
     return verts, polys
+
+
+def bbox_center(obj: bpy.types.Object) -> Vector:
+    """Centre de la boîte englobante monde (pose évaluée)."""
+    lo, hi = _world_bbox(obj)
+    return (lo + hi) / 2
 
 
 def max_distance_to_surface(obj: bpy.types.Object, target: bpy.types.Object) -> float:
