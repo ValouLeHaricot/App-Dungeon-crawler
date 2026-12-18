@@ -327,20 +327,21 @@ def clean_decor(src: Path, out: Path, palette: np.ndarray, scale: float = 1.0,
     return meta
 
 
-FLAME_MIN_PIXELS = 2
-
-
 def flame_lights(art: np.ndarray) -> list:
-    """Centres [x, y] (entiers, pixels depuis le coin haut-gauche) des amas 8-connexes d'au moins
-    FLAME_MIN_PIXELS pixels de flamme — couleurs que la page traite comme flamme (r > 0,9, v > 0,55)."""
+    """Centres [x, y] (entiers, pixels depuis le coin haut-gauche) des flammes cuites dans une image
+    nettoyée : amas 8-connexes de pixels de flamme (couleurs que la page traite comme flamme :
+    r > 0,9, v > 0,55) qui contiennent un cœur jaune-blanc (r > 0,95, v > 0,8) ; le centre est celui
+    du cœur. Les amas orangés sans cœur (pierre éclairée, reflets) ne sont pas des flammes."""
     from scipy import ndimage
     rgb = art[..., :3].astype(float) / 255
-    flame = (art[..., 3] == 255) & (rgb[..., 0] > 0.9) & (rgb[..., 1] > 0.55)
+    opaque = art[..., 3] == 255
+    flame = opaque & (rgb[..., 0] > 0.9) & (rgb[..., 1] > 0.55)
+    core = opaque & (rgb[..., 0] > 0.95) & (rgb[..., 1] > 0.8)
     labels, n = ndimage.label(flame, structure=np.ones((3, 3)))
     centres = []
     for i in range(1, n + 1):
-        ys, xs = np.nonzero(labels == i)
-        if len(xs) >= FLAME_MIN_PIXELS:
+        ys, xs = np.nonzero((labels == i) & core)
+        if len(xs):
             centres.append([int(round(xs.mean() + 0.5)), int(round(ys.mean() + 0.5))])
     return sorted(centres, key=lambda c: (c[1], c[0]))
 

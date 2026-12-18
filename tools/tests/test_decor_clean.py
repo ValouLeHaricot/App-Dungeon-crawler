@@ -255,20 +255,21 @@ def test_cell_mode_scale_multiplies_the_cell(tmp_path):
 
 def test_flame_lights_are_centres_of_flame_clusters(tmp_path):
     """Pièce avec flammes cuites dans l'image (ruling R18) : `lights` = centres (pixels de jeu, depuis
-    le coin haut-gauche de l'image nettoyée) des amas de pixels de flamme."""
+    le coin haut-gauche de l'image nettoyée) du cœur jaune de chaque amas de pixels de flamme."""
     from pixel.decor_clean import flame_lights
     art = np.zeros((20, 30, 4), dtype=np.uint8)
     art[..., :3], art[..., 3] = (89, 55, 41), 255
-    art[2:6, 3:5, :3] = (242, 153, 54)          # flamme 1 : centre (4, 4)
-    art[10:12, 20:24, :3] = (249, 227, 164)     # flamme 2 : centre (22, 11)
-    art[18, 0, :3] = (242, 153, 54)             # pixel isolé : ignoré
+    art[1:8, 2:6, :3] = (242, 153, 54)          # flamme 1 orange…
+    art[3:5, 3:5, :3] = (249, 227, 164)         # … à cœur jaune : centre (4, 4)
+    art[10:12, 20:24, :3] = (250, 244, 222)     # flamme 2, tout cœur : centre (22, 11)
+    art[14:18, 8:14, :3] = (242, 153, 54)       # pierre éclairée orange, sans cœur : ignorée
     assert flame_lights(art) == [[4, 4], [22, 11]]
 
 
 def test_cli_flames_and_cell_are_recorded(tmp_path):
     img = Image.new("RGB", (300, 200), MAGENTA)
     block = np.full((120, 180, 3), (89, 55, 41), dtype=np.uint8)
-    block[20:60, 30:50] = (242, 153, 54)
+    block[20:60, 30:50] = (249, 227, 164)
     img.paste(Image.fromarray(block), (60, 40))
     src = save(img, tmp_path, "mur_test.png")
     out = tmp_path / "decor"

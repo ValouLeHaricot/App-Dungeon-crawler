@@ -52,10 +52,12 @@ from pixel.palette import darkest, load_palette, quantize
 
 BODY_LAYER = "corps"
 ELEVATION_DEG = 30.0
-SUN_COLOR = "#FFB066"
-AMBIENT_COLOR = "#3A2A22"
-SUN_STRENGTH = 3.0
-AMBIENT_STRENGTH = 1.0
+# Recalé en tâche 8 sur les vrais modèles Meshy (textures sombres) : soleil plus fort et moins orangé,
+# ambiance plus présente, pour que l'acier reste gris et lisible au lieu de virer au brun-orange.
+SUN_COLOR = "#FFE6CC"
+AMBIENT_COLOR = "#403630"
+SUN_STRENGTH = 6.0
+AMBIENT_STRENGTH = 2.0
 # Direction de la lumière du soleil dans le repère de la caméra (droite, haut, vers la caméra) :
 # elle vient de la gauche, d'un peu au-dessus et de devant.
 SUN_TRAVEL = (1.0, -0.6, -0.7)
