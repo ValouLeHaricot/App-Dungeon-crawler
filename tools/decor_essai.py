@@ -39,9 +39,12 @@ DENSITIES = {"fin": ("decor-fin", 72), "gros": ("decor", 36)}
 SCALES = {"banniere_rouge": 1.5}
 FLAMES = ("mur_arriere_droit", "mur_arriere_droit_b", "torche_murale")
 # Pièces posées sur l'arête arrière droite de leur case (mirrorées : arrière gauche), face vers le bas
-# à gauche ; le bas gauche de leur face tombe sur le coin haut de la case.
+# à gauche ; le point le plus bas de leur base (bas droit de la face) tombe sur le coin droit de la
+# case. Une base dessinée moins pentue que 2:1 (l'arche) passe alors devant l'arête sur toute la case :
+# elle recouvre un peu le sol au lieu de laisser un coin vide entre le sol et le mur.
 BACK_WALLS = ("mur_arriere_droit", "mur_arriere_droit_b", "mur_arriere_droit_c", "arche_grille", "torche_murale")
-# Mur en ruine : même orientation, posé sur l'arête avant gauche (mirroré : avant droite).
+# Mur en ruine : même orientation, posé sur l'arête avant gauche (mirroré : avant droite), point le
+# plus bas sur le coin bas de la case.
 FRONT_WALLS = ("mur_avant_ruine",)
 # Objets posés au milieu de la case : bas de l'image à cette fraction de la demi-hauteur de case
 # sous le centre.
@@ -55,10 +58,11 @@ def _source_width(path: Path) -> int:
     return int(cols.max() - cols.min() + 1)
 
 
-def _base_left(alpha: np.ndarray) -> tuple:
-    """Coin de pixel bas gauche de la pièce : bord bas du pixel le plus bas de la colonne la plus à gauche."""
-    col = np.nonzero(alpha.any(axis=0))[0].min()
-    return int(col), int(np.nonzero(alpha[:, col])[0].max() + 1)
+def _lowest(alpha: np.ndarray) -> tuple:
+    """Coin de pixel bas gauche du pixel le plus bas de la pièce (le plus à gauche à égalité)."""
+    rows = np.where(alpha.any(axis=0), alpha.shape[0] - 1 - np.argmax(alpha[::-1], axis=0), -1)
+    col = int(np.argmax(rows))
+    return col, int(rows[col] + 1)
 
 
 def placement(name: str, entry: dict, alpha: np.ndarray, tile_w: int) -> list:
@@ -69,9 +73,11 @@ def placement(name: str, entry: dict, alpha: np.ndarray, tile_w: int) -> list:
         # Losange du dessus : son coin haut est le haut de l'image, son centre une demi-hauteur plus bas.
         return [ax - entry["width"] // 2, ay - half_h]
     if name in BACK_WALLS or name in FRONT_WALLS:
-        bx, by = _base_left(alpha)
-        target = (0, -half_h) if name in BACK_WALLS else (-half_w, 0)
-        return [ax - bx + target[0], ay - by + target[1]]
+        bx, by = _lowest(alpha)
+        target = (half_w, 0) if name in BACK_WALLS else (0, half_h)
+        # Enfoncé d'un pixel « gros » : la base couvre le liseré sombre du bord du sol (sinon visible
+        # comme une fente noire le long du mur en miroir).
+        return [ax - bx + target[0], ay - by + target[1] + tile_w // 36]
     if name == "mur_arriere_coin":
         # Coin intérieur (bas de la colonne du milieu) sur le coin haut de la case.
         mid = entry["width"] // 2

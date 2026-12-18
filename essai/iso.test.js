@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   TILE, gridToScreen, screenToGrid, directionIndex, integerScale, drawOrder,
-  topLeftFor, decorPlace, decorMount, placePoint, mountPoint,
+  topLeftFor, decorPlace, decorMount, placePoint, mountPoint, DENSITIES, densityFromHash, setTile,
 } from './iso.js';
 
 test('aller-retour grille/écran', () => {
@@ -60,4 +60,31 @@ test('placement du décor lu dans l\'index, avec valeurs par défaut', () => {
   assert.deepEqual(placePoint({ x: 10, y: 20 }, [16, 1], true), { x: -6, y: 21 });
   assert.deepEqual(mountPoint({ x: 10, y: 20 }, [1, -21]), { x: 10 + TILE.w / 4 + 1, y: 20 - TILE.h / 4 - 21 });
   assert.deepEqual(mountPoint({ x: 10, y: 20 }, [1, -21], true), { x: 10 - TILE.w / 4 - 1, y: 20 - TILE.h / 4 - 21 });
+});
+
+test('densités : même cadrage, deux fois plus de pixels en « fin », facteurs entiers exacts sur iPhone 15', () => {
+  const { gros, fin } = DENSITIES;
+  assert.deepEqual([fin.game.w, fin.game.h, fin.tile.w, fin.tile.h], [2 * gros.game.w, 2 * gros.game.h, 2 * gros.tile.w, 2 * gros.tile.h]);
+  for (const d of [gros, fin]) assert.equal(d.tile.w, 2 * d.tile.h);              // isométrie 2:1
+  assert.equal(integerScale(393, 852, 3, gros.game), 6);
+  assert.equal(integerScale(393, 852, 3, fin.game), 3);                         // 340·3 = 1020, 740·3 = 2220
+});
+
+test('densité lue dans le fragment d\'URL', () => {
+  assert.equal(densityFromHash(''), 'gros');
+  assert.equal(densityFromHash('#pixels=fin'), 'fin');
+  assert.equal(densityFromHash('#tenue=casque_1&pixels=fin'), 'fin');
+  assert.equal(densityFromHash('#pixels=enorme'), 'gros');
+});
+
+test('setTile recale toute la géométrie', () => {
+  const saved = { ...TILE };
+  try {
+    setTile(DENSITIES.fin.tile);
+    assert.deepEqual(gridToScreen(1, 0), { x: 36, y: 18 });
+    assert.deepEqual(screenToGrid(36, 18), { gx: 1, gy: 0 });
+  } finally {
+    setTile(saved);
+  }
+  assert.deepEqual(gridToScreen(1, 0), { x: 18, y: 9 });
 });

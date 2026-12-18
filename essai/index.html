@@ -35,9 +35,10 @@
     color: #95807f; font-size: 13px; letter-spacing: .02em;
   }
   .rangee { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .emplacement { display: flex; gap: 3px; }
   #ui button {
-    min-width: 44px; min-height: 44px; padding: 0 12px;
-    font-family: inherit; font-weight: 700; font-size: 15px; line-height: 1; color: #d6bba6;
+    min-width: 44px; min-height: 44px; padding: 0 7px;
+    font-family: inherit; font-weight: 700; font-size: 13px; line-height: 1; color: #d6bba6;
     background: #15141f; border: 3px solid #453635; border-radius: 0;
     box-shadow: inset 0 -3px 0 #03030b, inset 0 3px 0 #382927;
     cursor: pointer; touch-action: manipulation;
@@ -47,6 +48,7 @@
     box-shadow: inset 0 -3px 0 #2e1a19, inset 0 3px 0 #72201a;
   }
   #ui button:active { transform: translateY(2px); }
+  #ui button#pixels { color: #95807f; border-style: dashed; }
   #ui button#attaque {
     min-height: 56px; font-size: 18px; letter-spacing: .06em; text-transform: uppercase;
     color: #faf4de; background: #5a1915; border-color: #95291e;
@@ -67,7 +69,8 @@
   <canvas id="jeu" aria-label="Salle du donjon : touchez une dalle pour y faire marcher le héros"></canvas>
   <div id="ui">
     <p id="aide">Touchez une dalle pour marcher</p>
-    <div class="rangee" id="equipement" role="group" aria-label="Équipement"></div>
+    <div class="rangee" id="equipement" role="group" aria-label="Armure"></div>
+    <div class="rangee"><span id="armes" class="rangee" role="group" aria-label="Armes"></span><button id="pixels" type="button">Pixels</button></div>
     <div class="rangee"><button id="attaque" type="button">Attaque</button></div>
     <p id="debug" aria-hidden="true"></p>
   </div>

@@ -1,30 +1,38 @@
 // Page d'essai : une petite salle isométrique, le héros en calques, lumière de torches.
-// Tout est rendu dans une image de 170 × 370 pixels de jeu, affichée à un facteur entier.
+// Tout est rendu dans une image de 170 × 370 pixels de jeu (densité « gros ») ou 340 × 740 (« fin »,
+// ruling R19), affichée à un facteur entier. La densité se choisit par le fragment d'URL
+// (`#pixels=fin`) ; le bouton « Pixels » le change et recharge la page.
 import * as THREE from 'three';
 import {
-  TILE, gridToScreen, screenToGrid, directionIndex, integerScale, drawOrder,
-  topLeftFor, decorPlace, decorMount, placePoint, mountPoint,
+  TILE, DENSITIES, densityFromHash, setTile, gridToScreen, screenToGrid, directionIndex, integerScale,
+  drawOrder, topLeftFor, decorPlace, placePoint,
 } from './iso.js';
 import { HeroLayers } from './hero.js';
 
-const GAME = { w: 170, h: 370 };
+const DENSITY = densityFromHash(location.hash);
+const CONF = DENSITIES[DENSITY];
+setTile(CONF.tile);
+const GAME = CONF.game;
+const K = CONF.k;                                   // pixels de jeu par pixel « gros » (1 ou 2)
 const UI_TOP = Math.round(GAME.h * 2 / 3);          // bandeau de commandes : tiers bas
 const ASSETS = new URL('../assets/', import.meta.url); // chemins relatifs : la page reste publiable telle quelle
 
-// Centre de la case (0, 0) dans la fenêtre de jeu : la salle 6 × 6 et ses murs tiennent dans les deux
-// tiers hauts. Les décalages ci-dessous sont en pixels de jeu ; à recaler avec TILE (tâche 8).
-const ORIGIN = { x: 85, y: 111 };
-const ROOM = 6;
+// Centre de la case (0, 0) dans la fenêtre de jeu : la salle 5 × 5 et ses murs tiennent dans les deux
+// tiers hauts. En pixels « gros » (× K).
+const ORIGIN = { x: GAME.w / 2, y: 104 * K };
+const ROOM = 5;
 
-// Pièces de décor utilisées par la salle. Leur placement (`place`, `mount`) et leur ancre sont des
-// données de decor/index.json (convention et valeurs par défaut : iso.js) : une vraie image nettoyée
-// remplace la provisoire sans toucher au code.
+// Pièces de décor utilisées par la salle. Leur placement (`place`), leur ancre et leurs flammes
+// cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
 const DECOR_NAMES = [
-  'sol_dalles_a', 'sol_dalles_b', 'mur_arriere_droit', 'mur_arriere_coin', 'mur_avant_ruine', 'arche_grille',
-  'pilier', 'coffre', 'tonneau', 'squelette_sol', 'torche_murale', 'banniere_rouge',
+  'sol_dalles_a', 'sol_dalles_b', 'mur_arriere_coin', 'arche_grille', 'mur_avant_ruine',
+  'mur_arriere_droit_c', 'mur_arriere_droit', 'mur_arriere_droit_b',
+  'pilier', 'coffre', 'tonneau', 'squelette_sol',
 ];
-// Pièces dont les pixels de flamme ne sont pas assombris (et seulement elles).
-const EMISSIVE = new Set(['torche_murale']);
+// Rayon (pixels de jeu) autour d'une flamme déclarée dans lequel les pixels couleur de flamme sont
+// émissifs (ni assombris ni éclairés) ; ailleurs, la même couleur est éclairée normalement.
+const FLAME_RADIUS = 3 * K;
+const MAX_SPOTS = 2;
 
 // --- lumière ---------------------------------------------------------------------------------
 const AMBIENT = new THREE.Color(0.30, 0.25, 0.27);
@@ -52,7 +60,8 @@ float bayer4(vec2 p) {
 const SPRITE_FRAGMENT = /* glsl */`
 uniform sampler2D map;
 uniform float flip;
-uniform float emissive;                  // 1 : pièce qui porte une flamme (torche)
+uniform vec2 texSize;                    // taille de l'image (pixels de jeu)
+uniform vec3 spots[${MAX_SPOTS}];        // flammes cuites : x, y (pixels de l'image), rayon (0 = aucune)
 uniform vec3 ambient;
 uniform vec4 lights[${MAX_LIGHTS}];      // x, y, rayon, intensité
 uniform vec3 lightColors[${MAX_LIGHTS}];
@@ -63,9 +72,15 @@ ${BAYER}
 void main() {
   vec4 c = texture(map, vec2(flip > 0.5 ? 1.0 - vUv.x : vUv.x, vUv.y));
   if (c.a < 0.5) discard;
-  // Flamme d'une pièce émissive (orange/jaune très clairs) : elle éclaire, rien ne l'assombrit.
-  // Ailleurs, les mêmes couleurs (reflets d'armure, crème de la palette) sont éclairées normalement.
-  if (emissive > 0.5 && c.r > 0.9 && c.g > 0.55) { fragColor = vec4(c.rgb, 1.0); return; }
+  // Flamme cuite (orange/jaune très clairs, près d'une flamme déclarée) : elle éclaire, rien ne
+  // l'assombrit. Ailleurs, les mêmes couleurs (reflets d'armure, crème, pierre éclairée) sont
+  // éclairées normalement.
+  if (c.r > 0.9 && c.g > 0.55) {
+    vec2 t = vec2(flip > 0.5 ? 1.0 - vUv.x : vUv.x, 1.0 - vUv.y) * texSize;
+    for (int i = 0; i < ${MAX_SPOTS}; i++) {
+      if (spots[i].z > 0.0 && length(t - spots[i].xy) <= spots[i].z) { fragColor = vec4(c.rgb, 1.0); return; }
+    }
+  }
   vec3 light = ambient;
   for (int i = 0; i < ${MAX_LIGHTS}; i++) {
     vec2 d = (vPos - lights[i].xy) * vec2(1.0, 1.6);
@@ -128,17 +143,16 @@ async function loadTexture(path, flipY = true) {
 }
 
 async function loadAssets() {
-  const [decorIndex, heroIndex] = await Promise.all([loadJSON('decor/index.json'), loadJSON('hero/index.json')]);
-  const names = DECOR_NAMES;
+  const [decorIndex, heroIndex] = await Promise.all([loadJSON(`${CONF.decor}index.json`), loadJSON(`${CONF.hero}index.json`)]);
   const decor = {};
-  await Promise.all(names.map(async name => {
-    if (!decorIndex[name]) throw new Error(`pièce de décor « ${name} » absente de decor/index.json`);
-    decor[name] = { meta: decorIndex[name], texture: await loadTexture(`decor/${name}.png`) };
+  await Promise.all(DECOR_NAMES.map(async name => {
+    if (!decorIndex[name]) throw new Error(`pièce de décor « ${name} » absente de ${CONF.decor}index.json`);
+    decor[name] = { meta: decorIndex[name], texture: await loadTexture(`${CONF.decor}${name}.png`) };
   }));
   const sheets = {};
   const layers = ['corps', ...heroIndex.calques.filter(n => n !== 'corps')];
   const loaded = await Promise.all(layers.map(async name =>
-    [name, { meta: await loadJSON(`hero/${name}.json`), texture: await loadTexture(`hero/${name}.png`, false) }]));
+    [name, { meta: await loadJSON(`${CONF.hero}${name}.json`), texture: await loadTexture(`${CONF.hero}${name}.png`, false) }]));
   for (const [name, sheet] of loaded) sheets[name] = sheet;   // ordre de dessin : corps d'abord
   return { decor, sheets };
 }
@@ -149,19 +163,25 @@ function tileCenter(gx, gy) {
   return { x: ORIGIN.x + s.x, y: ORIGIN.y + s.y };
 }
 
-function makeSpriteMaterial(texture, lightUniforms, flip = false, emissive = false) {
+// `flames` : flammes cuites de l'image [[x, y], …] (pixels de l'image, non mirrorée).
+function makeSpriteMaterial(texture, w, h, lightUniforms, flip = false, flames = []) {
+  const spots = Array.from({ length: MAX_SPOTS }, (_, i) =>
+    flames[i] ? new THREE.Vector3(flames[i][0], flames[i][1], FLAME_RADIUS) : new THREE.Vector3());
   return new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
     depthTest: false, depthWrite: false,
-    uniforms: { map: { value: texture }, flip: { value: flip ? 1 : 0 }, emissive: { value: emissive ? 1 : 0 }, ...lightUniforms },
+    uniforms: {
+      map: { value: texture }, flip: { value: flip ? 1 : 0 },
+      texSize: { value: new THREE.Vector2(w, h) }, spots: { value: spots }, ...lightUniforms,
+    },
   });
 }
 
 const QUAD = new THREE.PlaneGeometry(1, 1);
 
 class Sprite {
-  constructor(texture, w, h, lightUniforms, flip = false, emissive = false) {
-    this.mesh = new THREE.Mesh(QUAD, makeSpriteMaterial(texture, lightUniforms, flip, emissive));
+  constructor(texture, w, h, lightUniforms, flip = false, flames = []) {
+    this.mesh = new THREE.Mesh(QUAD, makeSpriteMaterial(texture, w, h, lightUniforms, flip, flames));
     this.mesh.frustumCulled = false;
     this.mesh.scale.set(w, h, 1);
     this.w = w; this.h = h;
@@ -176,23 +196,33 @@ function placeAt(sprite, meta, point, flip) {
   sprite.moveTo(p.x, p.y);
 }
 
+// Salle 5 × 5 : coin au fond, murs arrière droit (cases (g, 0)) et gauche (miroir, cases (0, g)),
+// l'arche dans le mur droit, une torche par mur (variantes à torche cuite, ruling R20 ; le mur sans
+// torche ailleurs), mur en ruine sur une partie des arêtes avant.
+const BACK_RIGHT = [null, 'mur_arriere_droit_c', 'arche_grille', 'mur_arriere_droit', 'mur_arriere_droit_c'];
+const BACK_LEFT = [null, 'mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_b', 'mur_arriere_droit_c'];
+const FRONT_LEFT = [0, 1, 3];     // cases (g, ROOM − 1)
+const FRONT_RIGHT = [0, 2, 3];    // cases (ROOM − 1, g), miroir
+const PROPS = [['tonneau', 0, 1], ['coffre', 1, 0], ['pilier', 4, 0]];
+
 function buildRoom(decor, scene, lightUniforms) {
   const groups = { floor: [], back: [], inside: [], front: [] };
   const blocked = new Set();
-  const torches = [];
-  const add = (group, name, gx, gy, layer = 0, flip = false, point = null) => {
+  const flames = [];
+  const add = (group, name, gx, gy, layer = 0, flip = false) => {
     const { meta, texture } = decor[name];
-    const s = new Sprite(texture, meta.width, meta.height, lightUniforms, flip, EMISSIVE.has(name));
-    placeAt(s, meta, point ?? placePoint(tileCenter(gx, gy), decorPlace(name, meta), flip), flip);
+    const lights = meta.lights ?? [];
+    const s = new Sprite(texture, meta.width, meta.height, lightUniforms, flip, lights);
+    const p = topLeftFor(placePoint(tileCenter(gx, gy), decorPlace(name, meta), flip),
+      { x: meta.anchor_x, y: meta.anchor_y }, meta.width, flip);
+    s.moveTo(p.x, p.y);
     scene.add(s.mesh);
     groups[group].push({ gx, gy, layer, sprite: s });
+    // Flamme cuite → lumière de la salle (centre du pixel de flamme, en pixels de jeu).
+    for (const [x, y] of lights) {
+      flames.push({ x: Math.round(p.x) + (flip ? meta.width - x + 0.5 : x - 0.5), y: Math.round(p.y) + y - 0.5 });
+    }
     return s;
-  };
-  // Accroché au milieu de la face du mur arrière droit (flip = false) ou gauche (flip = true).
-  const mount = (name, gx, gy, flip) => {
-    const p = mountPoint(tileCenter(gx, gy), decorMount(decor[name].meta), flip);
-    add('back', name, gx, gy, 1, flip, p);
-    return { ...p, flip };
   };
 
   for (let gx = 0; gx < ROOM; gx++) {
@@ -200,26 +230,19 @@ function buildRoom(decor, scene, lightUniforms) {
       add('floor', (gx * 7 + gy * 13) % 3 === 0 ? 'sol_dalles_b' : 'sol_dalles_a', gx, gy);
     }
   }
-  add('floor', 'squelette_sol', 1, 4, 1);
+  add('floor', 'squelette_sol', 1, 3, 1);
 
   add('back', 'mur_arriere_coin', 0, 0, -1);
-  for (let g = 0; g < ROOM; g++) {
-    if (g === 2) add('back', 'arche_grille', 2, 0);
-    else if (g !== 3) add('back', 'mur_arriere_droit', g, 0);
-    add('back', 'mur_arriere_droit', 0, g, 0, true);      // mur arrière gauche = miroir
+  for (let g = 1; g < ROOM; g++) {
+    add('back', BACK_RIGHT[g], g, 0);
+    add('back', BACK_LEFT[g], 0, g, 0, true);          // mur arrière gauche = miroir
   }
-  torches.push(mount('torche_murale', 4, 0, false));
-  torches.push(mount('torche_murale', 0, 2, true));
-  mount('banniere_rouge', 0, 4, true);
-
-  for (const [name, gx, gy] of [['pilier', 0, 5], ['tonneau', 1, 0], ['coffre', 5, 1]]) {
+  for (const [name, gx, gy] of PROPS) {
     add('inside', name, gx, gy);
     blocked.add(`${gx},${gy}`);
   }
-  for (const gy of [0, 1, 3, 4, 5]) add('front', 'mur_avant_ruine', 5, gy);
-
-  // Flamme : quelques pixels au-dessus de l'ancre de la torche (centre de la colonne d'ancre).
-  const flames = torches.map(p => ({ x: p.x + (p.flip ? -0.5 : 0.5), y: p.y - 9 }));
+  for (const g of FRONT_LEFT) add('front', 'mur_avant_ruine', g, ROOM - 1);
+  for (const g of FRONT_RIGHT) add('front', 'mur_avant_ruine', ROOM - 1, g, 0, true);
   return { groups, blocked, flames };
 }
 
@@ -312,7 +335,7 @@ async function main() {
   const hero = new HeroLayers(renderer, sheets);
   const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
   scene.add(heroSprite.mesh);
-  const player = { gx: 3, gy: 3, path: [], dir: 0, action: 'idle' };
+  const player = { gx: 2, gy: 2, path: [], dir: 0, action: 'idle' };
 
   const post = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: POST_VERTEX, fragmentShader: POST_FRAGMENT,
@@ -328,13 +351,25 @@ async function main() {
   post.frustumCulled = false;
   const postScene = new THREE.Scene().add(post);
 
-  // Équipement : un bouton par pièce ; une seule pièce par emplacement (casque_1 / casque_2…).
+  // Équipement : un bouton par pièce, groupés par emplacement ; une seule pièce par emplacement
+  // (casque_1 / casque_2…), toucher la pièce portée l'enlève. Tenue de départ : celle du fragment
+  // d'URL (gardée au changement de densité), sinon la première pièce de chaque emplacement.
   const items = hero.items;
-  let worn = [];
-  for (const name of items) if (!worn.some(w => slotOf(w) === slotOf(name))) worn.push(name);
+  const fromHash = /(?:^#|&)tenue=([^&]*)/.exec(location.hash);
+  let worn = fromHash ? decodeURIComponent(fromHash[1]).split(',').filter(n => items.includes(n)) : [];
+  if (!fromHash) for (const name of items) if (!worn.some(w => slotOf(w) === slotOf(name))) worn.push(name);
   const buttons = new Map();
   const bar = document.getElementById('equipement');
+  const slotGroups = new Map();
   for (const name of items) {
+    if (!slotGroups.has(slotOf(name))) {
+      const g = document.createElement('span');
+      g.className = 'emplacement';
+      g.setAttribute('role', 'group');
+      g.setAttribute('aria-label', SLOT_LABELS[slotOf(name)] ?? slotOf(name));
+      (slotOf(name) === 'epee' || slotOf(name) === 'bouclier' ? document.getElementById('armes') : bar).append(g);
+      slotGroups.set(slotOf(name), g);
+    }
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = itemLabel(name, items);
@@ -343,7 +378,7 @@ async function main() {
         : [...worn.filter(n => slotOf(n) !== slotOf(name)), name];
       applyWorn();
     });
-    bar.append(b);
+    slotGroups.get(slotOf(name)).append(b);
     buttons.set(name, b);
   }
   function applyWorn() {
@@ -351,6 +386,15 @@ async function main() {
     for (const [name, b] of buttons) b.setAttribute('aria-pressed', String(worn.includes(name)));
   }
   applyWorn();
+
+  // Densité de pixels : recharge la page avec l'autre jeu d'assets, même tenue.
+  const pixels = document.getElementById('pixels');
+  pixels.textContent = `Pixels : ${DENSITY === 'fin' ? 'fins' : 'gros'}`;
+  pixels.addEventListener('click', () => {
+    const other = DENSITY === 'fin' ? 'gros' : 'fin';
+    location.hash = `pixels=${other}&tenue=${encodeURIComponent(worn.join(','))}`;
+    location.reload();
+  });
 
   document.getElementById('attaque').addEventListener('click', () => {
     player.path = [];
@@ -363,7 +407,7 @@ async function main() {
   const debug = document.getElementById('debug');
   const relayout = () => {
     const v = layout(canvas, ui, renderer);
-    debug.textContent = `échelle ×${v.scale} · dpr ${v.dpr} · ${GAME.w}×${GAME.h}`;
+    debug.textContent = `pixels ${DENSITY} · échelle ×${v.scale} · dpr ${v.dpr} · ${GAME.w}×${GAME.h}`;
     return v;
   };
   let view = relayout();
@@ -390,7 +434,7 @@ async function main() {
     time += dt;
     // Déplacement.
     if (player.action === 'walk') {
-      let move = dt * 2.6;
+      let move = dt * 2.6;   // cases par seconde
       while (move > 0 && player.path.length) {
         const n = player.path[0];
         const dx = n.gx - player.gx, dy = n.gy - player.gy, d = Math.hypot(dx, dy);
@@ -413,19 +457,19 @@ async function main() {
     const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
     const glows = post.material.uniforms.glows.value;
     room.flames.forEach((f, i) => {
-      lights[i].set(f.x, f.y + 14, 92 * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
+      lights[i].set(f.x, f.y + 14 * K, 92 * K * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
       colors[i].copy(TORCH);
-      glows[i].set(f.x, f.y, 20 + 3 * flicker[i], 0.9 * flicker[i]);
+      glows[i].set(f.x, f.y, (16 + 3 * flicker[i]) * K, 0.9 * flicker[i]);
     });
     const feet = tileCenter(player.gx, player.gy);
     const k = room.flames.length;
-    lights[k].set(feet.x, feet.y - 10, 56, 0.9 * (0.9 + 0.1 * flicker[0]));
+    lights[k].set(feet.x, feet.y - 10 * K, 56 * K, 0.9 * (0.9 + 0.1 * flicker[0]));
     colors[k].setRGB(1.0, 0.68, 0.38);
 
     // Braises.
     if (Math.random() < dt * 7) {
       const f = room.flames[Math.floor(Math.random() * room.flames.length)];
-      sparks.push({ x: f.x + (Math.random() * 4 - 2), y: f.y - 2, vx: Math.random() * 6 - 3, vy: -(10 + Math.random() * 10), life: 0.6 + Math.random() * 0.7, age: 0 });
+      sparks.push({ x: f.x + (Math.random() * 4 - 2) * K, y: f.y - 2 * K, vx: (Math.random() * 6 - 3) * K, vy: -(10 + Math.random() * 10) * K, life: 0.6 + Math.random() * 0.7, age: 0 });
     }
     for (const p of sparks) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; }
     while (sparks.length && sparks[0].age > sparks[0].life) sparks.shift();
@@ -470,7 +514,8 @@ async function main() {
   // Accès pour la vérification automatique (capture headless) : pose figée, test casque/corps.
   window.__essai = {
     get view() { return view; },
-    hero, player,
+    hero, player, density: DENSITY, game: GAME, origin: ORIGIN,
+    tileCenter,
     setWorn(names) { worn = names; applyWorn(); },
     /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`). */
     layerCoverage(item, dir, frame = 0) {
@@ -507,7 +552,7 @@ async function main() {
     probe(rgb, x, y, emissive = false) {
       const tex = new THREE.DataTexture(new Uint8Array([...rgb, 255]), 1, 1);
       tex.needsUpdate = true;
-      const s = new Sprite(tex, 1, 1, lightUniforms, false, emissive);
+      const s = new Sprite(tex, 1, 1, lightUniforms, false, emissive ? [[0.5, 0.5]] : []);
       s.moveTo(x, y);
       s.mesh.renderOrder = 1e6;
       scene.add(s.mesh);

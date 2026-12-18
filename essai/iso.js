@@ -3,8 +3,28 @@
 // Repère écran : pixels de jeu, x vers la droite, y vers le bas. La case (gx, gy) a son centre en
 // gridToScreen(gx, gy) ; +gx descend vers la droite, +gy descend vers la gauche.
 
-// Taille d'une case en pixels de jeu — à recaler (tâche 8) sur la taille réelle des dalles nettoyées.
-export const TILE = { w: 32, h: 16 };
+// Densités de pixels proposées à l'auteur (ruling R19) : même cadrage à l'écran, la « fine » a deux
+// fois plus de pixels de jeu dans chaque sens (fenêtre, case, héros). La case suit la largeur des
+// dalles nettoyées (`sol_dalles_a`), le héros la fabrique (`--hero-px`).
+export const DENSITIES = {
+  gros: { game: { w: 170, h: 370 }, tile: { w: 36, h: 18 }, decor: 'decor/', hero: 'hero/', k: 1 },
+  fin: { game: { w: 340, h: 740 }, tile: { w: 72, h: 36 }, decor: 'decor-fin/', hero: 'hero-fin/', k: 2 },
+};
+
+// Densité demandée par le fragment d'URL (`#pixels=fin`) ; « gros » par défaut.
+export function densityFromHash(hash) {
+  const m = /(?:^#|&)pixels=([a-z]+)/.exec(hash ?? '');
+  return m && DENSITIES[m[1]] ? m[1] : 'gros';
+}
+
+// Taille d'une case en pixels de jeu : celle de la densité choisie (setTile), lue par toutes les
+// fonctions ci-dessous.
+export const TILE = { ...DENSITIES.gros.tile };
+
+export function setTile({ w, h }) {
+  TILE.w = w;
+  TILE.h = h;
+}
 
 export function gridToScreen(gx, gy) {
   return { x: (gx - gy) * TILE.w / 2, y: (gx + gy) * TILE.h / 2 };
