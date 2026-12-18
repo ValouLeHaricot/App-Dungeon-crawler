@@ -205,9 +205,40 @@ def make_test_helmet(offset=(0, 0, 0), scale: float = 1.0) -> Path:
     return path
 
 
-def make_test_sword(offset=(0, 0, 0), scale: float = 1.0) -> Path:
-    """GLB `epee_test.glb` : tige couchée sur l'axe de la main droite (côté +x), 0,9 m."""
-    return _make_piece("epee_test.glb", "Epee", 0.045, 0.575, 1.475, 6, 1, offset, scale)
+def make_test_sword(offset=(0, 0, 0), scale: float = 1.0, blade: str = "forward") -> Path:
+    """GLB `epee_test.glb` : épée de 1 m, pommeau à l'origine, lame vers l'avant (-Y Blender = +Z glTF)
+    ou vers le haut (`blade="up"`, ancien prompt) ; garde large à 0,2 m du pommeau."""
+    bm = bmesh.new()
+    to_y = Matrix.Rotation(math.radians(90), 4, "X")        # axe z du cylindre → -y
+    _add_cylinder(bm, 0.02, 0.0, 0.2, rings=2, matrix=to_y)                 # poignée + pommeau
+    _add_cylinder(bm, 0.03, 0.2, 1.0, rings=4, matrix=to_y)                 # lame
+    guard = Matrix.Translation((0, -0.2, 0)) @ Matrix.Rotation(math.radians(90), 4, "Y")
+    _add_cylinder(bm, 0.02, -0.12, 0.12, rings=1, matrix=guard)             # garde (axe x)
+    obj = bpy.data.objects.new("Epee", _finish(bm, "Epee"))
+    _link(obj)
+    if blade == "up":
+        obj.rotation_euler = (math.radians(-90), 0, 0)      # -y → +z
+    obj.scale = (scale, scale, scale)
+    obj.location = offset
+    path = _tmp_glb("epee_test.glb")
+    _export_only([obj], path)
+    return path
+
+
+def make_test_plastron(offset=(0, 0, 0), scale: float = 1.0) -> Path:
+    """GLB `plastron_test.glb` : tronc (cylindre r 0,23, z 0,75–1,45) et manches en T-pose (z 1,3, |x|
+    jusqu'à 1,2) ; sa plus grande dimension est l'envergure des manches, pas la largeur du torse."""
+    bm = bmesh.new()
+    _add_cylinder(bm, 0.23, 0.75, 1.45, rings=7)
+    for side in (1, -1):
+        _add_cylinder(bm, 0.07, 0.2, 1.2, rings=5, matrix=_along_x(side))
+    obj = bpy.data.objects.new("Plastron", _finish(bm, "Plastron"))
+    _link(obj)
+    obj.scale = (scale, scale, scale)
+    obj.location = offset
+    path = _tmp_glb("plastron_test.glb")
+    _export_only([obj], path)
+    return path
 
 
 def make_test_shield(offset=(0, 0, 0), scale: float = 1.0) -> Path:

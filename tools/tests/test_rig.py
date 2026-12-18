@@ -1,10 +1,15 @@
 import pytest
 
-from factory.rig import RigError, attach_equipment, load_body
-from tests.fixtures import (
-    bbox_center, bbox_overlap, make_static_mesh_glb, make_test_character, make_test_helmet,
-    make_test_shield, make_test_sword, max_distance_to_surface, reset_scene, set_frame,
+from factory.rig import (
+    GRIP_FROM_POMMEL, HEAD_FIT, HELD_SIZE, TORSO_BAND, TORSO_FIT, Fit, RigError, _anchor_region,
+    attach_equipment, load_body, parse_fit,
 )
+from tests.fixtures import (
+    BODY_HEIGHT, _evaluated_world_vertices, _world_bbox, bbox_center, bbox_overlap, make_static_mesh_glb,
+    make_test_character, make_test_helmet, make_test_plastron, make_test_shield, make_test_sword,
+    max_distance_to_surface, reset_scene, set_frame,
+)
+from mathutils import Vector  # noqa: E402 - disponible une fois bpy importé
 
 
 @pytest.fixture(autouse=True)
@@ -88,8 +93,10 @@ def test_misplaced_piece_is_realigned():
     body, arm = load_body(make_test_character())
     helmet = attach_equipment(body, arm, make_test_helmet(offset=(5, 0, 0), scale=40))
     assert bbox_overlap(helmet, body) > 0
+    rest = max_distance_to_surface(helmet, body)      # jeu voulu : casque 1,15 × la tête
+    assert rest < 0.15
     set_frame(arm, "bend", last=True)
-    assert max_distance_to_surface(helmet, body) < 0.1
+    assert max_distance_to_surface(helmet, body) < rest + 0.03
 
 
 def test_degenerate_piece_raises():
@@ -99,25 +106,122 @@ def test_degenerate_piece_raises():
         attach_equipment(body, arm, glb)
 
 
-def test_sword_anchors_to_right_hand_and_shield_to_left():
+def _hand_center(body, arm, slot):
+    lo, hi = _anchor_region(body, arm, slot)
+    return (lo + hi) / 2
+
+
+def _check_sword_in_hand(sword, hand):
+    lo, hi = _world_bbox(sword)
+    length = hi.y - lo.y
+    assert length == pytest.approx(HELD_SIZE["hand_r"] * BODY_HEIGHT, rel=0.02)
+    assert hi.y - lo.y > 3 * max(hi.x - lo.x, hi.z - lo.z)          # couchée sur l'axe avant/arrière
+    grip = Vector(((lo.x + hi.x) / 2, hi.y - GRIP_FROM_POMMEL["hand_r"] * length, (lo.z + hi.z) / 2))
+    assert (grip - hand).length < 0.01, (tuple(grip), tuple(hand))
+    # Lame vers l'avant (-Y) : la garde (sommets les plus écartés en x) est du côté du pommeau (+Y).
+    verts, _ = _evaluated_world_vertices(sword)
+    cx = (lo.x + hi.x) / 2
+    guard = [v for v in verts if abs(v.x - cx) > 0.8 * (hi.x - lo.x) / 2]
+    assert guard and all(v.y > (lo.y + hi.y) / 2 for v in guard)
+
+
+@pytest.mark.parametrize("blade", ["forward", "up"])
+def test_sword_grip_lands_on_the_hand_blade_forward(blade):
+    """Épée lame vers l'avant ou (ancien prompt) vers le haut, à la mauvaise échelle et ailleurs :
+    couchée lame vers l'avant, à la taille cible, point de prise (17 % depuis le pommeau) sur la main."""
     body, arm = load_body(make_test_character())
-    sword = attach_equipment(body, arm, make_test_sword(offset=(5, 0, 0), scale=3))
+    sword = attach_equipment(body, arm, make_test_sword(offset=(5, 2, 0), scale=3, blade=blade))
+    _check_sword_in_hand(sword, _hand_center(body, arm, "hand_r"))
+
+
+def test_held_items_are_rigid_on_the_hand_bone():
+    """Ruling R14 : épée et bouclier entièrement sur l'os de la main, aucune autre influence."""
+    body, arm = load_body(make_test_character())
+    for glb, bone in ((make_test_sword(), "RightHand"), (make_test_shield(), "LeftHand")):
+        piece = attach_equipment(body, arm, glb)
+        assert [g.name for g in piece.vertex_groups] == [bone]
+        assert all(len(v.groups) == 1 and v.groups[0].weight == 1.0 for v in piece.data.vertices)
+
+
+def test_shield_is_centred_on_the_left_hand():
+    body, arm = load_body(make_test_character())
     shield = attach_equipment(body, arm, make_test_shield(offset=(-5, 3, 0), scale=0.2))
-    for piece, sign in ((sword, 1), (shield, -1)):
-        c = bbox_center(piece)
-        assert sign * c.x > 0.9 and abs(c.y) < 0.05 and abs(c.z - 1.3) < 0.05, (piece.name, tuple(c))
+    assert (bbox_center(shield) - _hand_center(body, arm, "hand_l")).length < 0.01
 
 
-def test_sword_follows_hand_bend():
+def test_sword_moves_rigidly_with_the_hand():
+    """Pendant `bend` (main pliée de 60°) l'épée garde sa forme : distances entre sommets inchangées,
+    et elle a bien bougé avec la main."""
+    import bpy
     body, arm = load_body(make_test_character())
     sword = attach_equipment(body, arm, make_test_sword())
+    rest, _ = _evaluated_world_vertices(sword)
     set_frame(arm, "bend", last=True)
-    assert max_distance_to_surface(sword, body) < 0.03
+    posed, _ = _evaluated_world_vertices(sword)
+    pairs = [(0, len(rest) - 1), (0, len(rest) // 2), (len(rest) // 3, len(rest) - 1)]
+    for i, j in pairs:
+        assert (posed[i] - posed[j]).length == pytest.approx((rest[i] - rest[j]).length, abs=1e-4)
+    assert max((a - b).length for a, b in zip(rest, posed)) > 0.1
+    assert bpy.context.scene  # scène toujours valide
 
 
-def test_rigid_sword_would_fail_the_hand_follow_check():
+def test_without_armature_the_sword_stays_behind():
     body, arm = load_body(make_test_character())
     sword = attach_equipment(body, arm, make_test_sword())
+    rest = bbox_center(sword)
     sword.modifiers.clear()
     set_frame(arm, "bend", last=True)
-    assert max_distance_to_surface(sword, body) > 0.1
+    assert (bbox_center(sword) - rest).length < 1e-6
+
+
+def test_helmet_fit_targets_head_region(capsys):
+    body, arm = load_body(make_test_character())
+    helmet = attach_equipment(body, arm, make_test_helmet(offset=(5, 0, 0), scale=40))
+    lo, hi = _anchor_region(body, arm, "head")
+    hlo, hhi = _world_bbox(helmet)
+    assert max(hhi - hlo) == pytest.approx(HEAD_FIT * max(hi - lo), rel=0.01)
+    assert ((hlo + hhi) / 2 - (lo + hi) / 2).length < 1e-3
+    out = capsys.readouterr().out
+    assert "casque_test (head) : recalé, échelle" in out and "translation (" in out
+
+
+def test_helmet_already_in_place_is_kept_and_reported(capsys):
+    body, arm = load_body(make_test_character())
+    attach_equipment(body, arm, make_test_helmet())
+    assert "casque_test (head) : gardé tel quel, échelle 1.000" in capsys.readouterr().out
+
+
+def test_torso_fit_matches_width_not_sleeve_span():
+    """Plastron à manches (envergure 2,4 m), 3× trop grand et décalé : c'est la largeur de sa bande
+    médiane qui est calée sur celle du torse, pas sa plus grande dimension."""
+    body, arm = load_body(make_test_character())
+    plastron = attach_equipment(body, arm, make_test_plastron(offset=(4, 0, 0), scale=3))
+    lo, hi = _anchor_region(body, arm, "torso")
+    verts, _ = _evaluated_world_vertices(plastron)
+    plo, phi = _world_bbox(plastron)
+    z0, z1 = (plo.z + (phi.z - plo.z) * f for f in TORSO_BAND)
+    band = [v.x for v in verts if z0 <= v.z <= z1]
+    assert max(band) - min(band) == pytest.approx(TORSO_FIT * (hi.x - lo.x), rel=0.02)
+    assert bbox_overlap(plastron, body) > 0
+
+
+def test_fit_override_scales_and_shifts_after_the_automatic_fit():
+    body, arm = load_body(make_test_character())
+    auto = attach_equipment(body, arm, make_test_helmet(offset=(5, 0, 0), scale=40))
+    alo, ahi = _world_bbox(auto)
+    reset_scene()
+    body, arm = load_body(make_test_character())
+    fixed = attach_equipment(body, arm, make_test_helmet(offset=(5, 0, 0), scale=40),
+                             fit=Fit(1.2, (0.0, 0.0, 0.05)))
+    flo, fhi = _world_bbox(fixed)
+    assert max(fhi - flo) == pytest.approx(1.2 * max(ahi - alo), rel=1e-3)
+    shift = (flo + fhi) / 2 - (alo + ahi) / 2
+    assert shift.z == pytest.approx(0.05, abs=1e-3) and abs(shift.x) < 1e-3 and abs(shift.y) < 1e-3
+
+
+def test_parse_fit():
+    assert parse_fit("casque_1=1.1") == ("casque_1", Fit(1.1, (0.0, 0.0, 0.0)))
+    assert parse_fit("epee_1=0.9,0,-0.02,0.01") == ("epee_1", Fit(0.9, (0.0, -0.02, 0.01)))
+    for bad in ("casque_1", "casque_1=", "casque_1=1,2", "casque_1=a", "=1", "casque_1=0"):
+        with pytest.raises(ValueError, match="--fit"):
+            parse_fit(bad)
