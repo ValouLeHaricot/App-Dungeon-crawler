@@ -50,7 +50,7 @@ def pack(layer_dir: Path, out_png: Path, out_json: Path, meta_path: Path | None 
 
     out_png, out_json = Path(out_png), Path(out_json)
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(sheet, "RGBA").save(out_png)
+    Image.fromarray(sheet).save(out_png)
     out_json.write_text(json.dumps(
         {"cell": [cw, ch], "anchor": meta["anchor"], "anims": out_anims, "directions": directions},
         indent=2, ensure_ascii=False) + "\n")

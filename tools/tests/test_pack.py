@@ -96,3 +96,31 @@ def test_cli_reports_missing_anim_in_french_without_traceback(tmp_path):
     assert r.returncode == 1
     assert "introuvable" in r.stderr and "bend" in r.stderr
     assert "Traceback" not in r.stderr
+
+
+def test_multi_anim_rows_columns_and_empty_cells(tmp_path):
+    """Deux animations de longueurs différentes : row0 avance de `directions`, cols = max, reste transparent."""
+    cw, ch, dirs = 4, 3, 8
+    frames = {"idle": 2, "walk": 5}
+    layer = tmp_path / "corps"
+    for anim, n in frames.items():
+        (layer / anim).mkdir(parents=True)
+        for k in range(dirs):
+            for i in range(n):
+                Image.new("RGBA", (cw, ch), (200, 100, 50, 255)).save(layer / anim / f"{k}_{i}.png")
+                Image.new("L", (cw, ch), 77).save(layer / anim / f"{k}_{i}.depth.png")
+    (tmp_path / "rendu.json").write_text(json.dumps({
+        "cell": [cw, ch], "anchor": [2, 3], "fps": 12, "directions": dirs,
+        "anims": {a: {"frames": n, "loop": a == "idle"} for a, n in frames.items()}}))
+    from factory.pack import pack
+    pack(layer, tmp_path / "s.png", tmp_path / "s.json")
+    m = json.loads((tmp_path / "s.json").read_text())
+    assert m["anims"]["idle"]["row0"] == 0 and m["anims"]["walk"]["row0"] == 8
+    sheet = np.asarray(load(tmp_path / "s.png"))
+    assert sheet.shape == (16 * ch, 2 * 5 * cw, 4)
+    for half in (0, 5):                       # couleur, puis profondeur
+        gap = sheet[0:8 * ch, (half + 2) * cw:(half + 5) * cw]      # idle : images 2..4 absentes
+        assert not gap.any()
+        assert sheet[0:ch, half * cw:(half + 2) * cw].any()
+    assert sheet[8 * ch:, 4 * cw:5 * cw].any()          # walk : 5e image présente
+    assert sheet[8 * ch, 5 * cw, 0] == 77 and sheet[8 * ch, 5 * cw, 3] == 255

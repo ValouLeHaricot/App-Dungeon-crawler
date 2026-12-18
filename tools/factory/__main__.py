@@ -37,6 +37,9 @@ def main(argv: list | None = None) -> int:
     except (RigError, ValueError, FileNotFoundError) as err:
         print(f"Erreur : {err}", file=sys.stderr)
         return 1
+    except Exception as err:  # noqa: BLE001 - jamais de trace brute pour l'utilisateur
+        print(f"Erreur inattendue ({type(err).__name__}) : {err}", file=sys.stderr)
+        return 1
     print(f"{len(layers)} calque(s) écrit(s) dans {args.out} : {', '.join(layers)}")
     return 0
 
