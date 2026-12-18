@@ -37,6 +37,23 @@ export function resolveAnim(anims, wanted) {
   return { name: first, mode: wanted === 'idle' ? 'still' : wanted === 'walk' ? 'loop' : 'once' };
 }
 
+// Tous les calques doivent partager cellule, ancre et animations (même rendu de la fabrique) ; sinon
+// la composition par profondeur mélangerait des images décalées. Lève une erreur nommant le calque.
+export function checkLayers(sheets) {
+  const ref = sheets.corps.meta;
+  const animsOf = m => JSON.stringify(Object.entries(m.anims).map(([n, a]) => [n, a.frames, a.loop, a.row0, a.fps]));
+  for (const [name, { meta }] of Object.entries(sheets)) {
+    const diffs = [];
+    if (String(meta.cell) !== String(ref.cell)) diffs.push(`cellule ${meta.cell} au lieu de ${ref.cell}`);
+    if (String(meta.anchor) !== String(ref.anchor)) diffs.push(`ancre ${meta.anchor} au lieu de ${ref.anchor}`);
+    if (animsOf(meta) !== animsOf(ref)) diffs.push('animations différentes de celles du corps');
+    if ((meta.directions ?? 8) !== (ref.directions ?? 8)) diffs.push(`${meta.directions} directions au lieu de ${ref.directions}`);
+    if (diffs.length) {
+      throw new Error(`calque « ${name} » incompatible avec « corps » : ${diffs.join(', ')} — relancer la fabrique avec toutes les pièces ensemble`);
+    }
+  }
+}
+
 export class HeroLayers {
   /**
    * @param {THREE.WebGLRenderer} renderer
@@ -45,6 +62,7 @@ export class HeroLayers {
    */
   constructor(renderer, sheets) {
     if (!sheets.corps) throw new Error('planche « corps » manquante');
+    checkLayers(sheets);
     this.renderer = renderer;
     this.meta = sheets.corps.meta;
     const [w, h] = this.meta.cell;

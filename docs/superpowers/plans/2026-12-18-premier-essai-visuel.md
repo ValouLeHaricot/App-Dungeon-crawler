@@ -298,8 +298,8 @@ test('ordre de dessin', () => {
 - Modify : `essai/iso.js` (`TILE`), `tools/factory/render.py` (valeur par défaut de `hero_px` si l'auteur la fait changer)
 
 - [ ] **Step 1 :** Lancer le nettoyage sur `incoming/decor/*.png` ; signaler à l'auteur chaque image refusée (`PixelGridError`) avec le prompt à relancer.
-- [ ] **Step 2 :** Lancer la fabrique sur les GLB Meshy ; en cas de `RigError`, transmettre à l'auteur le message (liste des os) et la consigne d'export à corriger.
-- [ ] **Step 3 :** Recaler `TILE` sur la taille réelle des dalles nettoyées ; relancer `node --test essai/` → PASS.
+- [ ] **Step 2 :** Vérifier d'abord avec `python -m factory ... --preview` (aperçu au repos, temps par rendu, estimation du rendu complet, correspondance des animations ; `--anims idle=<action>,…` si un nom est ambigu, `--fit pièce=échelle[,dx,dy,dz]` si une pièce tombe mal), puis lancer la fabrique sur les GLB Meshy ; en cas de `RigError`, transmettre à l'auteur le message (liste des os) et la consigne d'export à corriger.
+- [ ] **Step 3 :** Recaler `TILE` sur la taille réelle des dalles nettoyées ; corriger l'échelle d'une pièce par `--scale nom=facteur` (nettoyage) et sa position par `place` / `mount` dans `assets/decor/index.json` (aucune modification de code) ; relancer `node --test essai/*.test.js` (ou `npm test --prefix essai`) → PASS.
 - [ ] **Step 4 :** Créer l'artifact de la page `essai/` avec ses assets (publication depuis fichiers), et envoyer le lien à l'auteur pour l'ouvrir sur son iPhone 15.
 - [ ] **Step 5 :** Recueillir son avis sur trois points : taille du héros à l'écran, fidélité au concept (lumière, palette), lisibilité de l'équipement. Ajuster `hero_px` / la fenêtre de jeu si demandé, re-rendre, republier.
 - [ ] **Step 6 : Commit** `git commit -am "essai: calage sur les assets réels"`
