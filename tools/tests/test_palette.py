@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image
 
-from pixel.palette import CONCEPT, darkest, extract_palette, load_palette, quantize
+from pixel.palette import CONCEPT, _srgb_to_oklab, darkest, extract_palette, load_palette, quantize
 
 
 def test_extract_palette_size_and_order():
@@ -55,3 +55,26 @@ def test_quantize_picks_nearest_color_and_keeps_exact_matches():
     assert tuple(out[0, 0, :3]) == (0, 0, 0)
     assert tuple(out[0, 1, :3]) == (255, 255, 255)
     assert tuple(out[0, 2, :3]) == (200, 30, 30)
+
+
+def _lch(palette):
+    lab = _srgb_to_oklab(palette)
+    return lab[:, 0], np.hypot(lab[:, 1], lab[:, 2]), np.degrees(np.arctan2(lab[:, 2], lab[:, 1])) % 360
+
+
+def test_palette_keeps_concept_accents():
+    light, chroma, hue = _lch(load_palette())
+    assert ((chroma > 0.12) & (abs(hue - 30) <= 30)).any(), "pas de rouge franc"
+    assert ((light > 0.65) & (chroma < 0.03)).any(), "pas de gris clair neutre"
+    assert ((light > 0.8) & (hue >= 30) & (hue <= 100)).any(), "pas de couleur de flamme claire"
+
+
+def test_palette_colors_are_distinct():
+    lab = _srgb_to_oklab(load_palette())
+    dist = np.sqrt(((lab[:, None, :] - lab[None, :, :]) ** 2).sum(axis=2))
+    np.fill_diagonal(dist, 1.0)
+    assert dist.min() >= 0.03
+
+
+def test_extracted_palette_matches_stored_file():
+    assert np.array_equal(np.array(extract_palette(CONCEPT, 32), dtype=np.uint8), load_palette())

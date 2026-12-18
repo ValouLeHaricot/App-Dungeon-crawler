@@ -12,7 +12,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ASSETS = REPO_ROOT / "assets"
 CONCEPT = REPO_ROOT / "docs/superpowers/specs/ref/concept-chevalier-torches.png"
 
-_SAMPLE_SIZE = 50_000
 _KMEANS_ITERATIONS = 40
 
 
@@ -63,22 +62,81 @@ def _kmeans(points: np.ndarray, k: int, rng: np.random.Generator) -> np.ndarray:
     return labels
 
 
-def extract_palette(path: Path, n: int = 32) -> list[tuple[int, int, int]]:
-    """n couleurs dominantes de l'image, triées de la plus sombre à la plus claire."""
-    pixels = np.array(Image.open(path).convert("RGB")).reshape(-1, 3)
-    pixels = np.unique(pixels, axis=0) if len(np.unique(pixels, axis=0)) <= n else pixels
-    rng = np.random.default_rng(0)
-    if len(pixels) > _SAMPLE_SIZE:
-        pixels = pixels[rng.choice(len(pixels), _SAMPLE_SIZE, replace=False)]
-    labels = _kmeans(_srgb_to_oklab(pixels), n, rng)
-    colors: list[tuple[int, int, int]] = []
-    for i in range(n):
-        members = pixels[labels == i]
+def _cluster_colors(colors: np.ndarray, k: int, rng: np.random.Generator) -> list[tuple[int, int, int]]:
+    """k couleurs représentatives d'un ensemble de couleurs distinctes (RGB uint8)."""
+    if k <= 0 or len(colors) == 0:
+        return []
+    if len(colors) <= k:
+        return [tuple(int(v) for v in c) for c in colors]
+    labels = _kmeans(_srgb_to_oklab(colors), k, rng)
+    out = []
+    for i in range(k):
+        members = colors[labels == i]
         if len(members):
-            mean = members.astype(np.float64).mean(axis=0)
-            colors.append(tuple(int(v) for v in np.rint(mean)))
-    colors = sorted(set(colors), key=_luminance)
-    return colors
+            out.append(tuple(int(v) for v in np.rint(members.astype(np.float64).mean(axis=0))))
+    return out
+
+
+# Réserves : petites zones à fort impact visuel (bannières, sang, flammes, acier)
+# qu'un k-means pondéré par la fréquence noierait dans les bruns dominants.
+# Ordre = priorité (un pixel n'appartient qu'à la première réserve qui le revendique).
+_RED_CHROMA, _RED_HUE_MAX = 0.09, 32.0  # rouges des bannières et du sang (teinte OKLab ~27°)
+_ACCENT_CHROMA = 0.11  # autres couleurs saturées : flammes, cuivre
+_BRIGHT_LIGHTNESS = 0.75  # flammes, reflets
+_STEEL_LIGHTNESS, _STEEL_CHROMA = 0.6, 0.04  # acier : gris clairs neutres
+_COOL_HUES, _COOL_CHROMA = (150.0, 300.0), 0.02  # teintes froides (bleus-gris de l'acier)
+_RESERVE_SLOTS = {"red": 3, "accent": 3, "bright": 3, "steel": 3, "cool": 2}
+_MIN_DELTA_E = 0.03  # deux couleurs plus proches que ça en OKLab comptent pour une seule
+
+
+def _closest_distance(candidate: np.ndarray, chosen_lab: np.ndarray) -> float:
+    return float(np.sqrt(((chosen_lab - candidate) ** 2).sum(axis=1).min()))
+
+
+def extract_palette(path: Path, n: int = 32) -> list[tuple[int, int, int]]:
+    """n couleurs dominantes de l'image, triées de la plus sombre à la plus claire.
+
+    Le clustering porte sur les couleurs distinctes (pas sur les pixels) pour que les
+    aplats sombres répétés ne monopolisent pas la palette ; des emplacements sont
+    réservés aux rouges, aux saturées, aux hautes lumières et aux gris d'acier, et les
+    couleurs quasi identiques (ΔE OKLab < 0.03) sont fusionnées puis remplacées par
+    les couleurs de l'image les plus éloignées de la palette.
+    """
+    pixels = np.array(Image.open(path).convert("RGB")).reshape(-1, 3)
+    colors = np.unique(pixels, axis=0)
+    rng = np.random.default_rng(0)
+    lab = _srgb_to_oklab(colors)
+    chroma = np.hypot(lab[:, 1], lab[:, 2])
+    hue = np.degrees(np.arctan2(lab[:, 2], lab[:, 1])) % 360
+    pools = {
+        "red": (chroma > _RED_CHROMA) & (hue > 10) & (hue < _RED_HUE_MAX),
+        "accent": chroma > _ACCENT_CHROMA,
+        "bright": lab[:, 0] > _BRIGHT_LIGHTNESS,
+        "steel": (lab[:, 0] > _STEEL_LIGHTNESS) & (chroma < _STEEL_CHROMA),
+        "cool": (hue > _COOL_HUES[0]) & (hue < _COOL_HUES[1]) & (chroma > _COOL_CHROMA),
+    }
+    scale = min(1.0, (n - 1) / sum(_RESERVE_SLOTS.values()))
+    candidates: list[tuple[int, int, int]] = []
+    taken = np.zeros(len(colors), dtype=bool)
+    for name, mask in pools.items():
+        mask = mask & ~taken
+        candidates += _cluster_colors(colors[mask], int(_RESERVE_SLOTS[name] * scale), rng)
+        taken |= mask
+    candidates += _cluster_colors(colors[~taken], n - len(candidates), rng)
+
+    chosen: list[tuple[int, int, int]] = []
+    chosen_lab = np.empty((0, 3))
+    for c in candidates:
+        c_lab = _srgb_to_oklab(np.array(c))
+        if len(chosen) < n and (not len(chosen) or _closest_distance(c_lab, chosen_lab) >= _MIN_DELTA_E):
+            chosen.append(c)
+            chosen_lab = np.vstack([chosen_lab, c_lab])
+    while len(chosen) < n:
+        dist = np.sqrt(((lab[:, None, :] - chosen_lab[None, :, :]) ** 2).sum(axis=2).min(axis=1))
+        i = int(dist.argmax())
+        chosen.append(tuple(int(v) for v in colors[i]))
+        chosen_lab = np.vstack([chosen_lab, lab[i]])
+    return sorted(chosen, key=_luminance)
 
 
 def load_palette(path: Path = ASSETS / "palette.json") -> np.ndarray:
@@ -104,7 +162,7 @@ def quantize(img: Image.Image, palette: np.ndarray) -> Image.Image:
         nearest = ((lab[:, None, :] - pal_lab[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
         out[opaque, :3] = pal[nearest][inverse.reshape(-1)]
         out[opaque, 3] = 255
-    return Image.fromarray(out.reshape(h, w, 4), "RGBA")
+    return Image.fromarray(out.reshape(h, w, 4))
 
 
 def darkest(palette) -> tuple[int, int, int]:
