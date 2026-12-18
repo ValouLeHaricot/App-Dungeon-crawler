@@ -3,10 +3,10 @@
 // Repère écran : pixels de jeu, x vers la droite, y vers le bas. La case (gx, gy) a son centre en
 // gridToScreen(gx, gy) ; +gx descend vers la droite, +gy descend vers la gauche.
 
-// Fenêtre de jeu (pixels fins, ruling R26) et case (décor ×2 par rapport au héros, ruling R27 : la case
-// suit la largeur des dalles nettoyées, `sol_dalles_a`).
+// Fenêtre de jeu (pixels fins, ruling R26) et case (décor ×3 par rapport au héros : ×2 en R27 puis ×1,5
+// en R33 ; la case suit la largeur des dalles nettoyées, `sol_dalles_a`).
 export const GAME = { w: 340, h: 740 };
-export const TILE = { w: 144, h: 72 };
+export const TILE = { w: 216, h: 108 };
 
 export function gridToScreen(gx, gy) {
   return { x: (gx - gy) * TILE.w / 2, y: (gx + gy) * TILE.h / 2 };

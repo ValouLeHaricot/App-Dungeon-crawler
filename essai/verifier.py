@@ -225,10 +225,11 @@ def check_page(pw, base: str, args, failures: list) -> None:
     s4 = drag(50, 0, 300, start=(W / 2, H * 0.25))
     check(not s4["stick"] and s4["action"] == "idle", "pouce dans les 40 % hauts : pas de joystick", failures)
     # Collision : longtemps vers le haut de l'écran (de dos, vers le coin du fond) → arrêté contre les
-    # murs du fond, dans la salle (bord des cases −0,5, rayon du héros 0,22).
+    # murs du fond, dans la salle (bord des cases −0,5, plus le rayon du héros).
     page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
-    s5 = drag(0, -50, 3500, "4-contre-le-mur")
-    check(-0.3 <= s5["gx"] <= 0 and -0.3 <= s5["gy"] <= 0,
+    s5 = drag(0, -50, 6000, "4-contre-le-mur")
+    stop = -0.5 + page.evaluate("window.__essai.heroRadius")
+    check(all(stop - 0.01 <= s5[a] <= stop + 0.08 for a in ("gx", "gy")),
           f"collision : arrêté contre les murs du fond ({s5['gx']:.2f}, {s5['gy']:.2f})", failures)
     page.wait_for_timeout(1200)
     # Caméra : une fois posée, le héros revient à sa place à l'écran (x 50 %, y 42 %).

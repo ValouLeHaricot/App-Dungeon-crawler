@@ -63,10 +63,10 @@ test('placement du décor lu dans l\'index, avec valeurs par défaut', () => {
   assert.deepEqual(mountPoint({ x: 10, y: 20 }, [1, -21], true), { x: 10 - TILE.w / 4 - 1, y: 20 - TILE.h / 4 - 21 });
 });
 
-test('fenêtre fine (R26) et case du décor ×2 (R27) en isométrie 2:1', () => {
+test('fenêtre fine (R26) et case du décor ×3 (R27 puis R33 : ×1,5) en isométrie 2:1', () => {
   assert.deepEqual(GAME, { w: 340, h: 740 });
-  assert.deepEqual(TILE, { w: 144, h: 72 });
-  assert.deepEqual(gridToScreen(1, 0), { x: 72, y: 36 });
+  assert.deepEqual(TILE, { w: 216, h: 108 });
+  assert.deepEqual(gridToScreen(1, 0), { x: 108, y: 54 });
 });
 
 test('flammes éclairantes bornées : une lumière reste au héros, zéro flamme permis', () => {

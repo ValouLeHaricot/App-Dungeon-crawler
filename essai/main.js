@@ -1,6 +1,6 @@
 // Page d'essai : une salle isométrique plus grande que l'écran, le héros en calques, lumière de torches.
 // Tout est rendu dans une image de 340 × 740 pixels de jeu (pixels fins, ruling R26), affichée à un
-// facteur entier. Le décor est deux fois plus grand que le héros (case 144 × 72, ruling R27) ; la
+// facteur entier. Le décor est trois fois plus grand que le héros (case 216 × 108 : ×2 en R27, ×1,5 en R33) ; la
 // caméra suit le héros (R28) ; il marche au joystick virtuel, au pouce (R29).
 import * as THREE from 'three';
 import {
@@ -23,8 +23,9 @@ const HERO_ON_SCREEN = { x: 0.5, y: 0.42 };
 // Joystick (pixels CSS) : zone morte, rayon de vitesse max ; vitesse max en cases par seconde ; zone
 // où le pouce peut se poser (fraction basse de l'écran).
 const STICK = { dead: 10, max: 60, zone: 0.6 };
-const SPEED = 1.3;
-const HERO_RADIUS = 0.22;                           // cases
+// R33 : case ×1,5 → mêmes vitesse et rayon à l'écran qu'avec la case de 144 (1,3 et 0,22 case).
+const SPEED = 1.3 * 144 / TILE.w;                   // ≈ 0,87 case/s
+const HERO_RADIUS = 0.22 * 144 / TILE.w;            // ≈ 0,15 case
 
 // Pièces de décor utilisées par la salle. Leur placement (`place`), leur ancre et leurs flammes
 // cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
@@ -548,7 +549,7 @@ async function main() {
   // Accès pour la vérification automatique (capture headless) : pose figée, test casque/corps.
   window.__essai = {
     get view() { return view; },
-    hero, player, game: GAME, origin: ORIGIN,
+    hero, player, game: GAME, origin: ORIGIN, heroRadius: HERO_RADIUS,
     tileCenter,
     get camera() { return { x: cam.px, y: cam.py }; },
     /** Position du héros à l'écran (pixels de jeu de la fenêtre). */

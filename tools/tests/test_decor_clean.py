@@ -263,6 +263,8 @@ def test_flame_lights_are_centres_of_flame_clusters(tmp_path):
     art[3:6, 3, :3] = (249, 227, 164)           # … à cœur jaune (colonne 3, rangées 3-5) : pixel (3, 4)
     art[10, 20:23, :3] = (250, 244, 222)        # flamme 2, tout cœur (rangée 10, colonnes 20-22) : (21, 10)
     art[14:18, 8:14, :3] = (242, 153, 54)       # pierre éclairée orange, sans cœur : ignorée
+    art[16:18, 25:28, :3] = (242, 153, 54)      # reflet (tringle de bannière) : un seul pixel de cœur…
+    art[17, 26, :3] = (249, 227, 164)           # … pas une flamme (MIN_FLAME_CORE)
     assert flame_lights(art) == [[3, 4], [21, 10]]
 
 

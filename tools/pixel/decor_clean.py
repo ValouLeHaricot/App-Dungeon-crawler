@@ -327,11 +327,17 @@ def clean_decor(src: Path, out: Path, palette: np.ndarray, scale: float = 1.0,
     return meta
 
 
+# Pixels de cœur jaune-blanc qu'il faut au moins à un amas pour être une flamme : un reflet isolé
+# (tringle de bannière, case de 216 px, R33) n'en a qu'un.
+MIN_FLAME_CORE = 3
+
+
 def flame_lights(art: np.ndarray) -> list:
     """Flammes cuites dans une image nettoyée : pour chaque amas 8-connexe de pixels de flamme
     (couleurs que la page traite comme flamme : r > 0,9, v > 0,55) qui contient un cœur jaune-blanc
-    (r > 0,95, v > 0,8), le pixel [x, y] (colonne, rangée depuis le coin haut-gauche) du cœur le plus
-    proche de son barycentre. Les amas orangés sans cœur (pierre éclairée, reflets) sont ignorés."""
+    (r > 0,95, v > 0,8) d'au moins MIN_FLAME_CORE pixels, le pixel [x, y] (colonne, rangée depuis le
+    coin haut-gauche) du cœur le plus proche de son barycentre. Les amas orangés sans cœur (pierre
+    éclairée) ou à cœur d'un ou deux pixels (reflets) sont ignorés."""
     from scipy import ndimage
     rgb = art[..., :3].astype(float) / 255
     opaque = art[..., 3] == 255
@@ -341,7 +347,7 @@ def flame_lights(art: np.ndarray) -> list:
     centres = []
     for i in range(1, n + 1):
         ys, xs = np.nonzero((labels == i) & core)
-        if len(xs):
+        if len(xs) >= MIN_FLAME_CORE:
             j = int(np.argmin((xs - xs.mean()) ** 2 + (ys - ys.mean()) ** 2))
             centres.append([int(xs[j]), int(ys[j])])
     return sorted(centres, key=lambda c: (c[1], c[0]))

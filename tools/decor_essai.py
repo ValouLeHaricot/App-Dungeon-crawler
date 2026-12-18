@@ -1,5 +1,6 @@
 """Décor réel de la page d'essai : nettoie `incoming/decor/*.png` dans `assets/decor/` (pixels fins,
-ruling R26 ; case de TILE_W × TILE_W/2 px de jeu, décor ×2 par rapport au héros, ruling R27), puis
+ruling R26 ; case de TILE_W × TILE_W/2 px de jeu, décor ×3 par rapport au héros : ×2 en R27 puis ×1,5
+en R33), puis
 écrit dans l'index le placement `place` de chaque pièce.
 
     cd tools && python3 decor_essai.py
@@ -41,7 +42,7 @@ ROOT = Path(__file__).resolve().parent.parent
 INCOMING = ROOT / "incoming" / "decor"
 OUT = ROOT / "assets" / "decor"
 FLOOR = "sol_dalles_a"
-TILE_W = 144
+TILE_W = 216   # R33 : 144 × 1,5 (la cellule source suit : CELL ÷ 1,5)
 # Facteurs par pièce (> 1 réduit) par rapport à l'échelle du sol (avant mise à hauteur des murs).
 SCALES = {"banniere_rouge": 1.5}
 FLAMES = ("mur_arriere_droit", "mur_arriere_droit_b", "torche_murale")
