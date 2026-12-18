@@ -35,7 +35,7 @@ const FLAME_RADIUS = 3 * K;
 const MAX_SPOTS = 2;
 
 // --- lumière ---------------------------------------------------------------------------------
-const AMBIENT = new THREE.Color(0.30, 0.25, 0.27);
+const AMBIENT = new THREE.Color(0.38, 0.32, 0.33);   // recalé (tâche 8) : héros Meshy aux textures sombres
 const TORCH = new THREE.Color(1.0, 0.56, 0.24);
 const MAX_LIGHTS = 6, MAX_SPARKS = 24;
 
@@ -163,10 +163,11 @@ function tileCenter(gx, gy) {
   return { x: ORIGIN.x + s.x, y: ORIGIN.y + s.y };
 }
 
-// `flames` : flammes cuites de l'image [[x, y], …] (pixels de l'image, non mirrorée).
+// `flames` : flammes cuites de l'image [[x, y], …] (pixel central de chaque flamme : colonne, rangée de
+// l'image non mirrorée).
 function makeSpriteMaterial(texture, w, h, lightUniforms, flip = false, flames = []) {
   const spots = Array.from({ length: MAX_SPOTS }, (_, i) =>
-    flames[i] ? new THREE.Vector3(flames[i][0], flames[i][1], FLAME_RADIUS) : new THREE.Vector3());
+    flames[i] ? new THREE.Vector3(flames[i][0] + 0.5, flames[i][1] + 0.5, FLAME_RADIUS) : new THREE.Vector3());
   return new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
     depthTest: false, depthWrite: false,
@@ -220,7 +221,7 @@ function buildRoom(decor, scene, lightUniforms) {
     groups[group].push({ gx, gy, layer, sprite: s });
     // Flamme cuite → lumière de la salle (centre du pixel de flamme, en pixels de jeu).
     for (const [x, y] of lights) {
-      flames.push({ x: Math.round(p.x) + (flip ? meta.width - x + 0.5 : x - 0.5), y: Math.round(p.y) + y - 0.5 });
+      flames.push({ x: Math.round(p.x) + (flip ? meta.width - 1 - x : x) + 0.5, y: Math.round(p.y) + y + 0.5 });
     }
     return s;
   };
@@ -463,7 +464,7 @@ async function main() {
     });
     const feet = tileCenter(player.gx, player.gy);
     const k = room.flames.length;
-    lights[k].set(feet.x, feet.y - 10 * K, 56 * K, 0.9 * (0.9 + 0.1 * flicker[0]));
+    lights[k].set(feet.x, feet.y - 16 * K, 60 * K, 1.5 * (0.9 + 0.1 * flicker[0]));   // lumière qui suit le héros
     colors[k].setRGB(1.0, 0.68, 0.38);
 
     // Braises.
@@ -552,7 +553,7 @@ async function main() {
     probe(rgb, x, y, emissive = false) {
       const tex = new THREE.DataTexture(new Uint8Array([...rgb, 255]), 1, 1);
       tex.needsUpdate = true;
-      const s = new Sprite(tex, 1, 1, lightUniforms, false, emissive ? [[0.5, 0.5]] : []);
+      const s = new Sprite(tex, 1, 1, lightUniforms, false, emissive ? [[0, 0]] : []);
       s.moveTo(x, y);
       s.mesh.renderOrder = 1e6;
       scene.add(s.mesh);

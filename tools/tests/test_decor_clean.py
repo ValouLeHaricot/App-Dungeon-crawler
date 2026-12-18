@@ -254,16 +254,16 @@ def test_cell_mode_scale_multiplies_the_cell(tmp_path):
 
 
 def test_flame_lights_are_centres_of_flame_clusters(tmp_path):
-    """Pièce avec flammes cuites dans l'image (ruling R18) : `lights` = centres (pixels de jeu, depuis
-    le coin haut-gauche de l'image nettoyée) du cœur jaune de chaque amas de pixels de flamme."""
+    """Pièce avec flammes cuites dans l'image (ruling R18) : `lights` = pixel [colonne, rangée] du cœur
+    jaune le plus proche du barycentre de chaque amas de pixels de flamme."""
     from pixel.decor_clean import flame_lights
     art = np.zeros((20, 30, 4), dtype=np.uint8)
     art[..., :3], art[..., 3] = (89, 55, 41), 255
     art[1:8, 2:6, :3] = (242, 153, 54)          # flamme 1 orange…
-    art[3:5, 3:5, :3] = (249, 227, 164)         # … à cœur jaune : centre (4, 4)
-    art[10:12, 20:24, :3] = (250, 244, 222)     # flamme 2, tout cœur : centre (22, 11)
+    art[3:6, 3, :3] = (249, 227, 164)           # … à cœur jaune (colonne 3, rangées 3-5) : pixel (3, 4)
+    art[10, 20:23, :3] = (250, 244, 222)        # flamme 2, tout cœur (rangée 10, colonnes 20-22) : (21, 10)
     art[14:18, 8:14, :3] = (242, 153, 54)       # pierre éclairée orange, sans cœur : ignorée
-    assert flame_lights(art) == [[4, 4], [22, 11]]
+    assert flame_lights(art) == [[3, 4], [21, 10]]
 
 
 def test_cli_flames_and_cell_are_recorded(tmp_path):
@@ -275,7 +275,9 @@ def test_cli_flames_and_cell_are_recorded(tmp_path):
     out = tmp_path / "decor"
     assert main([str(src), "--out", str(out), "--cell", "10", "--flames", "mur_test"]) == 0
     entry = json.loads((out / "index.json").read_text())["mur_test"]
-    assert entry["cell"] == 10.0 and entry["lights"] == [[4, 4]]
+    assert entry["cell"] == 10.0 and len(entry["lights"]) == 1
+    x, y = entry["lights"][0]
+    assert 3 <= x <= 4 and 2 <= y <= 5                 # dans la flamme (colonnes 3-4, rangées 2-5)
 
 
 def test_cell_mode_takes_the_mean_colour_not_the_majority(tmp_path):

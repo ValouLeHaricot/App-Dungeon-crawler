@@ -135,7 +135,9 @@ def check_density(pw, base: str, density: str, args, failures: list) -> None:
     if helmet:
         for d in range(8):
             cov = page.evaluate(f"window.__essai.layerCoverage('{helmet}', {d})")
-            check(cov["ratio"] >= 0.98, f"direction {d} : casque visible sur le corps {cov['kept']}/{cov['total']}", failures)
+            # 95 % : le bas du heaume passe légitimement derrière les épaules (ruling R10) ; un crâne
+            # qui perce le casque en coûte 20 à 30 %.
+            check(cov["ratio"] >= 0.95, f"direction {d} : casque visible sur le corps {cov['kept']}/{cov['total']}", failures)
     # Contre-épreuve : le test de profondeur agit vraiment (le corps cache une pièce tenue de dos).
     held = [n for n in layers if n.startswith(("epee", "bouclier"))]
     if held:

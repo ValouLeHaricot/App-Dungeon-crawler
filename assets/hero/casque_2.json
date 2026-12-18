@@ -1,0 +1,37 @@
+{
+  "cell": [
+    102,
+    98
+  ],
+  "anchor": [
+    51,
+    72
+  ],
+  "anims": {
+    "idle": {
+      "fps": 12,
+      "frames": 22,
+      "loop": true,
+      "row0": 0
+    },
+    "walk": {
+      "fps": 12,
+      "frames": 12,
+      "loop": true,
+      "row0": 8
+    },
+    "attack": {
+      "fps": 12,
+      "frames": 19,
+      "loop": false,
+      "row0": 16
+    },
+    "hit": {
+      "fps": 12,
+      "frames": 21,
+      "loop": false,
+      "row0": 24
+    }
+  },
+  "directions": 8
+}

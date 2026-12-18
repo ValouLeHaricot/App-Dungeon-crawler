@@ -59,8 +59,8 @@ class DecorMeta:
     détection) : taille en pixels de l'image source d'un pixel de sortie avant `scale` ; None si la
     grille d'art a été détectée.
 
-    Clé facultative écrite par le nettoyage (`--flames`) : `lights` [[x, y], …], centres des flammes
-    cuites dans l'image (pixels de jeu depuis le coin haut-gauche ; ruling R18).
+    Clé facultative écrite par le nettoyage (`--flames`) : `lights` [[x, y], …], pixel central (colonne,
+    rangée depuis le coin haut-gauche) de chaque flamme cuite dans l'image (ruling R18).
 
     L'index peut aussi porter, par pièce, des clés écrites à la main ou par le décor provisoire et
     gardées par le nettoyage : `place` [dx, dy] (pixels de jeu, ancre par rapport au centre de sa
@@ -328,10 +328,10 @@ def clean_decor(src: Path, out: Path, palette: np.ndarray, scale: float = 1.0,
 
 
 def flame_lights(art: np.ndarray) -> list:
-    """Centres [x, y] (entiers, pixels depuis le coin haut-gauche) des flammes cuites dans une image
-    nettoyée : amas 8-connexes de pixels de flamme (couleurs que la page traite comme flamme :
-    r > 0,9, v > 0,55) qui contiennent un cœur jaune-blanc (r > 0,95, v > 0,8) ; le centre est celui
-    du cœur. Les amas orangés sans cœur (pierre éclairée, reflets) ne sont pas des flammes."""
+    """Flammes cuites dans une image nettoyée : pour chaque amas 8-connexe de pixels de flamme
+    (couleurs que la page traite comme flamme : r > 0,9, v > 0,55) qui contient un cœur jaune-blanc
+    (r > 0,95, v > 0,8), le pixel [x, y] (colonne, rangée depuis le coin haut-gauche) du cœur le plus
+    proche de son barycentre. Les amas orangés sans cœur (pierre éclairée, reflets) sont ignorés."""
     from scipy import ndimage
     rgb = art[..., :3].astype(float) / 255
     opaque = art[..., 3] == 255
@@ -342,7 +342,8 @@ def flame_lights(art: np.ndarray) -> list:
     for i in range(1, n + 1):
         ys, xs = np.nonzero((labels == i) & core)
         if len(xs):
-            centres.append([int(round(xs.mean() + 0.5)), int(round(ys.mean() + 0.5))])
+            j = int(np.argmin((xs - xs.mean()) ** 2 + (ys - ys.mean()) ** 2))
+            centres.append([int(xs[j]), int(ys[j])])
     return sorted(centres, key=lambda c: (c[1], c[0]))
 
 
