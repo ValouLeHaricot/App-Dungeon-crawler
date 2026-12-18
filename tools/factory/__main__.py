@@ -1,4 +1,10 @@
-"""Ligne de commande : `python -m factory --body corps.glb --items casque.glb ... --anims idle,walk --out assets/hero/`."""
+"""Ligne de commande : `python -m factory --body corps.glb --items casque.glb ... --anims idle,walk --out assets/hero/`.
+
+`--anims` accepte des noms logiques seuls (`idle,walk,attack,hit` : l'action est cherchée par nom) ou
+associés au nom de l'action du GLB (`idle=Idle_03,walk=Walking,attack=Attack,hit=Hit_Reaction`).
+`--preview` : pose de repos, une image par direction, tous calques composés dans `<out>/apercu.png`,
+avec le temps de chaque rendu et une estimation de la durée du rendu complet.
+"""
 from __future__ import annotations
 
 import argparse
@@ -8,30 +14,63 @@ import tempfile
 from pathlib import Path
 
 from factory.pack import pack_all
-from factory.render import RenderSpec, render_layers
-from factory.rig import RigError
+from factory.render import RenderSpec, render_layers, render_preview
+from factory.rig import RigError, parse_fit
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="factory", description="Rend un héros Meshy en planches de sprites pixel art.")
     p.add_argument("--body", required=True, type=Path, help="GLB du corps (avec armature et animations)")
     p.add_argument("--items", nargs="*", default=[], type=Path, help="GLB des pièces d'équipement")
-    p.add_argument("--anims", required=True, help="animations séparées par des virgules (ex. idle,walk,attack,hit)")
+    p.add_argument("--anims", default="",
+                   help="animations séparées par des virgules : idle,walk,attack,hit ou idle=Idle_03,walk=Walking,…")
     p.add_argument("--out", required=True, type=Path, help="dossier de sortie : <calque>.png + <calque>.json")
     p.add_argument("--hero-px", type=int, default=56, help="hauteur du héros en pixels de jeu (56)")
     p.add_argument("--fps", type=int, default=12, help="images par seconde (12)")
+    p.add_argument("--fit", action="append", default=[], metavar="PIÈCE=ÉCHELLE[,DX,DY,DZ]",
+                   help="corrige le calage automatique d'une pièce : échelle multiplicative, décalage en mètres "
+                        "(axes Blender, y vers l'arrière, z vers le haut) ; répétable")
+    p.add_argument("--preview", action="store_true",
+                   help="aperçu rapide (pose de repos, 1 image par direction, calques composés) dans <out>/apercu.png")
     return p
+
+
+def parse_anims(text: str) -> tuple:
+    """`idle=Idle_03,walk` → (["idle", "walk"], {"idle": "Idle_03"})."""
+    names, actions = [], {}
+    for part in (a.strip() for a in text.split(",")):
+        if not part:
+            continue
+        logical, sep, action = (x.strip() for x in part.partition("="))
+        if not logical or (sep and not action) or logical in names:
+            raise ValueError(f"--anims : « {part} » invalide (nom ou nom=action, chaque nom une fois)")
+        names.append(logical)
+        if sep:
+            actions[logical] = action
+    return names, actions
 
 
 def main(argv: list | None = None) -> int:
     args = build_parser().parse_args(argv)
-    anims = [a.strip() for a in args.anims.split(",") if a.strip()]
-    if not anims:
-        print("Erreur : aucune animation demandée (--anims).", file=sys.stderr)
-        return 1
     try:
+        anims, actions = parse_anims(args.anims)
+        fits = dict(parse_fit(f) for f in args.fit)
+        if not anims and not args.preview:
+            print("Erreur : aucune animation demandée (--anims).", file=sys.stderr)
+            return 1
+        if args.preview:
+            spec = RenderSpec(body=args.body, items=list(args.items), anims=anims, actions=actions, fits=fits,
+                              fps=args.fps, hero_px=args.hero_px, out=args.out)
+            png = args.out / "apercu.png"
+            cost = render_preview(spec, png)
+            print(f"Aperçu écrit : {png}")
+            print(f"Rendu moyen (un calque, une direction, couleur + profondeur) : {cost['seconds_per_render']:.1f} s")
+            if cost["renders_full"]:
+                print(f"Rendu complet estimé : {cost['renders_full']} rendus × {cost['seconds_per_render']:.1f} s "
+                      f"≈ {cost['estimate_s'] / 60:.0f} min")
+            return 0
         with tempfile.TemporaryDirectory(prefix="fabrique_") as tmp:
-            spec = RenderSpec(body=args.body, items=list(args.items), anims=anims,
+            spec = RenderSpec(body=args.body, items=list(args.items), anims=anims, actions=actions, fits=fits,
                               fps=args.fps, hero_px=args.hero_px, out=Path(tmp))
             render_layers(spec)
             layers = pack_all(Path(tmp), args.out)

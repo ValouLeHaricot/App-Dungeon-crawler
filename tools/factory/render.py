@@ -38,7 +38,8 @@ from __future__ import annotations
 import json
 import math
 import tempfile
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import bpy
@@ -46,7 +47,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from PIL import Image
 
-from factory.rig import RigError, attach_equipment, load_body
+from factory.rig import Fit, RigError, attach_equipment, load_body
 from pixel.palette import darkest, load_palette, quantize
 
 BODY_LAYER = "corps"
@@ -64,17 +65,29 @@ OUTLINE_PX = 1
 MARGIN_PX = 1                      # marge transparente au-delà du contour
 DEPTH_BODY_RANGE = (1, 253)
 EQUIPMENT_DEPTH_BIAS = 2
-# Animations jouées en boucle ; toutes les autres (attack, hit…) se terminent sur leur pose finale.
+# Animations jouées en boucle (noms logiques) ; toutes les autres (attack, hit…) se terminent sur leur pose finale.
 LOOP_ANIMS = {"idle", "walk"}
+# Dérive horizontale des hanches (fraction de la hauteur du corps) au-delà de laquelle une boucle est
+# jugée « avec déplacement » (root motion) : le personnage partirait puis sauterait à chaque tour.
+ROOT_DRIFT_WARN = 0.1
+PREVIEW_ZOOM = 4
 OUTLINE_DEPTH_DROP = 2
 
 
 @dataclass(kw_only=True)
 class RenderSpec:
-    """Ce qu'il faut rendre. Champs nommés obligatoires : body, items, anims, out."""
+    """Ce qu'il faut rendre. Champs nommés obligatoires : body, items, anims, out.
+
+    `anims` : noms logiques (idle, walk, attack, hit…), utilisés partout en sortie ; `actions` associe
+    à un nom logique le nom de l'action Blender/Meshy à prendre (ex. {"idle": "Idle_03"}) ; sans
+    association, l'action est cherchée par nom (voir `find_action`). `fits` : corrections de calage
+    par nom de pièce (`factory.rig.Fit`).
+    """
     body: Path
     items: list[Path]
     anims: list[str]
+    actions: dict = field(default_factory=dict)
+    fits: dict = field(default_factory=dict)
     fps: int = 12
     hero_px: int = 56
     directions: int = 8
@@ -134,36 +147,68 @@ def _screen(points: np.ndarray, anchor: np.ndarray, k: int, directions: int, sca
 
 # --- scène -------------------------------------------------------------------------------------
 
-def _find_action(name: str) -> bpy.types.Action:
-    actions = list(bpy.data.actions)
-    for a in actions:
-        if a.name == name:
-            return a
-    for a in actions:
-        if a.name.startswith(name):
-            return a
-    raise RigError(f"animation « {name} » introuvable ; animations trouvées : "
-                   f"{', '.join(a.name for a in actions) or 'aucune'}")
+def _short(name: str) -> str:
+    """Nom d'action comparable : sans préfixe `Armature|`, en minuscules."""
+    return name.rsplit("|", 1)[-1].strip().lower()
+
+
+def _object_actions() -> list:
+    """Actions qui animent un objet (pas les clés de forme des maillages)."""
+    return [a for a in bpy.data.actions
+            if not getattr(a, "slots", None) or any(sl.target_id_type == "OBJECT" for sl in a.slots)]
+
+
+def find_action(logical: str, wanted: str | None = None) -> bpy.types.Action:
+    """Action pour l'animation logique `logical`.
+
+    Avec `wanted` (association `--anims walk=Walking`) : l'action de ce nom, à la casse et au préfixe
+    `Armature|` près. Sinon : nom égal à `logical` (casse et préfixe ignorés), puis nom qui le
+    contient ; zéro ou plusieurs candidates → RigError qui liste les actions disponibles.
+    """
+    actions = _object_actions()
+    available = ", ".join(a.name for a in actions) or "aucune"
+    if wanted:
+        exact = [a for a in actions if a.name == wanted] or [a for a in actions if _short(a.name) == _short(wanted)]
+        if len(exact) == 1:
+            return exact[0]
+        raise RigError(f"animation « {logical} » : action « {wanted} » "
+                       f"{'ambiguë' if exact else 'introuvable'} ; actions disponibles : {available}")
+    key = logical.lower()
+    for candidates in ([a for a in actions if _short(a.name) == key], [a for a in actions if key in _short(a.name)]):
+        if len(candidates) == 1:
+            return candidates[0]
+        if len(candidates) > 1:
+            raise RigError(
+                f"animation « {logical} » ambiguë : {', '.join(a.name for a in candidates)} conviennent ; "
+                f"préciser avec --anims {logical}=<nom> (actions disponibles : {available})")
+    raise RigError(f"animation « {logical} » introuvable ; préciser avec --anims {logical}=<nom> "
+                   f"(actions disponibles : {available})")
 
 
 def _use_action(armature, action) -> list:
-    """Active l'action sur l'armature ; renvoie les images (scène) à échantillonner."""
+    """Active l'action sur l'armature ; renvoie les images (scène) à échantillonner.
+
+    Créneau (slot, Blender ≥ 4.4) : un créneau d'objet, de préférence celui qui porte le nom de
+    l'armature (les autres peuvent viser un autre objet du fichier).
+    """
     ad = armature.animation_data or armature.animation_data_create()
     for track in ad.nla_tracks:
         track.mute = True
     ad.action = action
-    slots = getattr(action, "slots", None)
-    if slots and getattr(ad, "action_slot", None) is None:
-        ad.action_slot = slots[0]
+    slots = [sl for sl in getattr(action, "slots", []) if sl.target_id_type == "OBJECT"]
+    if slots:
+        named = [sl for sl in slots if sl.name_display == armature.name]
+        ad.action_slot = (named or slots)[0]
     return list(action.frame_range)
 
 
 def _sample_frames(frame_range, fps: int, loop: bool) -> list:
     """Images de scène (flottantes) à échantillonner, environ `fps` par seconde.
 
-    Boucle : n = arrondi(durée × fps) images aux instants i/fps, sans la dernière clé (elle répète
-    la première pose). Hors boucle : n = arrondi(durée × fps) + 1 images réparties de la première à
-    la dernière clé incluses, pour que la pose finale (fin d'attaque, de coup reçu) soit rendue.
+    n = arrondi(durée × fps). Boucle : n images également réparties sur [première clé, dernière clé[
+    (la dernière clé répète la première pose ; le pas est le même au raccord). Hors boucle : n + 1
+    images de la première à la dernière clé incluses, pour que la pose finale (fin d'attaque, de coup
+    reçu) soit rendue.
     """
     scene = bpy.context.scene
     scene_fps = scene.render.fps / scene.render.fps_base
@@ -173,8 +218,45 @@ def _sample_frames(frame_range, fps: int, loop: bool) -> list:
     if steps == 0:
         return [start]
     if loop:
-        return [start + i * scene_fps / fps for i in range(steps)]
+        return [start + (end - start) * i / steps for i in range(steps)]
     return [start + (end - start) * i / steps for i in range(steps + 1)]
+
+
+def _hip_bone(armature):
+    bones = armature.pose.bones
+    return next((b for b in bones if _match_any(b.name, ("hips", "pelvis"))), None) or \
+        next(b for b in bones if b.parent is None)
+
+
+def _match_any(name: str, keywords) -> bool:
+    low = name.lower()
+    return any(k in low for k in keywords)
+
+
+def root_drift(armature, action, frames) -> float:
+    """Plus grand écart horizontal (m, monde) des hanches par rapport à la première image."""
+    _use_action(armature, action)
+    hip = _hip_bone(armature)
+    positions = []
+    for f in frames:
+        _set_frame(f)
+        positions.append(np.array(armature.matrix_world @ hip.head)[:2])
+    return float(max(np.linalg.norm(p - positions[0]) for p in positions))
+
+
+def root_motion_warnings(armature, frames_by_anim, body_height: float) -> list:
+    """Avertissements (français) pour les boucles dont les hanches se déplacent (root motion)."""
+    warnings = []
+    for name, (action, frames) in frames_by_anim.items():
+        if name not in LOOP_ANIMS or len(frames) < 2:
+            continue
+        drift = root_drift(armature, action, frames)
+        if drift > ROOT_DRIFT_WARN * body_height:
+            warnings.append(
+                f"Attention : l'animation « {name} » ({action.name}) déplace les hanches de {drift:.2f} m "
+                f"à l'horizontale (déplacement intégré, « root motion ») : le héros avancera puis sautera "
+                f"en arrière à chaque boucle. Exporter cette animation « sur place » (in place) dans Meshy.")
+    return warnings
 
 
 def _set_frame(frame: float) -> None:
@@ -197,6 +279,7 @@ def _setup_render(scene, size) -> None:
     scene.cycles.volume_bounces = 0
     scene.cycles.transparent_max_bounces = 2
     scene.render.film_transparent = True
+    scene.render.use_persistent_data = True     # garde la scène compilée d'un rendu au suivant
     scene.render.resolution_x, scene.render.resolution_y = size
     scene.render.resolution_percentage = 100
     scene.render.pixel_aspect_x = scene.render.pixel_aspect_y = 1
@@ -326,11 +409,14 @@ def _framing(spec: RenderSpec, armature, body_objs, all_objs, frames_by_anim) ->
     scale = (spec.hero_px - 2 * OUTLINE_PX) / span
 
     # Étendue écran de tout ce qui sera rendu (tous calques, images, directions).
+    # Sans animation (aperçu) : la pose courante seule.
     extent = np.zeros(4)  # gauche, droite, haut, bas (pixels, valeurs positives)
-    for action, frames in frames_by_anim.values():
-        _use_action(armature, action)
+    for action, frames in frames_by_anim.values() or [(None, [None])]:
+        if action is not None:
+            _use_action(armature, action)
         for f in frames:
-            _set_frame(f)
+            if f is not None:
+                _set_frame(f)
             pts = _world_vertices(all_objs)
             for k in range(spec.directions):
                 xy = _screen(pts, anchor, k, spec.directions, scale)
@@ -366,23 +452,33 @@ def _place_camera(cam, sun, framing: _Framing, k: int, directions: int) -> float
 
 # --- point d'entrée ----------------------------------------------------------------------------
 
-def render_layers(spec: RenderSpec) -> dict:
-    """Rend chaque calque seul pour chaque animation, direction et image.
+@dataclass
+class _Stage:
+    """Scène prête à rendre : calques, caméra, soleil, matériau de profondeur."""
+    armature: object
+    body_objs: list
+    layers: dict
+    all_objs: list
+    frames_by_anim: dict
+    framing: _Framing
+    palette: np.ndarray
+    ink: tuple
+    cam: object
+    sun: object
+    depth_mat: object
+    far_input: object
 
-    Écrit `out/<calque>/<anim>/<dir>_<image>.png` (RGBA, palette + contour) et
-    `.../<dir>_<image>.depth.png` (niveaux de gris 8 bits), plus `out/rendu.json` (taille de cellule,
-    ancre, fps, nombre d'images par animation, conventions de profondeur et de direction).
-    Renvoie `{calque: {anim: nb_images}}`.
-    """
-    out = Path(spec.out)
+
+def _load(spec: RenderSpec):
+    """Charge corps et pièces ; renvoie (armature, maillages du corps, calques, tous les objets)."""
     stems = [Path(p).stem for p in spec.items]
     if len(set(stems)) != len(stems) or BODY_LAYER in stems:
         raise ValueError(f"noms de pièces en double ou réservés : {', '.join(stems)}")
-    palette = load_palette()
-    ink = darkest(palette)
-
+    unknown = set(spec.fits) - set(stems)
+    if unknown:
+        raise ValueError(f"--fit pour une pièce absente : {', '.join(sorted(unknown))}")
     body, armature = load_body(Path(spec.body))
-    items = {stem: attach_equipment(body, armature, Path(p)) for stem, p in zip(stems, spec.items)}
+    items = {stem: attach_equipment(body, armature, Path(p), spec.fits.get(stem)) for stem, p in zip(stems, spec.items)}
     item_objs = set(items.values())
     # Calque corps : tous les maillages déformés par l'armature (corps, yeux, cheveux…), hors pièces.
     # Les autres objets de la scène (ex. formes d'os « Icosphere » créées par l'import glTF) ne sont pas rendus.
@@ -396,13 +492,24 @@ def render_layers(spec: RenderSpec) -> dict:
     for o in bpy.context.scene.objects:
         if o not in all_objs:
             o.hide_render = True
+    return armature, body_objs, layers, all_objs
 
+
+def _resolve_anims(spec: RenderSpec, armature) -> dict:
+    """{nom logique: (action, images à échantillonner)}."""
+    unknown = set(spec.actions) - set(spec.anims)
+    if unknown:
+        raise ValueError(f"association d'animation sans animation demandée : {', '.join(sorted(unknown))}")
     frames_by_anim = {}
     for name in spec.anims:
-        action = _find_action(name)
+        action = find_action(name, spec.actions.get(name))
         frames_by_anim[name] = (action, _sample_frames(_use_action(armature, action), spec.fps, name in LOOP_ANIMS))
-    framing = _framing(spec, armature, body_objs, all_objs, frames_by_anim)
+    return frames_by_anim
 
+
+def _stage(spec: RenderSpec, armature, body_objs, layers, all_objs, frames_by_anim) -> _Stage:
+    palette = load_palette()
+    framing = _framing(spec, armature, body_objs, all_objs, frames_by_anim)
     scene = bpy.context.scene
     _setup_render(scene, framing.size)
     scene.cycles.samples = COLOR_SAMPLES
@@ -422,7 +529,49 @@ def render_layers(spec: RenderSpec) -> dict:
     sun = _new_object("Soleil", sun_data)
     depth_mat, far_input, diameter_input = _depth_material()
     diameter_input.default_value = 2 * framing.radius
+    return _Stage(armature, body_objs, layers, all_objs, frames_by_anim, framing, palette, darkest(palette),
+                  cam, sun, depth_mat, far_input)
+
+
+def _render_layer(stage: _Stage, layer: str, tmp: Path) -> tuple:
+    """Rend le calque seul (caméra déjà placée) ; renvoie (couleur RGBA, niveaux de profondeur)."""
+    objs = stage.layers[layer]
+    for o in stage.all_objs:
+        o.hide_render = o not in objs
     view_layer = bpy.context.view_layer
+    view_layer.material_override = None
+    _render_to(tmp / "c.png", "PNG")
+    with Image.open(tmp / "c.png") as shot:
+        color = np.array(quantize(shot, stage.palette))
+    view_layer.material_override = stage.depth_mat
+    _render_to(tmp / "d.exr", "OPEN_EXR")
+    view_layer.material_override = None
+    exr = _read_exr(tmp / "d.exr", stage.framing.size)
+    bias = 0 if layer == BODY_LAYER else EQUIPMENT_DEPTH_BIAS
+    levels = _depth_levels(exr[..., 0], exr[..., 3] >= 1.0, color[..., 3] > 0, bias)
+    return _outline(color, levels, stage.ink)
+
+
+def _body_height(body_objs) -> float:
+    pts = _world_vertices(body_objs)
+    return float(pts[:, 2].max() - pts[:, 2].min()) if len(pts) else 0.0
+
+
+def render_layers(spec: RenderSpec) -> dict:
+    """Rend chaque calque seul pour chaque animation, direction et image.
+
+    Écrit `out/<calque>/<anim>/<dir>_<image>.png` (RGBA, palette + contour) et
+    `.../<dir>_<image>.depth.png` (niveaux de gris 8 bits), plus `out/rendu.json` (taille de cellule,
+    ancre, fps, nombre d'images par animation, conventions de profondeur et de direction).
+    Les animations sont nommées par leur nom logique (`spec.anims`). Renvoie `{calque: {anim: nb_images}}`.
+    """
+    out = Path(spec.out)
+    armature, body_objs, layers, all_objs = _load(spec)
+    frames_by_anim = _resolve_anims(spec, armature)
+    for warning in root_motion_warnings(armature, frames_by_anim, _rest_height(armature, body_objs)):
+        print(warning)
+    stage = _stage(spec, armature, body_objs, layers, all_objs, frames_by_anim)
+    framing = stage.framing
 
     counts = {layer: {} for layer in layers}
     with tempfile.TemporaryDirectory(prefix="rendu_") as tmp:
@@ -435,24 +584,12 @@ def render_layers(spec: RenderSpec) -> dict:
             for i, f in enumerate(frames):
                 _set_frame(f)
                 for k in range(spec.directions):
-                    far_input.default_value = _place_camera(cam, sun, framing, k, spec.directions)
-                    for layer, objs in layers.items():
-                        for o in all_objs:
-                            o.hide_render = o not in objs
-                        view_layer.material_override = None
-                        _render_to(tmp / "c.png", "PNG")
-                        with Image.open(tmp / "c.png") as shot:
-                            color = np.array(quantize(shot, palette))
-                        view_layer.material_override = depth_mat
-                        _render_to(tmp / "d.exr", "OPEN_EXR")
-                        exr = _read_exr(tmp / "d.exr", framing.size)
-                        bias = 0 if layer == BODY_LAYER else EQUIPMENT_DEPTH_BIAS
-                        levels = _depth_levels(exr[..., 0], exr[..., 3] >= 1.0, color[..., 3] > 0, bias)
-                        color, levels = _outline(color, levels, ink)
+                    stage.far_input.default_value = _place_camera(stage.cam, stage.sun, framing, k, spec.directions)
+                    for layer in layers:
+                        color, levels = _render_layer(stage, layer, tmp)
                         stem = out / layer / anim / f"{k}_{i}"
-                        Image.fromarray(color, "RGBA").save(stem.with_suffix(".png"))
-                        Image.fromarray(levels.astype(np.uint8), "L").save(stem.with_suffix(".depth.png"))
-        view_layer.material_override = None
+                        Image.fromarray(color).save(stem.with_suffix(".png"))
+                        Image.fromarray(levels.astype(np.uint8)).save(stem.with_suffix(".depth.png"))
 
     meta = {
         "cell": list(framing.size),
@@ -463,6 +600,7 @@ def render_layers(spec: RenderSpec) -> dict:
             anim: {"frames": len(frames), "loop": anim in LOOP_ANIMS}
             for anim, (_, frames) in frames_by_anim.items()
         },
+        "actions": {anim: action.name for anim, (action, _) in frames_by_anim.items()},
         "layers": list(layers),
         "hero_px": spec.hero_px,
         "pixels_per_meter": framing.scale,
@@ -479,3 +617,65 @@ def render_layers(spec: RenderSpec) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "rendu.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     return counts
+
+
+def _rest_height(armature, body_objs) -> float:
+    previous = armature.data.pose_position
+    armature.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    try:
+        return _body_height(body_objs)
+    finally:
+        armature.data.pose_position = previous
+        bpy.context.view_layer.update()
+
+
+def _composite(base: tuple, layer: tuple) -> tuple:
+    """Pose `layer` sur `base` par test de profondeur « >= » (comme la page : le dernier l'emporte)."""
+    color, depth = base
+    c, d = layer
+    win = (c[..., 3] > 0) & (d >= depth)
+    return np.where(win[..., None], c, color), np.where(win, d, depth)
+
+
+def render_preview(spec: RenderSpec, out_png: Path) -> dict:
+    """Aperçu rapide : pose de repos, une image par direction, tous les calques composés, côte à côte
+    (agrandi ×PREVIEW_ZOOM) dans `out_png`. Résout aussi les animations demandées (sans les rendre),
+    signale le déplacement intégré et estime la durée du rendu complet.
+
+    Renvoie {"seconds_per_render": moyenne d'un calque × une direction (couleur + profondeur),
+    "renders_full": nombre de tels rendus pour le rendu complet, "estimate_s": estimation (s)}.
+    """
+    armature, body_objs, layers, all_objs = _load(spec)
+    frames_by_anim = _resolve_anims(spec, armature) if spec.anims else {}
+    for name, (action, frames) in frames_by_anim.items():
+        print(f"animation {name} → action « {action.name} », {len(frames)} image(s)"
+              f"{' en boucle' if name in LOOP_ANIMS else ''}")
+    for warning in root_motion_warnings(armature, frames_by_anim, _rest_height(armature, body_objs)):
+        print(warning)
+    armature.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    stage = _stage(spec, armature, body_objs, layers, all_objs, {})
+    w, h = stage.framing.size
+    strip = np.zeros((h, w * spec.directions, 4), dtype=np.uint8)
+    times = []
+    with tempfile.TemporaryDirectory(prefix="apercu_") as tmp:
+        tmp = Path(tmp)
+        for k in range(spec.directions):
+            stage.far_input.default_value = _place_camera(stage.cam, stage.sun, stage.framing, k, spec.directions)
+            composed = None
+            for layer in layers:
+                t0 = time.perf_counter()
+                rendered = _render_layer(stage, layer, tmp)
+                times.append(time.perf_counter() - t0)
+                print(f"direction {k}, calque {layer} : {times[-1]:.1f} s")
+                composed = rendered if composed is None else _composite(composed, rendered)
+            strip[:, k * w:(k + 1) * w] = composed[0]
+    out_png = Path(out_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(strip).resize((strip.shape[1] * PREVIEW_ZOOM, h * PREVIEW_ZOOM), Image.NEAREST).save(out_png)
+    # La première image de chaque calque compile la scène ; la moyenne des suivantes est plus juste.
+    steady = times[len(layers):] or times
+    per_render = sum(steady) / len(steady)
+    renders = len(layers) * spec.directions * sum(len(f) for _, f in frames_by_anim.values())
+    return {"seconds_per_render": per_render, "renders_full": renders, "estimate_s": per_render * renders}
