@@ -98,7 +98,7 @@ One isolated human skeleton lying on its back on the ground, pale grey-beige bon
 
 **Pour chaque modèle :**
 
-1. Dans Meshy, utilise **Text to 3D** (ou **Image to 3D** si tu préfères partir d'une image : joins alors le concept art et colle le prompt). Colle le prompt tel quel, laisse la texture activée.
+1. Dans Meshy, utilise **Text to 3D** (ou **Image to 3D** si tu préfères partir d'une image : joins alors le concept art et colle le prompt). Colle le prompt tel quel, laisse la texture activée. Les prompts Meshy sont volontairement courts (limite de 600 caractères) ; si Meshy propose aussi un champ de prompt de texture, tu peux y mettre les détails de couleur et de matière (800 caractères maximum).
 2. Prends la meilleure des variantes proposées, puis lis la ligne « À vérifier avant l'export ».
 3. Exporte en **GLB** et enregistre sous le nom indiqué.
 
@@ -110,7 +110,7 @@ One isolated human skeleton lying on its back on the ground, pale grey-beige bon
 ### Meshy 1/7 — `heros_corps.glb`
 
 ```text
-A medieval knight character base body, human male, heroic sturdy proportions like a stylized game character (about 6.5 heads tall, broad shoulders, slightly large hands and boots), standing in a strict symmetrical T-pose facing forward, arms straight out horizontally with palms down, legs straight and slightly apart, head looking forward. He wears only a padded gambeson undergarment in dull off-white and brown quilted canvas with long sleeves, a dark leather belt, brown leather boots and fingerless leather gloves; bare head with short dark hair, no beard. No armor, no helmet, no weapon, no shield, no cape, no accessories. Clean stylized hand-painted game character look with a warm muted palette (browns, beige, dark leather), matte materials, single watertight mesh, no base, no ground, no background.
+Medieval knight character base body, stylized heroic game proportions, about 6.5 heads tall, broad shoulders, strict symmetrical T-pose facing forward, arms straight out horizontally, palms down, legs slightly apart. Wears only a padded off-white and brown quilted gambeson, dark leather belt, brown leather boots, fingerless gloves. Bare head, short dark hair, no beard. No armor, helmet, weapon, shield or cape. Hand-painted warm muted palette, matte, single clean mesh, no base.
 ```
 
 **À vérifier avant l'export :** T-pose bien symétrique, bras horizontaux, mains vides, un seul maillage propre. Ensuite : Rigging → rig humanoïde automatique de Meshy, puis les animations idle, walk, attack, hit (une par une), puis export GLB avec les animations.
@@ -118,50 +118,50 @@ A medieval knight character base body, human male, heroic sturdy proportions lik
 ### Meshy 2/7 — `casque_1.glb`
 
 ```text
-A medieval full great helm (closed bucket-shaped knight helmet) in polished steel with worn scratches, flat slightly rounded top, a horizontal eye slit and a vertical row of small breathing holes on the right side, a subtle rivet line along the edges, a small dark red cloth tuft accent on top. Game asset of the helmet only, floating alone: no head, no body, no neck, no stand, no background. Sized and positioned for the head of a stylized heroic human character about 6.5 heads tall (helmet about one head tall, slightly larger than a bare head), eye slit facing forward (+Z), centered on the vertical axis. Stylized hand-painted look, matte warm grey steel, single mesh.
+Medieval full great helm, closed bucket-shaped knight helmet, polished worn steel, flat slightly rounded top, horizontal eye slit, vertical breathing holes on the right side, rivets, small dark red cloth tuft on top. Helmet only, floating alone, no head, no body, no stand. About one head tall, sized for a stylized heroic human 6.5 heads tall, eye slit facing forward. Hand-painted, matte warm grey steel, single mesh.
 ```
 
-**À vérifier avant l'export :** Casque seul (pas de tête), fente des yeux vers l'avant, taille un peu plus grande qu'une tête. Ne PAS rigger ; export GLB sans animation.
+**À vérifier avant l'export :** Casque seul (pas de tête), fente des yeux vers l'avant (+Z), centré sur l'axe vertical, taille un peu plus grande qu'une tête. Ne PAS rigger ; export GLB sans animation.
 
 ### Meshy 3/7 — `casque_2.glb`
 
 ```text
-A medieval open-faced kettle hat helmet (wide-brimmed iron war hat) with a rounded dome, a flat wide brim, a short nose guard, small rivets, weathered dark grey iron with slight rust, and a thin leather chin strap hanging on both sides. Silhouette clearly different from a closed great helm. Game asset of the helmet only, floating alone: no head, no body, no neck, no stand, no background. Sized and positioned for the head of a stylized heroic human character about 6.5 heads tall (helmet about one head tall including the brim), front facing forward (+Z), centered on the vertical axis. Stylized hand-painted look, matte metal in warm grey and brown tones, single mesh.
+Medieval open-faced kettle hat helmet, wide flat brim, rounded dome, short nose guard, small rivets, weathered dark grey iron with slight rust, thin leather chin strap. Silhouette clearly different from a closed great helm. Helmet only, floating alone, no head, no body, no stand. About one head tall including the brim, sized for a stylized heroic human 6.5 heads tall. Hand-painted, matte metal, single mesh.
 ```
 
-**À vérifier avant l'export :** Casque seul, silhouette bien différente du premier (bord large, visage dégagé), nez vers l'avant. Ne PAS rigger ; export GLB sans animation.
+**À vérifier avant l'export :** Casque seul, silhouette bien différente du premier (bord large, visage dégagé), nez vers l'avant (+Z), centré sur l'axe vertical. Ne PAS rigger ; export GLB sans animation.
 
 ### Meshy 4/7 — `plastron_1.glb`
 
 ```text
-A medieval knight plate cuirass armor for the torso: polished steel breastplate with segmented plate shoulder pauldrons, upper-arm guards and a short plate skirt hanging at the hips, worn scratched steel, a leather belt at the waist, and a dark red cloth tabard with ragged lower edge worn over the plate at the front and back, with a small pale beige cross emblem on the chest. Game asset of the armor only, shaped as if worn by an invisible body in a T-pose with arms stretched out horizontally, hollow inside: no body, no head, no hands, no legs, no stand, no background. Sized and positioned for a stylized heroic human character about 6.5 heads tall with broad shoulders, front facing forward (+Z). Stylized hand-painted look, matte steel in warm grey tones with red cloth, single mesh.
+Medieval knight plate cuirass: polished worn steel breastplate, plate pauldrons, upper-arm guards, short plate skirt, leather belt, dark red cloth tabard with ragged hem over the plate front and back, small pale cross on the chest. Armor only, shaped for an invisible body in T-pose, arms out horizontally, hollow inside, no body, head, hands or legs. Sized for a stylized heroic human 6.5 heads tall, broad shoulders. Hand-painted, matte steel, red cloth, single mesh.
 ```
 
-**À vérifier avant l'export :** Armure seule en T-pose, épaules au bon écart, intérieur creux, tabard rouge devant et derrière. Ne PAS rigger ; export GLB sans animation.
+**À vérifier avant l'export :** Armure seule en T-pose, épaules au bon écart, intérieur creux, tabard rouge devant et derrière, face vers l'avant (+Z). Ne PAS rigger ; export GLB sans animation.
 
 ### Meshy 5/7 — `plastron_2.glb`
 
 ```text
-A medieval chainmail hauberk for the torso: a long-sleeved mail shirt reaching mid-thigh with a mail coif collar around the neck, fine interlocking ring texture in dull dark grey steel, a plain dark brown leather belt at the waist. Game asset of the armor only, shaped as if worn by an invisible body in a T-pose with arms stretched out horizontally, hollow inside: no body, no head, no hands, no legs, no stand, no background. Sized and positioned for a stylized heroic human character about 6.5 heads tall with broad shoulders, front facing forward (+Z). Stylized hand-painted look, matte cold grey metal with brown leather, single mesh.
+Medieval chainmail hauberk: long-sleeved mail shirt reaching mid-thigh, mail coif collar, fine interlocking rings in dull dark grey steel, plain dark brown leather belt. Armor only, shaped for an invisible body in T-pose, arms out horizontally, hollow inside, no body, head, hands or legs. Sized for a stylized heroic human 6.5 heads tall, broad shoulders. Hand-painted, matte cold grey metal, single mesh.
 ```
 
-**À vérifier avant l'export :** Cotte de mailles seule en T-pose, bras horizontaux, intérieur creux, même échelle que l'autre plastron. Ne PAS rigger ; export GLB sans animation.
+**À vérifier avant l'export :** Cotte de mailles seule en T-pose, bras horizontaux, intérieur creux, même échelle que l'autre plastron, face vers l'avant (+Z). Ne PAS rigger ; export GLB sans animation.
 
 ### Meshy 6/7 — `epee_1.glb`
 
 ```text
-A medieval one-handed longsword: straight double-edged steel blade with a central fuller groove and a pointed tip, plain steel crossguard, leather-wrapped grip, round steel pommel, slightly worn polished steel with a warm grey tone. Game asset of the sword only, floating alone: no hand, no sheath, no stand, no background. Sized for a stylized heroic human character about 6.5 heads tall with broad shoulders (total length about 3 heads: blade about 2 heads, grip and guard about 1 head). Held vertically with the blade pointing up (+Y), the center of the grip at the origin, the flat of the blade facing forward (+Z). Stylized hand-painted look, matte steel, single mesh.
+Medieval one-handed longsword, straight double-edged steel blade with central fuller and pointed tip, plain crossguard, leather-wrapped grip, round pommel, slightly worn polished steel. Sword only, floating alone, no hand, no sheath, no stand. Total length about 3 heads, sized for a stylized heroic human 6.5 heads tall. Blade pointing up. Hand-painted, matte steel, single mesh.
 ```
 
-**À vérifier avant l'export :** Épée seule, lame vers le haut, poignée au centre du modèle (là où la main la tient). Ne PAS rigger ; export GLB sans animation.
+**À vérifier avant l'export :** Épée seule, lame vers le haut (+Y), poignée au centre du modèle (là où la main la tient), plat de la lame vers l'avant (+Z). Ne PAS rigger ; export GLB sans animation.
 
 ### Meshy 7/7 — `bouclier_1.glb`
 
 ```text
-A medieval heater shield (flat-topped, narrowing to a point at the bottom) in dark painted wood with a steel rim, the face painted dark charcoal grey with a heraldic rampant lion in worn gold-orange paint, small scratches and dents, a leather arm strap and handle on the back. Game asset of the shield only, floating alone: no arm, no hand, no stand, no background. Sized for a stylized heroic human character about 6.5 heads tall with broad shoulders (shield about 2.5 heads tall and 1.5 heads wide). Upright, face with the lion toward the front (+Z), strap side toward the back (-Z), center of the back handle at the origin. Stylized hand-painted look, matte materials, single mesh.
+Medieval heater shield, flat top narrowing to a point, dark painted wood with steel rim, dark charcoal grey face with a heraldic rampant lion in worn gold-orange paint, scratches and dents, leather strap on the back. Shield only, floating alone, no arm, no hand, no stand. About 2.5 heads tall and 1.5 wide, sized for a stylized heroic human 6.5 heads tall. Hand-painted, matte, single mesh.
 ```
 
-**À vérifier avant l'export :** Bouclier seul, face (le lion) vers l'avant, sangle au dos. Ne PAS rigger ; export GLB sans animation.
+**À vérifier avant l'export :** Bouclier seul, face (le lion) vers l'avant (+Z), sangle au dos, poignée au centre de l'axe. Ne PAS rigger ; export GLB sans animation.
 
 ## Récapitulatif
 
