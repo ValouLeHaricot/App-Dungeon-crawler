@@ -668,7 +668,7 @@ def render_preview(spec: RenderSpec, out_png: Path) -> dict:
                 t0 = time.perf_counter()
                 rendered = _render_layer(stage, layer, tmp)
                 times.append(time.perf_counter() - t0)
-                print(f"direction {k}, calque {layer} : {times[-1]:.1f} s")
+                print(f"direction {k}, calque {layer} : {times[-1]:.2f} s")
                 composed = rendered if composed is None else _composite(composed, rendered)
             strip[:, k * w:(k + 1) * w] = composed[0]
     out_png = Path(out_png)

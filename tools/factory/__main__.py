@@ -67,10 +67,10 @@ def main(argv: list | None = None) -> int:
             png = args.out / "apercu.png"
             cost = render_preview(spec, png)
             print(f"Aperçu écrit : {png}")
-            print(f"Rendu moyen (un calque, une direction, couleur + profondeur) : {cost['seconds_per_render']:.1f} s")
+            print(f"Rendu moyen (un calque, une direction, couleur + profondeur) : {cost['seconds_per_render']:.2f} s")
             if cost["renders_full"]:
-                print(f"Rendu complet estimé : {cost['renders_full']} rendus × {cost['seconds_per_render']:.1f} s "
-                      f"≈ {cost['estimate_s'] / 60:.0f} min")
+                print(f"Rendu complet estimé : {cost['renders_full']} rendus × {cost['seconds_per_render']:.2f} s "
+                      f"≈ {cost['estimate_s'] / 60:.1f} min")
             return 0
         with tempfile.TemporaryDirectory(prefix="fabrique_") as tmp:
             spec = RenderSpec(body=args.body, items=list(args.items), anims=anims, actions=actions, fits=fits,
