@@ -237,7 +237,7 @@ def test_metadata_describes_cell_anchor_and_depth(rendered):
     w, h = load(frame_path(out, "corps", 0, 0)).size
     assert meta["cell"] == [w, h]
     assert meta["directions"] == 8 and meta["fps"] == 12
-    assert meta["anims"] == {"bend": counts["corps"]["bend"]}
+    assert meta["anims"] == {"bend": {"frames": counts["corps"]["bend"], "loop": False}}
     assert sorted(meta["layers"]) == ["casque_test", "corps"]
     ax, ay = meta["anchor"]
     assert ax == w // 2 and 0 < ay < h
@@ -265,3 +265,21 @@ def test_direction_zero_bows_toward_camera_and_directions_turn_clockwise(rendere
         top = a[: np.flatnonzero(a.any(axis=1))[0] + 10]       # la tête, en haut de l'image
         x = np.nonzero(top)[1].mean() + 0.5
         assert sign * (x - ax) > 3, (direction, x, ax)
+
+
+def test_non_looping_anim_ends_on_its_final_key_pose(rendered):
+    """`bend` (clés 1 → 10 à 24 i/s, 0,375 s) n'est pas une boucle : arrondi(0,375 × 12) + 1 = 5 images,
+    la dernière sur la dernière clé. Les boucles (idle, walk) ne répètent pas leur dernière clé."""
+    import bpy
+    from factory.render import _sample_frames
+    out, counts = rendered
+    assert counts["corps"]["bend"] == 5
+    fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
+    span = (1.0, 1.0 + 0.375 * fps)
+    once = _sample_frames(span, 12, loop=False)
+    assert len(once) == 5 and once[0] == span[0] and once[-1] == span[1]
+    looped = _sample_frames(span, 12, loop=True)
+    assert len(looped) == 4 and looped[0] == span[0] and looped[-1] < span[1]
+    # La dernière image rendue montre bien la pose finale : torse plié au maximum (sommet le plus bas).
+    tops = [np.flatnonzero((alpha(out, "corps", 0, f) > 0).any(axis=1))[0] for f in range(5)]
+    assert tops[-1] == max(tops)

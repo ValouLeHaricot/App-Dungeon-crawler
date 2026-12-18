@@ -64,6 +64,8 @@ OUTLINE_PX = 1
 MARGIN_PX = 1                      # marge transparente au-delà du contour
 DEPTH_BODY_RANGE = (1, 253)
 EQUIPMENT_DEPTH_BIAS = 2
+# Animations jouées en boucle ; toutes les autres (attack, hit…) se terminent sur leur pose finale.
+LOOP_ANIMS = {"idle", "walk"}
 OUTLINE_DEPTH_DROP = 2
 
 
@@ -156,15 +158,23 @@ def _use_action(armature, action) -> list:
     return list(action.frame_range)
 
 
-def _sample_frames(frame_range, fps: int) -> list:
-    """Images de scène (flottantes) échantillonnées à `fps` : n = arrondi(durée × fps), au moins 1,
-    sans la dernière image (une boucle ne répète pas sa première pose)."""
+def _sample_frames(frame_range, fps: int, loop: bool) -> list:
+    """Images de scène (flottantes) à échantillonner, environ `fps` par seconde.
+
+    Boucle : n = arrondi(durée × fps) images aux instants i/fps, sans la dernière clé (elle répète
+    la première pose). Hors boucle : n = arrondi(durée × fps) + 1 images réparties de la première à
+    la dernière clé incluses, pour que la pose finale (fin d'attaque, de coup reçu) soit rendue.
+    """
     scene = bpy.context.scene
     scene_fps = scene.render.fps / scene.render.fps_base
     start, end = frame_range
     duration = max(0.0, (end - start) / scene_fps)
-    n = max(1, round(duration * fps))
-    return [start + i * scene_fps / fps for i in range(n)]
+    steps = round(duration * fps)
+    if steps == 0:
+        return [start]
+    if loop:
+        return [start + i * scene_fps / fps for i in range(steps)]
+    return [start + (end - start) * i / steps for i in range(steps + 1)]
 
 
 def _set_frame(frame: float) -> None:
@@ -390,7 +400,7 @@ def render_layers(spec: RenderSpec) -> dict:
     frames_by_anim = {}
     for name in spec.anims:
         action = _find_action(name)
-        frames_by_anim[name] = (action, _sample_frames(_use_action(armature, action), spec.fps))
+        frames_by_anim[name] = (action, _sample_frames(_use_action(armature, action), spec.fps, name in LOOP_ANIMS))
     framing = _framing(spec, armature, body_objs, all_objs, frames_by_anim)
 
     scene = bpy.context.scene
@@ -449,7 +459,10 @@ def render_layers(spec: RenderSpec) -> dict:
         "anchor": list(framing.anchor_px),
         "fps": spec.fps,
         "directions": spec.directions,
-        "anims": {anim: len(frames) for anim, (_, frames) in frames_by_anim.items()},
+        "anims": {
+            anim: {"frames": len(frames), "loop": anim in LOOP_ANIMS}
+            for anim, (_, frames) in frames_by_anim.items()
+        },
         "layers": list(layers),
         "hero_px": spec.hero_px,
         "pixels_per_meter": framing.scale,
