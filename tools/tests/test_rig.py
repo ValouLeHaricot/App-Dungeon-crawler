@@ -360,3 +360,35 @@ def test_large_breastplate_faces_do_not_let_the_body_through():
     trunk = [c for c in centres if 0.8 < c.z < 1.2 and abs(c.x) < 0.25]
     assert len(trunk) >= 6
     assert min(math.hypot(c.x, c.y) for c in trunk) >= 0.2 - 0.003
+
+
+def _fist(arm, side="Right"):
+    """(centre du poing, axe auriculaire → index) : centroïde des articulations de chaque doigt (têtes
+    des 3 phalanges + bout), pose courante, monde."""
+    import bpy
+    bpy.context.view_layer.update()
+    centres = {}
+    for finger in ("Index", "Pinky"):
+        bones = [arm.pose.bones[f"{side}Hand{finger}{n}"] for n in (1, 2, 3)]
+        joints = [b.head for b in bones] + [bones[-1].tail]
+        centres[finger] = arm.matrix_world @ (sum(joints, Vector()) / len(joints))
+    return (centres["Index"] + centres["Pinky"]) / 2, (centres["Index"] - centres["Pinky"]).normalized()
+
+
+def test_sword_handle_sits_in_the_fist_blade_out_of_the_thumb_side():
+    """R30 (« l'épée est mal orientée dans la main ») : le repère de prise vient des os de la main,
+    poing fermé (pose la plus repliée de l'action d'attaque) : la poignée (17 % depuis le pommeau) au
+    centre du poing, la lame dans l'axe des doigts repliés, sortant côté index/pouce."""
+    import bpy
+    body, arm = load_body(make_test_character(fist=True))
+    sword = attach_equipment(body, arm, make_test_sword(offset=(5, 2, 0), scale=3),
+                             grip_action=bpy.data.actions["grip"])
+    set_frame(arm, "grip", last=True)
+    fist, axis = _fist(arm)
+    verts, _ = _evaluated_world_vertices(sword)
+    t = [(v - fist).dot(axis) for v in verts]
+    off_axis = max(((v - fist) - axis * (v - fist).dot(axis)).length for v in verts)
+    length = max(t) - min(t)
+    assert off_axis < 0.15 * length                       # épée couchée sur l'axe du poing
+    assert max(t) > 3 * -min(t)                           # lame côté index, pommeau dépasse peu
+    assert -min(t) == pytest.approx(GRIP_FROM_POMMEL["hand_r"] * length, abs=0.01)

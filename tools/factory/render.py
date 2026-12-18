@@ -48,6 +48,7 @@ from mathutils import Matrix, Vector
 from PIL import Image
 
 from factory.rig import Fit, RigError, _slot_for, attach_equipment, import_actions, load_body
+from factory.rig import use_action as _use_action
 from pixel.palette import darkest, load_palette, quantize
 
 BODY_LAYER = "corps"
@@ -189,23 +190,6 @@ def find_action(logical: str, wanted: str | None = None) -> bpy.types.Action:
                 f"préciser avec --anims {logical}=<nom> (actions disponibles : {available})")
     raise RigError(f"animation « {logical} » introuvable ; préciser avec --anims {logical}=<nom> "
                    f"(actions disponibles : {available})")
-
-
-def _use_action(armature, action) -> list:
-    """Active l'action sur l'armature ; renvoie les images (scène) à échantillonner.
-
-    Créneau (slot, Blender ≥ 4.4) : un créneau d'objet, de préférence celui qui porte le nom de
-    l'armature (les autres peuvent viser un autre objet du fichier).
-    """
-    ad = armature.animation_data or armature.animation_data_create()
-    for track in ad.nla_tracks:
-        track.mute = True
-    ad.action = action
-    slots = [sl for sl in getattr(action, "slots", []) if sl.target_id_type == "OBJECT"]
-    if slots:
-        named = [sl for sl in slots if sl.name_display == armature.name]
-        ad.action_slot = (named or slots)[0]
-    return list(action.frame_range)
 
 
 def _sample_frames(frame_range, fps: int, loop: bool) -> list:
@@ -486,7 +470,10 @@ def _load(spec: RenderSpec):
     body, armature = load_body(Path(spec.body))
     if spec.anims_from:
         import_actions(armature, Path(spec.anims_from))
-    items = {stem: attach_equipment(body, armature, Path(p), spec.fits.get(stem)) for stem, p in zip(stems, spec.items)}
+    # Prise de l'épée mesurée sur le poing fermé de l'attaque (R30), si elle est demandée.
+    grip = find_action("attack", spec.actions.get("attack")) if "attack" in spec.anims else None
+    items = {stem: attach_equipment(body, armature, Path(p), spec.fits.get(stem), grip_action=grip)
+             for stem, p in zip(stems, spec.items)}
     item_objs = set(items.values())
     # Calque corps : tous les maillages déformés par l'armature (corps, yeux, cheveux…), hors pièces.
     # Les autres objets de la scène (ex. formes d'os « Icosphere » créées par l'import glTF) ne sont pas rendus.

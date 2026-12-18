@@ -77,6 +77,8 @@ ARMOUR_SKIN_GAP = 0.006
 # plane (pièce décimée) laisserait sinon le corps bombé ressortir en son milieu.
 SKIN_MAX_EDGE = 0.02
 SKIN_SUBDIVISIONS = 10   # passes au plus (chaque passe coupe en deux les arêtes trop longues)
+# Prise de l'épée (R30) : nombre d'images examinées pour trouver le poing le plus fermé de l'attaque.
+FIST_SAMPLES = 24
 # Ruling R17 : au-delà de ce nombre de faces, une pièce est décimée avant calage et transfert de poids
 # (les pièces Meshy font jusqu'à 2,5 M de faces ; à ~56 px de haut la différence est invisible).
 MAX_PIECE_FACES = 25_000
@@ -160,6 +162,23 @@ def load_body(glb: Path) -> tuple:
         raise RigError(f"{glb.name} : aucun maillage déformé par l'armature ; os trouvés : {', '.join(bones)}")
     body = max(meshes, key=lambda o: len(o.data.vertices))
     return body, armature
+
+
+def use_action(armature, action) -> list:
+    """Active l'action sur l'armature ; renvoie les images (scène) à échantillonner.
+
+    Créneau (slot, Blender ≥ 4.4) : un créneau d'objet, de préférence celui qui porte le nom de
+    l'armature (les autres peuvent viser un autre objet du fichier).
+    """
+    ad = armature.animation_data or armature.animation_data_create()
+    for track in ad.nla_tracks:
+        track.mute = True
+    ad.action = action
+    slots = [sl for sl in getattr(action, "slots", []) if sl.target_id_type == "OBJECT"]
+    if slots:
+        named = [sl for sl in slots if sl.name_display == armature.name]
+        ad.action_slot = (named or slots)[0]
+    return list(action.frame_range)
 
 
 def import_actions(armature: bpy.types.Object, glb: Path) -> list:
@@ -467,9 +486,134 @@ def _push_outside(piece, body, name: str) -> int:
     return moved
 
 
+def _finger_chains(hand) -> list:
+    """Chaînes de phalanges (jusqu'à 3 os) des doigts de la main, pouce exclu."""
+    chains = []
+    for child in hand.children:
+        if "thumb" in child.name.lower():
+            continue
+        chain = [child]
+        while len(chain) < 3 and chain[-1].children:
+            chain.append(chain[-1].children[0])
+        if len(chain) >= 2:
+            chains.append(chain)
+    return chains
+
+
+def _fist_grip(armature, slot: str, action) -> tuple | None:
+    """Repère de prise mesuré sur le poing fermé : pose de `action` où les doigts sont le plus repliés
+    (bouts des doigts au plus près du poignet). Centre du poing = moyenne des centroïdes des
+    articulations de chaque doigt (têtes des phalanges + bout) ; axe = du centroïde de l'auriculaire
+    (« pinky ») à celui de l'index (à défaut : du dernier doigt au premier), ramené dans le plan de la
+    paume. Renvoie (centre, axe) dans le repère
+    de l'os de la main, ou None (pas d'action, moins de deux doigts)."""
+    if action is None:
+        return None
+    name = _hand_bone(armature, slot)
+    chains = _finger_chains(armature.pose.bones[name])
+    if len(chains) < 2:
+        return None
+    ad = armature.animation_data or armature.animation_data_create()
+    saved = (ad.action, getattr(ad, "action_slot", None), armature.data.pose_position,
+             bpy.context.scene.frame_current, [t.mute for t in ad.nla_tracks])
+    try:
+        armature.data.pose_position = "POSE"
+        first, last = use_action(armature, action)
+        hand = armature.pose.bones[name]
+
+        def curl():
+            return sum((c[-1].tail - hand.head).length for c in chains)
+
+        best = None
+        for i in range(FIST_SAMPLES + 1):
+            frame = first + (last - first) * i / FIST_SAMPLES
+            bpy.context.scene.frame_set(int(frame), subframe=frame - int(frame))
+            if best is None or curl() < best[0]:
+                inverse = hand.matrix.inverted()
+                centres = [inverse @ (sum([b.head for b in c] + [c[-1].tail], Vector()) / (len(c) + 1))
+                           for c in chains]
+                best = (curl(), centres)
+        centres = best[1]
+        by_name = {c[0].name.lower(): centre for c, centre in zip(chains, centres)}
+        index_side = next((v for k, v in by_name.items() if "index" in k), None)
+        pinky_side = next((v for k, v in by_name.items() if "pinky" in k or "little" in k), None)
+        if index_side is None or pinky_side is None:
+            index_side, pinky_side = centres[0], centres[-1]
+        axis = index_side - pinky_side
+        # La poignée est plaquée contre la paume : l'axe est ramené dans le plan de la paume (repos :
+        # direction des doigts, y de l'os, et ligne des jointures, têtes des premières phalanges).
+        rest = armature.data.bones[name].matrix_local.inverted()
+        heads = {c[0].name.lower(): rest @ armature.data.bones[c[0].name].head_local for c in chains}
+        knuckles = (next((v for k, v in heads.items() if "index" in k), None),
+                    next((v for k, v in heads.items() if "pinky" in k or "little" in k), None))
+        if None not in knuckles:
+            palm = Vector((0.0, 1.0, 0.0)).cross(knuckles[0] - knuckles[1])
+            if palm.length > 1e-9:
+                palm.normalize()
+                axis = axis - palm * axis.dot(palm)
+        axis = axis.normalized()
+        return sum(centres, Vector()) / len(centres), axis
+    finally:
+        ad.action = saved[0]
+        if saved[1] is not None and hasattr(ad, "action_slot"):
+            ad.action_slot = saved[1]
+        for track, mute in zip(ad.nla_tracks, saved[4]):
+            track.mute = mute
+        armature.data.pose_position = saved[2]
+        bpy.context.scene.frame_set(saved[3])
+
+
+def _fit_in_fist(piece, grip, hand_rest, body_height: float, slot: str, fit) -> tuple:
+    """Épée dans le poing (R30) : poignée (GRIP_FROM_POMMEL depuis le pommeau) au centre du poing,
+    lame le long de l'axe du poing côté index, garde dans le sens des doigts (tranchants vers les
+    phalanges) ; `grip` = (centre, axe) dans le repère de l'os de la main, `hand_rest` = matrice
+    monde de cet os au repos. Renvoie (recalé, échelle, translation du point de prise)."""
+    points = _world_vertices(piece)
+    axis, sign = _blade_axis(points)
+    blade = Vector((0.0, 0.0, 0.0))
+    blade[axis] = sign
+    target = (hand_rest.to_3x3() @ grip[1]).normalized()
+    centre = hand_rest @ grip[0]
+    rotation = (Matrix.Rotation(math.pi, 4, _perpendicular(blade)) if blade.dot(target) < -0.99
+                else blade.rotation_difference(target).to_matrix().to_4x4())
+    _apply(piece, rotation)
+    points = _world_vertices(piece)
+    t = [p.dot(target) for p in points]
+    pommel, length = min(t), max(t) - min(t)
+    # Garde : sommets du côté pommeau (≤ 35 % de la longueur), direction de plus grand écart autour
+    # de la lame ; tournée vers l'axe des doigts de la main (y de l'os) projeté autour de la lame.
+    near = [p - target * p.dot(target) for p in points if p.dot(target) - pommel < 0.35 * length]
+    mid = sum(near, Vector()) / len(near)
+    guard = max((p - mid for p in near), key=lambda v: v.length)
+    fingers = hand_rest.to_3x3() @ Vector((0.0, 1.0, 0.0))
+    fingers = fingers - target * fingers.dot(target)
+    if guard.length > 1e-9 and fingers.length > 1e-9:
+        guard, fingers = guard.normalized(), fingers.normalized()
+        if guard.dot(fingers) < 0:
+            guard = -guard
+        angle = math.atan2(guard.cross(fingers).dot(target), guard.dot(fingers))
+        _apply(piece, Matrix.Rotation(angle, 4, target))
+    points = _world_vertices(piece)
+    t = [p.dot(target) for p in points]
+    pommel, length = min(t), max(t) - min(t)
+    axis_points = [p - target * p.dot(target) for p in points]
+    on_axis = sum(axis_points, Vector()) / len(axis_points)
+    handle = on_axis + target * (pommel + GRIP_FROM_POMMEL[slot] * length)
+    scale = HELD_SIZE[slot] * body_height / length * (fit.scale if fit else 1.0)
+    destination = centre + Vector(fit.offset if fit else (0, 0, 0))
+    _apply(piece, Matrix.Translation(destination) @ Matrix.Scale(scale, 4) @ Matrix.Translation(-handle))
+    return True, scale, destination - handle
+
+
+def _perpendicular(v):
+    other = Vector((1.0, 0.0, 0.0)) if abs(v.x) < 0.9 else Vector((0.0, 1.0, 0.0))
+    return v.cross(other).normalized()
+
+
 def _fit_held(piece, region, body_height: float, slot: str, name: str, fit) -> tuple:
     """Pièce tenue : couchée lame vers l'avant (épée), mise à la taille, point de prise sur le centre
-    de la main ; renvoie (recalé, échelle, translation du point de prise)."""
+    de la main ; renvoie (recalé, échelle, translation du point de prise). Sert quand le poing ne peut
+    pas être mesuré (voir `_fist_grip`)."""
     points = _world_vertices(piece)
     lo, hi = _bbox(points)
     if _max_dim((lo, hi)) <= 1e-9:
@@ -540,12 +684,14 @@ def _transfer_weights(piece, body) -> None:
         bpy.ops.object.modifier_apply(modifier=mod.name)
 
 
-def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Path, fit: Fit | None = None) -> bpy.types.Object:
+def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Path, fit: Fit | None = None,
+                     grip_action=None) -> bpy.types.Object:
     """Importe une pièce d'équipement, la recale, la lie à l'armature et affiche une ligne de calage.
 
     Armure (casque, plastron) : poids recopiés du corps, elle suit sa déformation. Pièce tenue (épée,
     bouclier ; ruling R14) : rigide comme un objet tenu, 100 % sur l'os de la main (épée) ou de
-    l'avant-bras (bouclier).
+    l'avant-bras (bouclier). Épée : si `grip_action` (l'attaque) est donnée et la main a des doigts,
+    la prise est mesurée sur le poing fermé de cette action (`_fist_grip`, R30).
     """
     glb = Path(glb)
     slot = _slot_for(glb)
@@ -562,8 +708,14 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
             moved, scale, move, bone = _fit_shield(piece, armature, body_height, glb.name, fit)
             piece.vertex_groups.new(name=bone).add(list(range(len(piece.data.vertices))), 1.0, "REPLACE")
         elif slot in HELD_SIZE:
-            moved, scale, move = _fit_held(piece, region, body_height, slot, glb.name, fit)
             bone = _hand_bone(armature, slot)
+            grip = _fist_grip(armature, slot, grip_action) if slot in GRIP_FROM_POMMEL else None
+            if grip is not None:
+                hand_rest = armature.matrix_world @ armature.data.bones[bone].matrix_local
+                moved, scale, move = _fit_in_fist(piece, grip, hand_rest, body_height, slot, fit)
+                print(f"{glb.stem} : prise mesurée sur le poing fermé de « {grip_action.name} »")
+            else:
+                moved, scale, move = _fit_held(piece, region, body_height, slot, glb.name, fit)
             piece.vertex_groups.new(name=bone).add(list(range(len(piece.data.vertices))), 1.0, "REPLACE")
         else:
             moved, scale, move = _fit_armour(piece, region, slot, glb.name, fit)

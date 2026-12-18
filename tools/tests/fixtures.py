@@ -137,7 +137,13 @@ def _arm_weights(ax: float) -> dict:
     return {"HAND": 1.0}
 
 
-def make_test_character(prefix: str = "", fingers: bool = False, action: str = "bend") -> Path:
+FIST_FINGERS = (("Index", -0.03), ("Pinky", 0.03))    # doigts du poing de test (côté pouce : -Y, l'avant)
+PHALANX = 0.03
+CURL_DEG = 70
+
+
+def make_test_character(prefix: str = "", fingers: bool = False, action: str = "bend",
+                        fist: bool = False) -> Path:
     """GLB : corps cylindrique de 1,8 m, armature LegRoot/Spine/Head, action `bend` (torse plié de 60°).
 
     `action` : nom de l'action exportée ; « wave » lève le bras droit de 90° (seul l'os RightArm tourne),
@@ -145,6 +151,8 @@ def make_test_character(prefix: str = "", fingers: bool = False, action: str = "
 
     `prefix` précède chaque nom d'os (ex. « mixamorig: » comme les exports Meshy/Mixamo) ; `fingers`
     ajoute au bout de chaque main des os de doigts sans sommets (`<côté>HandIndex1`, `…Thumb1`).
+    `fist` : chaînes de 3 phalanges (Index, Pinky ; voir FIST_FINGERS) au bout de chaque main, droites
+    au repos, et action supplémentaire « grip » qui les replie de CURL_DEG par phalange (poing fermé).
     """
     bones = [(prefix + n, h, t, prefix + p if p else None, c) for n, h, t, p, c in BONES]
     if fingers:
@@ -152,6 +160,14 @@ def make_test_character(prefix: str = "", fingers: bool = False, action: str = "
             for finger, dy in (("Index1", 0.02), ("Thumb1", -0.03)):
                 bones.append((f"{prefix}{side}Hand{finger}", (sx * ARM_END, dy, ARM_Z),
                               (sx * (ARM_END + 0.08), dy, ARM_Z), f"{prefix}{side}Hand", False))
+    if fist:
+        for side, sx in (("Right", 1), ("Left", -1)):
+            for finger, dy in FIST_FINGERS:
+                for n in range(3):
+                    parent = f"{prefix}{side}Hand" + (f"{finger}{n}" if n else "")
+                    x0 = sx * (ARM_END + n * PHALANX)
+                    bones.append((f"{prefix}{side}Hand{finger}{n + 1}", (x0, dy, ARM_Z),
+                                  (x0 + sx * PHALANX, dy, ARM_Z), parent, n > 0))
     body = bpy.data.objects.new("Body", _body_mesh())
     _link(body)
     for bone in bones:
@@ -197,6 +213,21 @@ def make_test_character(prefix: str = "", fingers: bool = False, action: str = "
         pb.rotation_euler = Euler((math.radians(degrees), 0, 0))
         pb.keyframe_insert("rotation_euler", frame=10)
         pb.rotation_euler = Euler((0, 0, 0))
+
+    if fist:
+        track = arm.animation_data.nla_tracks.new()
+        track.strips.new(action, 1, arm.animation_data.action)
+        arm.animation_data.action = bpy.data.actions.new("grip")
+        for pb in arm.pose.bones:
+            if any(f in pb.name for f, _ in FIST_FINGERS):
+                pb.rotation_mode = "XYZ"
+                pb.keyframe_insert("rotation_euler", frame=1)
+                pb.rotation_euler = Euler((math.radians(CURL_DEG), 0, 0))
+                pb.keyframe_insert("rotation_euler", frame=10)
+                pb.rotation_euler = Euler((0, 0, 0))
+        track = arm.animation_data.nla_tracks.new()
+        track.strips.new("grip", 1, arm.animation_data.action)
+        arm.animation_data.action = None
 
     path = _tmp_glb("personnage_test.glb")
     _export_only([arm, body], path, animations=True)
