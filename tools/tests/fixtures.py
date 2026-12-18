@@ -251,9 +251,25 @@ def make_test_plastron(offset=(0, 0, 0), scale: float = 1.0) -> Path:
     return path
 
 
+SHIELD_BOSS_Y = -0.08     # bout de l'umbo, sur la face avant (-Y)
+
+
 def make_test_shield(offset=(0, 0, 0), scale: float = 1.0) -> Path:
-    """GLB `bouclier_test.glb` : disque épais de 0,06 m posé sur la main gauche (côté -x)."""
-    return _make_piece("bouclier_test.glb", "Bouclier", 0.27, 0.995, 1.055, 1, -1, offset, scale)
+    """GLB `bouclier_test.glb` selon la convention des prompts : disque de 0,27 m de rayon et 0,06 m
+    d'épaisseur (axe y), face avant vers -Y portant un umbo (jusqu'à y = SHIELD_BOSS_Y), pointe vers
+    le bas (tige jusqu'à z = -0,45) ; centré à l'origine du disque."""
+    bm = bmesh.new()
+    to_y = Matrix.Rotation(math.radians(90), 4, "X")        # axe z du cylindre → -y
+    _add_cylinder(bm, 0.27, -0.03, 0.03, rings=1, matrix=to_y)             # disque
+    _add_cylinder(bm, 0.06, 0.03, -SHIELD_BOSS_Y, rings=1, matrix=to_y)    # umbo, côté -y
+    _add_cylinder(bm, 0.03, -0.45, -0.2, rings=2)                          # pointe, vers -z
+    obj = bpy.data.objects.new("Bouclier", _finish(bm, "Bouclier"))
+    _link(obj)
+    obj.scale = (scale, scale, scale)
+    obj.location = offset
+    path = _tmp_glb("bouclier_test.glb")
+    _export_only([obj], path)
+    return path
 
 
 def _make_piece(filename, name, radius, z0, z1, rings, side, offset, scale) -> Path:

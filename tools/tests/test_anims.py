@@ -1,5 +1,6 @@
 """Choix des actions (noms Meshy/Mixamo), créneaux, échantillonnage des boucles, déplacement intégré
 et aperçu rapide de la fabrique."""
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -121,6 +122,23 @@ def test_preview_composites_all_layers_per_direction(tmp_path, capsys):
     assert out.count("direction ") == 8 * 3 and "action « bend »" in out
     frames = len(_sample_frames(list(bpy.data.actions["bend"].frame_range), 12, loop=False))
     assert cost["renders_full"] == 3 * 8 * frames and cost["estimate_s"] > 0
+
+
+def test_preview_has_one_row_per_outfit(tmp_path, capsys):
+    """Deux casques : deux tenues (lignes), jamais deux casques superposés ; pose = 1re image d'idle."""
+    helmet = make_test_helmet()
+    other = tmp_path / "casque_b.glb"
+    other.write_bytes(helmet.read_bytes())
+    spec = RenderSpec(body=make_test_character(), items=[helmet, make_test_sword(), other],
+                      anims=["idle"], actions={"idle": "bend"}, hero_px=24, out=tmp_path)
+    render_preview(spec, tmp_path / "apercu.png")
+    out = capsys.readouterr().out
+    assert "tenue 1 : corps, casque_test, epee_test" in out and "tenue 2 : corps, casque_b" in out
+    assert "première image de idle" in out
+    with Image.open(tmp_path / "apercu.png") as im:
+        px = np.array(im)
+    half = px.shape[0] // 2
+    assert px.shape[0] % (2 * 4) == 0 and (px[:half, ..., 3] > 0).any() and (px[half:, ..., 3] > 0).any()
 
 
 def test_cli_preview_writes_only_the_preview(tmp_path, capsys):

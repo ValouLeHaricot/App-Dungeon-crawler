@@ -3,7 +3,8 @@
 Tout est calculé en espace monde, scène en pose de repos. Les armures (casque, plastron) reçoivent les poids
 de déformation du corps (Data Transfer, face la plus proche interpolée) puis un modificateur Armature :
 elles suivent donc la déformation du corps au lieu d'être attachées à un seul os. Les pièces tenues
-(épée, bouclier) sont au contraire rigides : 100 % sur l'os de la main (ruling R14).
+(épée, bouclier) sont au contraire rigides (ruling R14) : l'épée à 100 % sur l'os de la main, le
+bouclier, sanglé sur l'avant-bras, à 100 % sur l'os de l'avant-bras (parent de l'os de la main).
 """
 import math
 from dataclasses import dataclass
@@ -32,10 +33,23 @@ ANCHORS = {
 # Taille cible (longueur) des pièces tenues en main, en fraction de la hauteur du corps.
 HELD_SIZE = {"hand_r": 0.5, "hand_l": 0.3}
 # Pièce tenue par une poignée : la main serre ce point, à cette fraction de la longueur depuis le
-# pommeau. Les autres pièces tenues (bouclier) sont centrées sur la main.
+# pommeau.
 GRIP_FROM_POMMEL = {"hand_r": 0.17}
-# Casque : plus grande dimension = HEAD_FIT × celle de la région de la tête.
+# Bouclier (convention des prompts : face vers l'avant -Y, pointe en bas -Z) sanglé sur l'avant-bras :
+# pointe vers la main, face tournée vers le haut en T-pose (donc vers l'extérieur bras baissé) inclinée
+# de SHIELD_TILT_DEG vers l'avant ; centre à SHIELD_ALONG du coude au poignet, décollé de l'avant-bras
+# de FOREARM_RADIUS (fraction de la hauteur du corps) plus la demi-épaisseur du bouclier.
+SHIELD_SLOT = "hand_l"
+SHIELD_TILT_DEG = 45.0
+SHIELD_ALONG = 0.6
+FOREARM_RADIUS = 0.03
+# Casque : englobe la région de la tête avec une marge HEAD_FIT sur chaque axe.
 HEAD_FIT = 1.15
+# Armures recalées : centrées en x, y sur leur région ; leur sommet dépasse celui de la région de
+# ARMOUR_ABOVE × leur hauteur. Le casque descend ainsi sur la nuque au lieu de laisser le crâne
+# dépasser, et le plastron (souvent prolongé d'une jupe ou de tassettes) part des épaules vers le bas.
+ARMOUR_ABOVE = {"head": 0.05, "torso": 0.05}
+HELM_ABOVE = ARMOUR_ABOVE["head"]
 # Plastron : largeur (x) de sa bande médiane en hauteur (TORSO_BAND, fractions de sa hauteur, sous
 # les manches en T-pose) = TORSO_FIT × largeur de la région du torse.
 TORSO_FIT = 1.15
@@ -218,35 +232,39 @@ def _apply(piece, matrix) -> None:
     bpy.context.view_layer.update()
 
 
-def _armour_size(points, slot) -> float:
-    """Taille comparée à la cible : plus grande dimension (casque) ou largeur de la bande médiane (plastron)."""
-    if slot != "torso":
-        return _max_dim(_bbox(points))
+def _armour_scale(points, region, slot: str, name: str) -> float:
+    """Échelle qui met la pièce à sa taille cible. Plastron : largeur de sa bande médiane (TORSO_BAND)
+    = TORSO_FIT × largeur du torse. Casque : il englobe la tête sur chaque axe avec une marge HEAD_FIT
+    (plus petite échelle telle que chaque dimension ≥ HEAD_FIT × celle de la tête)."""
     lo, hi = _bbox(points)
-    z0, z1 = (lo.z + (hi.z - lo.z) * f for f in TORSO_BAND)
-    band = [p.x for p in points if z0 <= p.z <= z1] or [p.x for p in points]
-    return max(band) - min(band)
+    if _max_dim((lo, hi)) <= 1e-9:
+        raise RigError(f"{name} : pièce de taille nulle, recalage impossible")
+    if slot == "torso":
+        z0, z1 = (lo.z + (hi.z - lo.z) * f for f in TORSO_BAND)
+        band = [p.x for p in points if z0 <= p.z <= z1] or [p.x for p in points]
+        width = max(band) - min(band)
+        if width <= 1e-9:
+            raise RigError(f"{name} : pièce de taille nulle, recalage impossible")
+        return TORSO_FIT * (region[1].x - region[0].x) / width
+    dims, head = hi - lo, region[1] - region[0]
+    return HEAD_FIT * max(head[i] / dims[i] for i in range(3) if dims[i] > 1e-9)
 
 
 def _fit_armour(piece, region, slot: str, name: str, fit) -> tuple:
     """Recale casque/plastron (échelle uniforme + translation) ; renvoie (recalé, échelle, translation)."""
     points = _world_vertices(piece)
     box = _bbox(points)
-    size = _armour_size(points, slot)
-    if size <= 1e-9:
-        raise RigError(f"{name} : pièce de taille nulle, recalage impossible")
-    if slot == "torso":
-        target = TORSO_FIT * (region[1].x - region[0].x)
-    else:
-        target = HEAD_FIT * _max_dim(region)
+    needed = _armour_scale(points, region, slot, name)
     margin = Vector((0.25 * _max_dim(region),) * 3)
     near = (region[0] - margin, region[1] + margin)
-    ratio = size / target
-    if fit is None and _overlaps(box, near) and 1 / SIZE_TOLERANCE <= ratio <= SIZE_TOLERANCE:
+    if fit is None and _overlaps(box, near) and 1 / SIZE_TOLERANCE <= needed <= SIZE_TOLERANCE:
         return False, 1.0, Vector()
-    scale = target / size * (fit.scale if fit else 1.0)
+    scale = needed * (fit.scale if fit else 1.0)
     center = (box[0] + box[1]) / 2
-    destination = (region[0] + region[1]) / 2 + Vector(fit.offset if fit else (0, 0, 0))
+    destination = (region[0] + region[1]) / 2
+    height = (box[1].z - box[0].z) * scale
+    destination.z = region[1].z + ARMOUR_ABOVE[slot] * height - height / 2
+    destination += Vector(fit.offset if fit else (0, 0, 0))
     _apply(piece, Matrix.Translation(destination) @ Matrix.Scale(scale, 4) @ Matrix.Translation(-center))
     if not _overlaps(_bbox(_world_vertices(piece)), region):
         raise RigError(f"{name} : recalage impossible, la pièce ne recoupe pas le corps")
@@ -300,6 +318,34 @@ def _fit_held(piece, region, body_height: float, slot: str, name: str, fit) -> t
     return True, scale, destination - grip
 
 
+def _fit_shield(piece, armature, body_height: float, name: str, fit) -> tuple:
+    """Bouclier sanglé sur l'avant-bras (voir SHIELD_*) ; renvoie (recalé, échelle, translation, os)."""
+    hand = armature.data.bones[_hand_bone(armature, SHIELD_SLOT)]
+    forearm = hand.parent or hand
+    elbow = armature.matrix_world @ forearm.head_local
+    wrist = armature.matrix_world @ hand.head_local
+    if (wrist - elbow).length <= 1e-9:
+        elbow = armature.matrix_world @ hand.head_local
+        wrist = armature.matrix_world @ hand.tail_local
+    along = (wrist - elbow).normalized()
+    tilt = math.radians(SHIELD_TILT_DEG)
+    face = Vector((0.0, 0.0, 1.0)) * math.cos(tilt) + FORWARD * math.sin(tilt)
+    face = (face - along * face.dot(along)).normalized()
+    model = Matrix((FORWARD, (0.0, 0.0, -1.0), FORWARD.cross(Vector((0.0, 0.0, -1.0))))).transposed()
+    target = Matrix((face, along, face.cross(along))).transposed()
+    rotation = (target @ model.transposed()).to_4x4()
+    lo, hi = _bbox(_world_vertices(piece))
+    dims = hi - lo
+    if max(dims) <= 1e-9:
+        raise RigError(f"{name} : pièce de taille nulle, recalage impossible")
+    scale = HELD_SIZE[SHIELD_SLOT] * body_height / dims.z * (fit.scale if fit else 1.0)
+    center = (lo + hi) / 2
+    gap = FOREARM_RADIUS * body_height + dims.y * scale / 2
+    destination = elbow + (wrist - elbow) * SHIELD_ALONG + face * gap + Vector(fit.offset if fit else (0, 0, 0))
+    _apply(piece, Matrix.Translation(destination) @ rotation @ Matrix.Scale(scale, 4) @ Matrix.Translation(-center))
+    return True, scale, destination - center, forearm.name
+
+
 def _transfer_weights(piece, body) -> None:
     for g in body.vertex_groups:
         piece.vertex_groups.new(name=g.name)
@@ -320,7 +366,8 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
     """Importe une pièce d'équipement, la recale, la lie à l'armature et affiche une ligne de calage.
 
     Armure (casque, plastron) : poids recopiés du corps, elle suit sa déformation. Pièce tenue (épée,
-    bouclier ; ruling R14) : 100 % sur l'os de la main, rigide comme un objet tenu.
+    bouclier ; ruling R14) : rigide comme un objet tenu, 100 % sur l'os de la main (épée) ou de
+    l'avant-bras (bouclier).
     """
     glb = Path(glb)
     slot = _slot_for(glb)
@@ -333,7 +380,10 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
         region = _anchor_region(body, armature, slot)
         body_box = _bbox([body.matrix_world @ v.co for v in body.data.vertices])
         body_height = body_box[1].z - body_box[0].z
-        if slot in HELD_SIZE:
+        if slot == SHIELD_SLOT:
+            moved, scale, move, bone = _fit_shield(piece, armature, body_height, glb.name, fit)
+            piece.vertex_groups.new(name=bone).add(list(range(len(piece.data.vertices))), 1.0, "REPLACE")
+        elif slot in HELD_SIZE:
             moved, scale, move = _fit_held(piece, region, body_height, slot, glb.name, fit)
             bone = _hand_bone(armature, slot)
             piece.vertex_groups.new(name=bone).add(list(range(len(piece.data.vertices))), 1.0, "REPLACE")

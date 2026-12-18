@@ -1,7 +1,7 @@
 import pytest
 
 from factory.rig import (
-    GRIP_FROM_POMMEL, HEAD_FIT, HELD_SIZE, TORSO_BAND, TORSO_FIT, Fit, RigError, _anchor_region,
+    GRIP_FROM_POMMEL, HEAD_FIT, HELD_SIZE, HELM_ABOVE, TORSO_BAND, TORSO_FIT, Fit, RigError, _anchor_region,
     attach_equipment, load_body, parse_fit,
 )
 from tests.fixtures import (
@@ -135,18 +135,44 @@ def test_sword_grip_lands_on_the_hand_blade_forward(blade):
 
 
 def test_held_items_are_rigid_on_the_hand_bone():
-    """Ruling R14 : épée et bouclier entièrement sur l'os de la main, aucune autre influence."""
+    """Ruling R14 : épée entièrement sur l'os de la main, bouclier (sanglé) sur l'avant-bras, aucune
+    autre influence."""
     body, arm = load_body(make_test_character())
-    for glb, bone in ((make_test_sword(), "RightHand"), (make_test_shield(), "LeftHand")):
+    for glb, bone in ((make_test_sword(), "RightHand"), (make_test_shield(), "LeftArm")):
         piece = attach_equipment(body, arm, glb)
         assert [g.name for g in piece.vertex_groups] == [bone]
         assert all(len(v.groups) == 1 and v.groups[0].weight == 1.0 for v in piece.data.vertices)
 
 
-def test_shield_is_centred_on_the_left_hand():
+def test_shield_is_strapped_on_the_forearm_facing_out():
+    """Bouclier ailleurs et à la mauvaise échelle : pointe vers la main le long de l'avant-bras, face
+    (umbo) tournée vers le haut en T-pose et inclinée vers l'avant (-Y), décollée du bras, à la taille."""
+    import math
+    from factory.rig import FORWARD, SHIELD_ALONG, SHIELD_TILT_DEG
     body, arm = load_body(make_test_character())
     shield = attach_equipment(body, arm, make_test_shield(offset=(-5, 3, 0), scale=0.2))
-    assert (bbox_center(shield) - _hand_center(body, arm, "hand_l")).length < 0.01
+    elbow = arm.matrix_world @ arm.data.bones["LeftArm"].head_local
+    wrist = arm.matrix_world @ arm.data.bones["LeftHand"].head_local
+    along = (wrist - elbow).normalized()
+    verts, _ = _evaluated_world_vertices(shield)
+    lo, hi = _world_bbox(shield)
+    tilt = math.radians(SHIELD_TILT_DEG)
+    face = (Vector((0, 0, 1)) * math.cos(tilt) + FORWARD * math.sin(tilt)).normalized()
+    # Longueur (disque + pointe, 0,72 m au départ) le long du bras = HELD_SIZE × hauteur du corps.
+    extent = max(v.dot(along) for v in verts) - min(v.dot(along) for v in verts)
+    assert extent == pytest.approx(HELD_SIZE["hand_l"] * BODY_HEIGHT, rel=0.02)
+    # La pointe (sommets les plus loin le long du bras) est du côté de la main.
+    mid = (min(v.dot(along) for v in verts) + max(v.dot(along) for v in verts)) / 2
+    tip = max(verts, key=lambda v: v.dot(along))
+    assert tip.dot(along) > mid
+    # L'umbo (sommets les plus avancés selon la face) est devant le centre du disque.
+    center = (lo + hi) / 2
+    boss = max(verts, key=lambda v: (v - center).dot(face))
+    assert (boss - center).dot(face) > 0.02
+    # Centre du disque à SHIELD_ALONG du coude au poignet, décollé du bras du côté de la face.
+    on_arm = elbow + (wrist - elbow) * SHIELD_ALONG
+    assert (center - on_arm).dot(face) > 0.03
+    assert abs((center - on_arm).dot(along)) < 0.12
 
 
 def test_sword_moves_rigidly_with_the_hand():
@@ -179,8 +205,13 @@ def test_helmet_fit_targets_head_region(capsys):
     helmet = attach_equipment(body, arm, make_test_helmet(offset=(5, 0, 0), scale=40))
     lo, hi = _anchor_region(body, arm, "head")
     hlo, hhi = _world_bbox(helmet)
-    assert max(hhi - hlo) == pytest.approx(HEAD_FIT * max(hi - lo), rel=0.01)
-    assert ((hlo + hhi) / 2 - (lo + hi) / 2).length < 1e-3
+    # Englobe la tête sur chaque axe avec la marge HEAD_FIT, exactement sur l'axe le plus juste.
+    ratios = [(hhi[i] - hlo[i]) / (hi[i] - lo[i]) for i in range(3)]
+    assert min(ratios) == pytest.approx(HEAD_FIT, rel=0.01)
+    centre, head_centre = (hlo + hhi) / 2, (lo + hi) / 2
+    assert abs(centre.x - head_centre.x) < 1e-3 and abs(centre.y - head_centre.y) < 1e-3
+    # Sommet du casque juste au-dessus de celui de la tête (il descend sur la nuque).
+    assert hhi.z == pytest.approx(hi.z + HELM_ABOVE * (hhi.z - hlo.z), abs=1e-3)
     out = capsys.readouterr().out
     assert "casque_test (head) : recalé, échelle" in out and "translation (" in out
 
@@ -215,8 +246,11 @@ def test_fit_override_scales_and_shifts_after_the_automatic_fit():
                              fit=Fit(1.2, (0.0, 0.0, 0.05)))
     flo, fhi = _world_bbox(fixed)
     assert max(fhi - flo) == pytest.approx(1.2 * max(ahi - alo), rel=1e-3)
+    # Le sommet suit la règle HELM_ABOVE pour la nouvelle taille, puis le décalage --fit s'ajoute.
+    expected_top = ahi.z + HELM_ABOVE * ((fhi.z - flo.z) - (ahi.z - alo.z)) + 0.05
+    assert fhi.z == pytest.approx(expected_top, abs=1e-3)
     shift = (flo + fhi) / 2 - (alo + ahi) / 2
-    assert shift.z == pytest.approx(0.05, abs=1e-3) and abs(shift.x) < 1e-3 and abs(shift.y) < 1e-3
+    assert abs(shift.x) < 1e-3 and abs(shift.y) < 1e-3
 
 
 def test_parse_fit():
@@ -229,13 +263,14 @@ def test_parse_fit():
 
 def test_mixamo_prefixed_bones_are_recognised_and_hands_skip_fingers():
     """Exports Meshy/Mixamo : os « mixamorig:Head », « mixamorig:RightHand »… et doigts
-    « mixamorig:RightHandIndex1 » : tête/torse/jambes reconnus, pièces tenues sur la main, pas un doigt."""
+    « mixamorig:RightHandIndex1 » : tête/torse/jambes reconnus, épée sur la main (pas un doigt),
+    bouclier sur l'avant-bras (parent de la main)."""
     body, arm = load_body(make_test_character(prefix="mixamorig:", fingers=True))
     assert "mixamorig:RightHandIndex1" in arm.data.bones
     sword = attach_equipment(body, arm, make_test_sword())
     shield = attach_equipment(body, arm, make_test_shield())
     assert [g.name for g in sword.vertex_groups] == ["mixamorig:RightHand"]
-    assert [g.name for g in shield.vertex_groups] == ["mixamorig:LeftHand"]
+    assert [g.name for g in shield.vertex_groups] == ["mixamorig:LeftArm"]    # parent de LeftHand
     helmet = attach_equipment(body, arm, make_test_helmet())
     names = {helmet.vertex_groups[g.group].name for v in helmet.data.vertices for g in v.groups if g.weight > 0.05}
     assert {"mixamorig:Head", "mixamorig:Spine"} <= names

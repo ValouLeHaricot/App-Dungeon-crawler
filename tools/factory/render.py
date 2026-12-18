@@ -47,7 +47,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from PIL import Image
 
-from factory.rig import Fit, RigError, attach_equipment, load_body
+from factory.rig import Fit, RigError, _slot_for, attach_equipment, load_body
 from pixel.palette import darkest, load_palette, quantize
 
 BODY_LAYER = "corps"
@@ -638,10 +638,23 @@ def _composite(base: tuple, layer: tuple) -> tuple:
     return np.where(win[..., None], c, color), np.where(win, d, depth)
 
 
+def _outfits(layers) -> list:
+    """Tenues de l'aperçu : la tenue i porte la i-ème pièce de chaque emplacement (casque_1 et
+    plastron_1, puis casque_2 et plastron_2…), pour ne jamais superposer deux casques."""
+    by_slot = {}
+    for layer in layers:
+        if layer != BODY_LAYER:
+            by_slot.setdefault(_slot_for(Path(layer)), []).append(layer)
+    rows = max((len(v) for v in by_slot.values()), default=0)
+    return [[BODY_LAYER] + [v[i] for v in by_slot.values() if i < len(v)] for i in range(max(rows, 1))]
+
+
 def render_preview(spec: RenderSpec, out_png: Path) -> dict:
-    """Aperçu rapide : pose de repos, une image par direction, tous les calques composés, côte à côte
-    (agrandi ×PREVIEW_ZOOM) dans `out_png`. Résout aussi les animations demandées (sans les rendre),
-    signale le déplacement intégré et estime la durée du rendu complet.
+    """Aperçu rapide : une ligne par tenue (voir `_outfits`), une image par direction, calques de la
+    tenue composés, agrandi ×PREVIEW_ZOOM dans `out_png`. Pose : première image de l'animation
+    `idle` si elle est demandée (plus parlante que la T-pose), sinon pose de repos. Résout aussi les
+    animations demandées (sans les rendre), signale le déplacement intégré et estime la durée du
+    rendu complet.
 
     Renvoie {"seconds_per_render": moyenne d'un calque × une direction (couleur + profondeur),
     "renders_full": nombre de tels rendus pour le rendu complet, "estimate_s": estimation (s)}.
@@ -653,27 +666,41 @@ def render_preview(spec: RenderSpec, out_png: Path) -> dict:
               f"{' en boucle' if name in LOOP_ANIMS else ''}")
     for warning in root_motion_warnings(armature, frames_by_anim, _rest_height(armature, body_objs)):
         print(warning)
-    armature.data.pose_position = "REST"
-    bpy.context.view_layer.update()
+    if "idle" in frames_by_anim:
+        action, frames = frames_by_anim["idle"]
+        _use_action(armature, action)
+        _set_frame(frames[0])
+        print("pose de l'aperçu : première image de idle")
+    else:
+        armature.data.pose_position = "REST"
+        bpy.context.view_layer.update()
+        print("pose de l'aperçu : repos")
     stage = _stage(spec, armature, body_objs, layers, all_objs, {})
     w, h = stage.framing.size
-    strip = np.zeros((h, w * spec.directions, 4), dtype=np.uint8)
+    outfits = _outfits(layers)
+    for i, outfit in enumerate(outfits, 1):
+        print(f"tenue {i} : {', '.join(outfit)}")
+    strip = np.zeros((h * len(outfits), w * spec.directions, 4), dtype=np.uint8)
     times = []
     with tempfile.TemporaryDirectory(prefix="apercu_") as tmp:
         tmp = Path(tmp)
         for k in range(spec.directions):
             stage.far_input.default_value = _place_camera(stage.cam, stage.sun, stage.framing, k, spec.directions)
-            composed = None
+            rendered = {}
             for layer in layers:
                 t0 = time.perf_counter()
-                rendered = _render_layer(stage, layer, tmp)
+                rendered[layer] = _render_layer(stage, layer, tmp)
                 times.append(time.perf_counter() - t0)
                 print(f"direction {k}, calque {layer} : {times[-1]:.2f} s")
-                composed = rendered if composed is None else _composite(composed, rendered)
-            strip[:, k * w:(k + 1) * w] = composed[0]
+            for row, outfit in enumerate(outfits):
+                composed = rendered[outfit[0]]
+                for layer in outfit[1:]:
+                    composed = _composite(composed, rendered[layer])
+                strip[row * h:(row + 1) * h, k * w:(k + 1) * w] = composed[0]
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(strip).resize((strip.shape[1] * PREVIEW_ZOOM, h * PREVIEW_ZOOM), Image.NEAREST).save(out_png)
+    Image.fromarray(strip).resize((strip.shape[1] * PREVIEW_ZOOM, strip.shape[0] * PREVIEW_ZOOM),
+                                  Image.NEAREST).save(out_png)
     # La première image de chaque calque compile la scène ; la moyenne des suivantes est plus juste.
     steady = times[len(layers):] or times
     per_render = sum(steady) / len(steady)
