@@ -15,7 +15,7 @@ CONCEPT = REPO_ROOT / "docs/superpowers/specs/ref/concept-chevalier-torches.png"
 _KMEANS_ITERATIONS = 40
 
 
-def _srgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
+def srgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
     """sRGB 0..255 (…, 3) -> OKLab float64 (…, 3), formules de Björn Ottosson."""
     c = np.asarray(rgb, dtype=np.float64) / 255.0
     lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
@@ -68,7 +68,7 @@ def _cluster_colors(colors: np.ndarray, k: int, rng: np.random.Generator) -> lis
         return []
     if len(colors) <= k:
         return [tuple(int(v) for v in c) for c in colors]
-    labels = _kmeans(_srgb_to_oklab(colors), k, rng)
+    labels = _kmeans(srgb_to_oklab(colors), k, rng)
     out = []
     for i in range(k):
         members = colors[labels == i]
@@ -105,7 +105,7 @@ def extract_palette(path: Path, n: int = 32) -> list[tuple[int, int, int]]:
     pixels = np.array(Image.open(path).convert("RGB")).reshape(-1, 3)
     colors = np.unique(pixels, axis=0)
     rng = np.random.default_rng(0)
-    lab = _srgb_to_oklab(colors)
+    lab = srgb_to_oklab(colors)
     chroma = np.hypot(lab[:, 1], lab[:, 2])
     hue = np.degrees(np.arctan2(lab[:, 2], lab[:, 1])) % 360
     pools = {
@@ -127,7 +127,7 @@ def extract_palette(path: Path, n: int = 32) -> list[tuple[int, int, int]]:
     chosen: list[tuple[int, int, int]] = []
     chosen_lab = np.empty((0, 3))
     for c in candidates:
-        c_lab = _srgb_to_oklab(np.array(c))
+        c_lab = srgb_to_oklab(np.array(c))
         if len(chosen) < n and (not len(chosen) or _closest_distance(c_lab, chosen_lab) >= _MIN_DELTA_E):
             chosen.append(c)
             chosen_lab = np.vstack([chosen_lab, c_lab])
@@ -156,9 +156,9 @@ def quantize(img: Image.Image, palette: np.ndarray) -> Image.Image:
     out = np.zeros_like(arr)
     if opaque.any():
         pal = np.asarray(palette, dtype=np.uint8)
-        pal_lab = _srgb_to_oklab(pal)
+        pal_lab = srgb_to_oklab(pal)
         colors, inverse = np.unique(arr[opaque][:, :3], axis=0, return_inverse=True)
-        lab = _srgb_to_oklab(colors)
+        lab = srgb_to_oklab(colors)
         nearest = ((lab[:, None, :] - pal_lab[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
         out[opaque, :3] = pal[nearest][inverse.reshape(-1)]
         out[opaque, 3] = 255

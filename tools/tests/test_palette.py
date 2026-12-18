@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image
 
-from pixel.palette import CONCEPT, _srgb_to_oklab, darkest, extract_palette, load_palette, quantize
+from pixel.palette import CONCEPT, srgb_to_oklab, darkest, extract_palette, load_palette, quantize
 
 
 def test_extract_palette_size_and_order():
@@ -58,7 +58,7 @@ def test_quantize_picks_nearest_color_and_keeps_exact_matches():
 
 
 def _lch(palette):
-    lab = _srgb_to_oklab(palette)
+    lab = srgb_to_oklab(palette)
     return lab[:, 0], np.hypot(lab[:, 1], lab[:, 2]), np.degrees(np.arctan2(lab[:, 2], lab[:, 1])) % 360
 
 
@@ -70,7 +70,7 @@ def test_palette_keeps_concept_accents():
 
 
 def test_palette_colors_are_distinct():
-    lab = _srgb_to_oklab(load_palette())
+    lab = srgb_to_oklab(load_palette())
     dist = np.sqrt(((lab[:, None, :] - lab[None, :, :]) ** 2).sum(axis=2))
     np.fill_diagonal(dist, 1.0)
     assert dist.min() >= 0.03

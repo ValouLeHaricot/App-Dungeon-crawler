@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from pixel.decor_clean import DecorMeta, PixelGridError, clean_decor, detect_pixel_size, main
-from pixel.palette import _srgb_to_oklab, load_palette
+from pixel.palette import srgb_to_oklab, load_palette
 
 MAGENTA = (255, 0, 255)
 
@@ -16,7 +16,7 @@ def spread_palette(n=12) -> np.ndarray:
     voisines (ΔE ~ 0,03) ne survivent pas à un JPEG q80, ce qui est une limite des données, pas
     du nettoyage ; le motif de test n'utilise donc que des couleurs que le JPEG laisse distinctes."""
     pal = load_palette()
-    lab = _srgb_to_oklab(pal)
+    lab = srgb_to_oklab(pal)
     chosen = [0]
     while len(chosen) < n:
         gap = np.sqrt(((lab[:, None] - lab[chosen][None]) ** 2).sum(-1)).min(axis=1)
@@ -170,3 +170,14 @@ def test_cli_writes_images_and_index_and_continues_after_refusal(tmp_path, capsy
 def test_cli_exit_code_zero_when_all_ok(tmp_path):
     good = save(make_dirty(scale=3.5), tmp_path, "mur.png")
     assert main([str(good), "--out", str(tmp_path / "out")]) == 0
+
+
+def test_cli_merges_into_existing_index(tmp_path):
+    out_dir = tmp_path / "decor"
+    first = save(make_dirty(scale=3.5), tmp_path, "mur.png")
+    second = save(make_dirty(scale=4.0), tmp_path, "sol.png")
+    assert main([str(first), "--out", str(out_dir)]) == 0
+    assert main([str(second), "--out", str(out_dir)]) == 0
+    assert set(json.loads((out_dir / "index.json").read_text())) == {"mur", "sol"}
+    assert main([str(first), "--out", str(out_dir)]) == 0  # relance : mise à jour, pas de doublon
+    assert set(json.loads((out_dir / "index.json").read_text())) == {"mur", "sol"}

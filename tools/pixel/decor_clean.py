@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .palette import ASSETS, _srgb_to_oklab, load_palette, quantize
+from .palette import ASSETS, srgb_to_oklab, load_palette, quantize
 
 BACKGROUND = (255, 0, 255)
 
@@ -195,7 +195,7 @@ def clean_decor(src: Path, out: Path, palette: np.ndarray) -> DecorMeta:
     arr = np.array(img)
     h, w = arr.shape[:2]
     background = (arr[..., 3] < 128) | (
-        np.sqrt(((_srgb_to_oklab(arr[..., :3]) - _srgb_to_oklab(np.array(BACKGROUND))) ** 2).sum(axis=-1))
+        np.sqrt(((srgb_to_oklab(arr[..., :3]) - srgb_to_oklab(np.array(BACKGROUND))) ** 2).sum(axis=-1))
         < BACKGROUND_DISTANCE
     )
     arr[background] = 0
@@ -271,7 +271,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{src.name} -> {args.out / (src.stem + '.png')} ({meta.width}×{meta.height})")
     if index:
         args.out.mkdir(parents=True, exist_ok=True)
-        (args.out / "index.json").write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
+        index_path = args.out / "index.json"
+        if index_path.exists():  # lots successifs : on met à jour/ajoute, on garde le reste
+            index = {**json.loads(index_path.read_text()), **index}
+        index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
     return 1 if refused else 0
 
 
