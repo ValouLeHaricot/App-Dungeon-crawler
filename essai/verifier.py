@@ -173,23 +173,34 @@ def check_page(pw, base: str, args, failures: list) -> None:
         check(b["w"] >= 44 and b["h"] >= 44 and b["y"] >= third - 0.5,
               f"bouton « {b['t']} » {b['w']:.0f}×{b['h']:.0f} dans le tiers bas", failures)
 
-    # Joystick au pouce (R29) : glisser simulé (souris = un pointeur comme le doigt).
+    # Joystick au pouce (R29) : vrais touchers (CDP Input.dispatchTouchEvent, pointerType « touch »).
+    cdp = page.context.new_cdp_session(page)
+
+    def touch(kind: str, points: list) -> None:
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
     def state():
         return page.evaluate("(() => { const e = window.__essai, p = e.player, c = e.tileCenter(p.gx, p.gy);"
                              " return {gx: p.gx, gy: p.gy, x: c.x, y: c.y, dir: p.dir, action: p.action,"
                              " stick: e.stickVisible, screen: e.heroOnScreen()}; })()")
 
-    def drag(dx: float, dy: float, hold_ms: int, name: str | None = None, start=STICK_AT) -> dict:
-        page.mouse.move(*start)
-        page.mouse.down()
+    def thumb_down(dx: float, dy: float, start=STICK_AT) -> dict:
+        """Pose le pouce (id 1) en `start` et le glisse de (dx, dy) ; renvoie son dernier point."""
+        touch("touchStart", [{"x": start[0], "y": start[1], "id": 1}])
         steps = 6
         for i in range(1, steps + 1):
-            page.mouse.move(start[0] + dx * i / steps, start[1] + dy * i / steps)
+            point = {"x": start[0] + dx * i / steps, "y": start[1] + dy * i / steps, "id": 1}
+            touch("touchMove", [point])
+            page.wait_for_timeout(20)
+        return point
+
+    def drag(dx: float, dy: float, hold_ms: int, name: str | None = None, start=STICK_AT) -> dict:
+        thumb_down(dx, dy, start)
         page.wait_for_timeout(hold_ms)
         during = state()
         if name:
             shot(name)
-        page.mouse.up()
+        touch("touchEnd", [])
         return during
 
     s0 = state()
@@ -225,6 +236,27 @@ def check_page(pw, base: str, args, failures: list) -> None:
     check(abs(scr["x"] - 0.5 * game_size["w"]) <= 2 and abs(scr["y"] - 0.42 * game_size["h"]) <= 2,
           f"la caméra suit le héros (à l'écran en {scr['x']:.0f}, {scr['y']:.0f})", failures)
     shot("5-camera")
+
+    # Pouce qui tient le joystick + second doigt sur Attaque : l'attaque part, puis le héros repart.
+    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    page.wait_for_timeout(300)
+    held = thumb_down(45, 0)
+    page.wait_for_timeout(300)
+    walking = state()["action"]
+    page.evaluate("window.__vu2 = new Set(); (function c() { __vu2.add(__essai.player.action); requestAnimationFrame(c); })()")
+    b = page.evaluate("(() => { const r = document.getElementById('attaque').getBoundingClientRect();"
+                      " return [r.x + r.width / 2, r.y + r.height / 2]; })()")
+    touch("touchStart", [held, {"x": b[0], "y": b[1], "id": 2}])
+    page.wait_for_timeout(80)
+    touch("touchMove", [held])         # le second doigt se lève (absent de la liste), le pouce reste
+    page.wait_for_timeout(150)
+    shot("5b-attaque-en-marchant")
+    page.wait_for_timeout(2200)
+    seen2, after = page.evaluate("[...window.__vu2]"), state()
+    touch("touchEnd", [])
+    check(walking == "walk" and "attack" in seen2 and after["action"] == "walk",
+          f"pouce tenu + Attaque d'un second doigt : marche → attaque → marche ({walking}, {seen2}, {after['action']})", failures)
+    page.wait_for_timeout(300)
 
     # Boutons d'équipement : un par pièce ; un seul casque porté ; retoucher la pièce portée l'enlève.
     labels = page.evaluate("[...document.querySelectorAll('#equipement button, #armes button')].map(b => b.textContent)")

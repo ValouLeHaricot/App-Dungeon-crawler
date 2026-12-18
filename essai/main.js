@@ -209,7 +209,7 @@ const BACK_RIGHT = ['mur_arriere_droit_c', 'mur_arriere_droit_c', 'arche_grille'
 const BACK_LEFT = ['mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_b', 'mur_arriere_droit_c', 'mur_arriere_droit_c'];
 const FRONT_LEFT = [0, 1, 4];     // cases (g, ROOM − 1)
 const FRONT_RIGHT = [0, 2, 3, 5]; // cases (ROOM − 1, g), miroir
-const PROPS = [['tonneau', 0, 2], ['coffre', 2, 0], ['pilier', 5, 0], ['pilier', 3, 3]];
+const PROPS = [['tonneau', 0, 2], ['coffre', 2, 0], ['pilier', 5, 0], ['pilier', 4, 3]];
 
 function buildRoom(decor, scene, lightUniforms) {
   const groups = { floor: [], back: [], inside: [], front: [] };
@@ -398,11 +398,17 @@ async function main() {
   }
   applyWorn();
 
-  document.getElementById('attaque').addEventListener('click', () => {
+  // Attaque au premier contact du doigt (pointerdown) : un `click` n'arrive pas quand un autre doigt
+  // tient le joystick. `click` reste pour le clavier et l'accessibilité, ignoré juste après un contact.
+  const attackButton = document.getElementById('attaque');
+  let pressedAt = -Infinity;
+  const attack = () => {
     player.action = 'attack';
     hero.play('attack', player.dir);
     hero.state.t = 0;
-  });
+  };
+  attackButton.addEventListener('pointerdown', () => { pressedAt = performance.now(); attack(); });
+  attackButton.addEventListener('click', () => { if (performance.now() - pressedAt > 1000) attack(); });
 
   const debug = document.getElementById('debug');
   const relayout = () => {
@@ -446,6 +452,7 @@ async function main() {
   };
   safe.addEventListener('pointerup', release);
   safe.addEventListener('pointercancel', release);
+  safe.addEventListener('lostpointercapture', release);
 
   // Braises qui montent des torches.
   const sparks = [];

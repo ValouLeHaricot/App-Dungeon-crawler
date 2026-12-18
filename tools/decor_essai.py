@@ -16,7 +16,8 @@ hauteur propre (de 43 à 50 px de jeu pour une case de 72) ; posés bout à bout
 des marches. Un premier nettoyage mesure la hauteur de face de chaque mur droit (et d'une aile du
 coin) ; le second les met tous à la hauteur du mur par défaut (`WALL_REFERENCE`), puis chaque mur est
 posé par la ligne de base de sa face (droite ajustée sur le bas de la face), et non par son pixel le
-plus bas (qui est le bas de son chant, d'épaisseur variable). Des murs régénérés plus hauts passent
+plus bas (qui est le bas de son chant, d'épaisseur variable). Du coin, seule la colonne centrale est
+gardée : la page pose des murs droits sur les deux arêtes de sa case, le coin couvre leur raccord. Des murs régénérés plus hauts passent
 sans changement de code : la hauteur de référence est mesurée, pas fixée.
 
 Placement (`place`, ancre par rapport au centre de la case, pièce non mirrorée, pixels de jeu) : voir
@@ -50,6 +51,8 @@ BACK_WALLS = ("mur_arriere_droit", "mur_arriere_droit_b", "mur_arriere_droit_c",
 # Murs droits et coin mis à la même hauteur de face (la torche murale n'est pas un mur).
 STRAIGHT_WALLS = ("mur_arriere_droit", "mur_arriere_droit_b", "mur_arriere_droit_c", "arche_grille")
 CORNER = "mur_arriere_coin"
+# Part de la largeur du coin gardée autour de sa colonne centrale (voir `crop_corner`).
+CORNER_KEEP = 0.3
 WALL_REFERENCE = "mur_arriere_droit_c"
 # Mur en ruine : même orientation, posé sur l'arête avant gauche (mirroré : avant droite), bas droit de
 # la face sur le coin bas de la case. Dessus déchiqueté : pas de mise à hauteur.
@@ -122,8 +125,27 @@ def shear_to_iso(path: Path, entry: dict) -> bool:
     Image.fromarray(out).save(path)
     entry["anchor_y"] += up - int(rows.min())
     entry["height"] = out.shape[0]
+    if "lights" in entry:
+        entry["lights"] = [[x, y + up + shift[x] - int(rows.min())] for x, y in entry["lights"]]
     print(f"{path.stem} : base redressée de la pente {face['slope']:.2f} à {ISO_SLOPE}")
     return True
+
+
+def crop_corner(path: Path, entry: dict) -> None:
+    """Ne garde du coin que sa colonne centrale (CORNER_KEEP de sa largeur) : les murs droits posés
+    sur les deux arêtes de la case du coin font les ailes, et les pilastres plus hauts du bout des ailes
+    ne font plus de marche au raccord (R30). `width` et `anchor_x` sont mis à jour."""
+    with Image.open(path) as im:
+        rgba = np.array(im.convert("RGBA"))
+    mid, half = rgba.shape[1] // 2, round(rgba.shape[1] * CORNER_KEEP / 2)
+    x0, x1 = mid - half, mid + half
+    out = rgba[:, x0:x1]
+    rows = np.nonzero(out[..., 3].any(axis=1))[0]
+    out = out[rows.min():rows.max() + 1]
+    Image.fromarray(out).save(path)
+    entry["anchor_x"] -= x0
+    entry["anchor_y"] -= int(rows.min())
+    entry["width"], entry["height"] = out.shape[1], out.shape[0]
 
 
 def placement(name: str, entry: dict, alpha: np.ndarray, tile_w: int) -> list:
@@ -196,6 +218,8 @@ def build(incoming: Path, out: Path, tile_w: int = TILE_W, flames=FLAMES) -> dic
     for name in STRAIGHT_WALLS:
         if name in index:
             shear_to_iso(Path(out) / f"{name}.png", index[name])
+    if CORNER in index:
+        crop_corner(Path(out) / f"{CORNER}.png", index[CORNER])
     for name, entry in index.items():
         entry["place"] = placement(name, entry, _alpha(Path(out) / f"{name}.png"), tile_w)
     if index[FLOOR]["width"] != tile_w:

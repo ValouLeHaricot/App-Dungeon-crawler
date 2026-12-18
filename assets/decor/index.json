@@ -39,9 +39,9 @@
     ]
   },
   "mur_arriere_coin": {
-    "width": 140,
-    "height": 121,
-    "anchor_x": 68,
+    "width": 42,
+    "height": 106,
+    "anchor_x": 19,
     "anchor_y": 121,
     "pixel_size": 8.153,
     "scale": 0.9121,
