@@ -220,3 +220,74 @@ def test_cli_scale_is_recorded_reused_and_keeps_placement(tmp_path):
     assert main([str(src), "--out", str(out_dir)]) == 0          # relance : facteur gardé
     assert json.loads((out_dir / "index.json").read_text())["mur"]["width"] == 20
     assert main([str(src), "--out", str(out_dir), "--scale", "mur=x"]) == 1
+
+
+def test_cell_mode_downsamples_without_grid_detection(tmp_path):
+    """`cell` : un pixel de sortie couvre `cell` pixels de l'image source, sans détection de grille
+    (images refusées par la détection, ou réduites bien en dessous de leur grille d'art). Une image
+    lisse (sans grille) passe, sa taille de sortie suit la boîte de l'objet / cell."""
+    rng = np.random.default_rng(3)
+    pal = spread_palette()
+    img = Image.new("RGB", (300, 200), MAGENTA)
+    blocks = pal[rng.integers(0, len(pal), size=(4, 6))]
+    art = np.kron(blocks, np.ones((30, 30, 1), dtype=np.uint8)).astype(np.uint8)   # 180 × 120
+    img.paste(Image.fromarray(art), (60, 40))
+    src = save(img.resize((300, 200), Image.BILINEAR), tmp_path)    # bords lissés : pas de grille nette
+    meta = clean_decor(src, tmp_path / "out.png", load_palette(), cell=10.0)
+    assert (meta.width, meta.height) == (18, 12)
+    assert meta.cell == 10.0 and meta.scale == 1.0
+    with Image.open(tmp_path / "out.png") as out:
+        a = np.array(out)
+    assert set(np.unique(a[..., 3])) <= {0, 255}
+    # Chaque bloc de 30 px source → 3 × 3 pixels de sortie de sa couleur (centre du bloc).
+    for by in range(4):
+        for bx in range(6):
+            assert tuple(a[by * 3 + 1, bx * 3 + 1, :3]) == tuple(blocks[by, bx])
+
+
+def test_cell_mode_scale_multiplies_the_cell(tmp_path):
+    img = Image.new("RGB", (300, 200), MAGENTA)
+    img.paste(Image.fromarray(np.full((120, 180, 3), spread_palette()[3], dtype=np.uint8)), (60, 40))
+    src = save(img, tmp_path)
+    meta = clean_decor(src, tmp_path / "out.png", load_palette(), scale=2.0, cell=10.0)
+    assert (meta.width, meta.height) == (9, 6)
+
+
+def test_flame_lights_are_centres_of_flame_clusters(tmp_path):
+    """Pièce avec flammes cuites dans l'image (ruling R18) : `lights` = centres (pixels de jeu, depuis
+    le coin haut-gauche de l'image nettoyée) des amas de pixels de flamme."""
+    from pixel.decor_clean import flame_lights
+    art = np.zeros((20, 30, 4), dtype=np.uint8)
+    art[..., :3], art[..., 3] = (89, 55, 41), 255
+    art[2:6, 3:5, :3] = (242, 153, 54)          # flamme 1 : centre (4, 4)
+    art[10:12, 20:24, :3] = (249, 227, 164)     # flamme 2 : centre (22, 11)
+    art[18, 0, :3] = (242, 153, 54)             # pixel isolé : ignoré
+    assert flame_lights(art) == [[4, 4], [22, 11]]
+
+
+def test_cli_flames_and_cell_are_recorded(tmp_path):
+    img = Image.new("RGB", (300, 200), MAGENTA)
+    block = np.full((120, 180, 3), (89, 55, 41), dtype=np.uint8)
+    block[20:60, 30:50] = (242, 153, 54)
+    img.paste(Image.fromarray(block), (60, 40))
+    src = save(img, tmp_path, "mur_test.png")
+    out = tmp_path / "decor"
+    assert main([str(src), "--out", str(out), "--cell", "10", "--flames", "mur_test"]) == 0
+    entry = json.loads((out / "index.json").read_text())["mur_test"]
+    assert entry["cell"] == 10.0 and entry["lights"] == [[4, 4]]
+
+
+def test_cell_mode_takes_the_mean_colour_not_the_majority(tmp_path):
+    """Damier fin noir / crème : la couleur majoritaire serait l'une des deux ; la moyenne est un
+    intermédiaire (lissage du grain source à forte réduction)."""
+    pal = load_palette()
+    dark, light = pal[0], pal[-1]
+    yy, xx = np.mgrid[0:100, 0:100]
+    board = np.where(((xx + yy) % 2 == 0)[..., None], dark, light).astype(np.uint8)
+    img = Image.new("RGB", (200, 200), MAGENTA)
+    img.paste(Image.fromarray(board), (50, 50))
+    src = save(img, tmp_path)
+    clean_decor(src, tmp_path / "out.png", load_palette(), cell=20.0)
+    with Image.open(tmp_path / "out.png") as out:
+        centre = tuple(np.array(out)[2, 2, :3])
+    assert centre not in (tuple(dark), tuple(light))

@@ -55,7 +55,12 @@ class DecorMeta:
     basse (`bottom_anchor`).
 
     `pixel_size` : taille détectée d'un pixel d'art, en pixels de l'image source ; `scale` : facteur
-    appliqué (un pixel de sortie couvre `scale` pixels d'art ; > 1 réduit la pièce).
+    appliqué (un pixel de sortie couvre `scale` pixels d'art ; > 1 réduit la pièce). `cell` (mode sans
+    détection) : taille en pixels de l'image source d'un pixel de sortie avant `scale` ; None si la
+    grille d'art a été détectée.
+
+    Clé facultative écrite par le nettoyage (`--flames`) : `lights` [[x, y], …], centres des flammes
+    cuites dans l'image (pixels de jeu depuis le coin haut-gauche ; ruling R18).
 
     L'index peut aussi porter, par pièce, des clés écrites à la main ou par le décor provisoire et
     gardées par le nettoyage : `place` [dx, dy] (pixels de jeu, ancre par rapport au centre de sa
@@ -68,6 +73,7 @@ class DecorMeta:
     anchor_y: int
     pixel_size: float = 0.0
     scale: float = 1.0
+    cell: float | None = None
 
 
 def bottom_anchor(opaque: np.ndarray) -> tuple[int, int]:
@@ -172,6 +178,31 @@ def _boundaries(period: float, phase: float, length: int) -> np.ndarray:
     return np.rint(phase + period * np.arange(first, last + 1)).astype(int).clip(0, length)
 
 
+def _cell_mean_labels(rgb, art_mask, safe_mask, xs, ys, palette, lookup, key, fallback) -> np.ndarray:
+    """Mode `cell` (forte réduction) : étiquette de palette de la couleur MOYENNE des pixels d'art de
+    chaque cellule — lisse le grain de l'image source au lieu d'en garder la couleur majoritaire, qui
+    donne un tachetage. Pixels voisins du fond écartés quand la cellule en a d'autres (bavures roses)."""
+    def sums(mask):
+        out = []
+        for plane in [*(rgb[..., c] * mask for c in range(3)), mask]:
+            integral = np.zeros((plane.shape[0] + 1, plane.shape[1] + 1))
+            integral[1:, 1:] = plane.astype(float).cumsum(axis=0).cumsum(axis=1)
+            x0, x1, y0, y1 = xs[:-1], xs[1:], ys[:-1], ys[1:]
+            out.append(integral[y1][:, x1] - integral[y0][:, x1] - integral[y1][:, x0] + integral[y0][:, x0])
+        return np.stack(out[:3], axis=-1), out[3]
+    safe, n_safe = sums(safe_mask)
+    anyart, n_art = sums(art_mask)
+    use_safe = n_safe > 0
+    total = np.where(use_safe[..., None], safe, anyart)
+    count = np.where(use_safe, n_safe, n_art)
+    mean = np.zeros((*count.shape, 4), dtype=np.uint8)
+    has = count > 0
+    mean[has, :3] = np.clip(np.rint(total[has] / count[has, None]), 0, 255).astype(np.uint8)
+    mean[has, 3] = 255
+    snapped = np.array(quantize(Image.fromarray(mean), palette))
+    return np.where(has, lookup[key(snapped[..., :3])], fallback)
+
+
 def _dilate(mask: np.ndarray, radius: int) -> np.ndarray:
     """Dilatation carrée (rayon `radius`) d'un masque booléen."""
     out = mask.copy()
@@ -211,26 +242,39 @@ def _cell_votes(
     return best, best_count
 
 
-def clean_decor(src: Path, out: Path, palette: np.ndarray, scale: float = 1.0) -> DecorMeta:
+def clean_decor(src: Path, out: Path, palette: np.ndarray, scale: float = 1.0,
+                cell: float | None = None) -> DecorMeta:
     """Écrit `out` : l'art à 1 px par pixel d'art, 100 % palette, fond transparent, recadré.
 
     `scale` multiplie la période de la grille avant le vote (un pixel de sortie couvre `scale` pixels
     d'art détectés) : remet une pièce générée trop grande ou trop petite à l'échelle des autres sans
     rééchantillonner l'image de sortie.
-    """
-    if scale <= 0:
-        raise DecorError(f"facteur d'échelle {scale} invalide (doit être > 0)")
-    img = Image.open(src).convert("RGBA")
-    (period_x, phase_x), (period_y, phase_y) = _detect_grid(img)
-    pixel_size = (period_x + period_y) / 2
-    period_x, period_y = period_x * scale, period_y * scale
 
+    `cell` : pas de détection de grille ; un pixel de sortie couvre `cell` × `scale` pixels de l'image
+    source, grille calée sur le coin haut-gauche de l'objet. Pour réduire une image bien en dessous de
+    sa grille d'art (le vote par cellule fait alors un sous-échantillonnage par couleur majoritaire),
+    ou pour une image dont la grille n'est pas détectable.
+    """
+    if scale <= 0 or (cell is not None and cell <= 0):
+        raise DecorError(f"facteur d'échelle {scale} ou cellule {cell} invalide (doit être > 0)")
+    img = Image.open(src).convert("RGBA")
     arr = np.array(img)
     h, w = arr.shape[:2]
     background = (arr[..., 3] < 128) | (
         np.sqrt(((srgb_to_oklab(arr[..., :3]) - srgb_to_oklab(np.array(BACKGROUND))) ** 2).sum(axis=-1))
         < BACKGROUND_DISTANCE
     )
+    if cell is None:
+        (period_x, phase_x), (period_y, phase_y) = _detect_grid(img)
+        pixel_size = (period_x + period_y) / 2
+    else:
+        if background.all():
+            raise DecorError("image vide : que du fond")
+        rows, cols = np.nonzero(~background)
+        period_x = period_y = pixel_size = cell
+        phase_x, phase_y = float(cols.min()), float(rows.min())
+    period_x, period_y = period_x * scale, period_y * scale
+
     arr[background] = 0
     snapped = np.array(quantize(Image.fromarray(arr), palette))
 
@@ -261,6 +305,9 @@ def clean_decor(src: Path, out: Path, palette: np.ndarray, scale: float = 1.0) -
         votes[found] = color[found]
         todo &= ~found
     is_art &= ~todo
+    if cell is not None:
+        votes = _cell_mean_labels(np.array(img)[..., :3], labels != len(pal), clean != skip, xs, ys,
+                                  palette, lookup, key, votes)
     opaque = is_art
     if not opaque.any():
         raise DecorError("image vide : que du fond")
@@ -274,10 +321,28 @@ def clean_decor(src: Path, out: Path, palette: np.ndarray, scale: float = 1.0) -
 
     anchor_x, anchor_y = bottom_anchor(opaque)
     meta = DecorMeta(width=art.shape[1], height=art.shape[0], anchor_x=anchor_x, anchor_y=anchor_y,
-                     pixel_size=round(pixel_size, 3), scale=scale)
+                     pixel_size=round(pixel_size, 3), scale=scale, cell=cell)
     out.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(art).save(out)
     return meta
+
+
+FLAME_MIN_PIXELS = 2
+
+
+def flame_lights(art: np.ndarray) -> list:
+    """Centres [x, y] (entiers, pixels depuis le coin haut-gauche) des amas 8-connexes d'au moins
+    FLAME_MIN_PIXELS pixels de flamme — couleurs que la page traite comme flamme (r > 0,9, v > 0,55)."""
+    from scipy import ndimage
+    rgb = art[..., :3].astype(float) / 255
+    flame = (art[..., 3] == 255) & (rgb[..., 0] > 0.9) & (rgb[..., 1] > 0.55)
+    labels, n = ndimage.label(flame, structure=np.ones((3, 3)))
+    centres = []
+    for i in range(1, n + 1):
+        ys, xs = np.nonzero(labels == i)
+        if len(xs) >= FLAME_MIN_PIXELS:
+            centres.append([int(round(xs.mean() + 0.5)), int(round(ys.mean() + 0.5))])
+    return sorted(centres, key=lambda c: (c[1], c[0]))
 
 
 def parse_scale(text: str) -> tuple[str, float]:
@@ -302,6 +367,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scale", action="append", default=[], metavar="NOM=FACTEUR",
                         help="un pixel de sortie couvre FACTEUR pixels d'art (> 1 réduit la pièce) ; "
                              "gardé dans l'index et réutilisé aux relances ; répétable")
+    parser.add_argument("--cell", type=float, default=None, metavar="PX",
+                        help="sans détection de grille : un pixel de sortie couvre PX pixels de l'image "
+                             "source (× le facteur --scale de la pièce)")
+    parser.add_argument("--flames", action="append", default=[], metavar="NOM",
+                        help="pièce avec des flammes cuites : leurs centres sont écrits dans « lights » ; répétable")
     args = parser.parse_args(argv)
     try:
         scales = dict(parse_scale(t) for t in args.scale)
@@ -317,12 +387,17 @@ def main(argv: list[str] | None = None) -> int:
     for src in args.images:
         scale = scales.get(src.stem, previous.get(src.stem, {}).get("scale", 1.0))
         try:
-            meta = clean_decor(src, args.out / f"{src.stem}.png", palette, scale)
+            meta = clean_decor(src, args.out / f"{src.stem}.png", palette, scale, args.cell)
         except (DecorError, OSError) as err:
             refused += 1
             print(f"Image refusée : {src.name} — {err}. Régénérer l'image dans ChatGPT.", file=sys.stderr)
             continue
         index[src.stem] = {**previous.get(src.stem, {}), **asdict(meta)}
+        if meta.cell is None:
+            del index[src.stem]["cell"]
+        if src.stem in args.flames:
+            with Image.open(args.out / f"{src.stem}.png") as cleaned:
+                index[src.stem]["lights"] = flame_lights(np.array(cleaned))
         print(f"{src.name} : pixel d'art détecté {meta.pixel_size:.2f} px image, facteur {meta.scale:g} "
               f"→ {args.out / (src.stem + '.png')} ({meta.width}×{meta.height} pixels de jeu)")
     if index:
