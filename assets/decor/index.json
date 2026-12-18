@@ -2,73 +2,121 @@
   "sol_dalles_a": {
     "width": 30,
     "height": 16,
-    "anchor_x": 14,
-    "anchor_y": 15
+    "anchor_x": 15,
+    "anchor_y": 16,
+    "place": [
+      0,
+      8
+    ]
   },
   "sol_dalles_b": {
     "width": 30,
     "height": 16,
-    "anchor_x": 14,
-    "anchor_y": 15
+    "anchor_x": 15,
+    "anchor_y": 16,
+    "place": [
+      0,
+      8
+    ]
   },
   "mur_arriere_droit": {
     "width": 20,
     "height": 72,
-    "anchor_x": 15,
-    "anchor_y": 71
+    "anchor_x": 16,
+    "anchor_y": 72,
+    "place": [
+      16,
+      1
+    ]
   },
   "mur_arriere_coin": {
     "width": 10,
     "height": 70,
-    "anchor_x": 4,
-    "anchor_y": 69
+    "anchor_x": 5,
+    "anchor_y": 70,
+    "place": [
+      0,
+      -7
+    ]
   },
   "mur_avant_ruine": {
     "width": 20,
     "height": 37,
-    "anchor_x": 3,
-    "anchor_y": 36
+    "anchor_x": 4,
+    "anchor_y": 37,
+    "place": [
+      4,
+      11
+    ]
   },
   "arche_grille": {
     "width": 36,
     "height": 80,
-    "anchor_x": 31,
-    "anchor_y": 79
+    "anchor_x": 32,
+    "anchor_y": 80,
+    "place": [
+      32,
+      9
+    ]
   },
   "pilier": {
     "width": 24,
     "height": 76,
-    "anchor_x": 11,
-    "anchor_y": 75
+    "anchor_x": 12,
+    "anchor_y": 76,
+    "place": [
+      0,
+      6
+    ]
   },
   "torche_murale": {
     "width": 7,
     "height": 14,
     "anchor_x": 3,
-    "anchor_y": 13
+    "anchor_y": 14,
+    "mount": [
+      0,
+      -21
+    ]
   },
   "banniere_rouge": {
     "width": 16,
     "height": 26,
-    "anchor_x": 12,
-    "anchor_y": 25
+    "anchor_x": 13,
+    "anchor_y": 26,
+    "mount": [
+      0,
+      -11
+    ]
   },
   "coffre": {
     "width": 21,
     "height": 24,
     "anchor_x": 12,
-    "anchor_y": 23
+    "anchor_y": 24,
+    "place": [
+      1,
+      6
+    ]
   },
   "tonneau": {
     "width": 16,
     "height": 24,
-    "anchor_x": 7,
-    "anchor_y": 23
+    "anchor_x": 8,
+    "anchor_y": 24,
+    "place": [
+      0,
+      5
+    ]
   },
   "squelette_sol": {
     "width": 20,
     "height": 14,
-    "anchor_x": 12,
-    "anchor_y": 13
+    "anchor_x": 13,
+    "anchor_y": 14,
+    "place": [
+      3,
+      6
+    ]
   }
 }

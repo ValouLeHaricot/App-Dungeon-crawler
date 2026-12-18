@@ -3,17 +3,19 @@
 Dessine, à la résolution du jeu et uniquement avec la palette, les 12 pièces attendues par la page
 (`NAMES`) en projection isométrique 2:1 (case `TILE` = 32 × 16, murs d'environ 3 hauteurs de case),
 puis les écrit dans `assets/decor/<nom>.png` avec leur entrée dans `assets/decor/index.json`
-(même format que `decor_clean` : largeur, hauteur, ancre = milieu de la rangée de pixels la plus
-basse). **Une pièce dont le PNG existe déjà n'est jamais touchée**, et les entrées existantes de
+(même format que `decor_clean` : largeur, hauteur, ancre = coin de pixel au milieu du bord bas de la
+rangée la plus basse, `bottom_anchor`), plus leur placement `place` (ou `mount` pour les objets
+accrochés). **Une pièce dont le PNG existe déjà n'est jamais touchée**, et les entrées existantes de
 l'index sont gardées telles quelles : les vraies images remplacent les provisoires simplement en
-supprimant les provisoires puis en relançant `python -m pixel.decor_clean`.
+supprimant les PNG provisoires puis en relançant `python -m pixel.decor_clean` (qui garde `place` et
+`mount` ; les corriger dans l'index si la vraie pièce tombe mal).
 
     cd tools && python -m pixel.placeholders [--out ../assets/decor]
 
 Repère de dessin : la case de référence occupe x, y ∈ [0, 1] (unités de case) ; un point (x, y, z)
 (z en pixels, vers le haut) tombe à l'écran en (ox + 16·(x − y), oy + 8·(x + y) − z). Le centre de
 la case, C, est le coin de pixel (ox + 0, oy + 8). `anchor_offsets()` donne, pour chaque pièce,
-la position du pixel d'ancre par rapport à C : c'est la table `PLACE` de `essai/main.js`.
+la position de l'ancre (coin de pixel) par rapport à C : c'est sa clé `place` dans l'index.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from pixel.decor_clean import bottom_anchor
 from pixel.palette import ASSETS, load_palette
 
 TILE_W, TILE_H = 32, 16
@@ -44,6 +47,8 @@ RED = (5, 6, 9, 13)
 FLAME = (17, 23, 28, 30, 31)
 BONE = (24, 27, 29, 31)
 TRANSPARENT = -1
+# Objets accrochés : ancre par rapport au milieu de la face du mur arrière, au sol (clé `mount`).
+MOUNT = {"torche_murale": (0, -21), "banniere_rouge": (0, -11)}
 
 CANVAS = 160
 OX, OY = 80, 100     # projection du point (0, 0, 0)
@@ -350,8 +355,7 @@ def render_piece(name: str) -> tuple[np.ndarray, tuple[int, int]]:
     ys, xs = np.nonzero(px >= 0)
     top, left = ys.min(), xs.min()
     px = px[top:ys.max() + 1, left:xs.max() + 1]
-    last = np.nonzero(px[-1] >= 0)[0]
-    ax, ay = int((last.min() + last.max()) // 2), px.shape[0] - 1
+    ax, ay = bottom_anchor(px >= 0)
     return px, (int(left + ax - cx), int(top + ay - cy))
 
 
@@ -376,11 +380,12 @@ def write_missing(out: Path, palette: np.ndarray) -> list[str]:
     for name in NAMES:
         if (out / f"{name}.png").exists():
             continue
-        px, _ = render_piece(name)
+        px, offset = render_piece(name)
         to_rgba(px, palette).save(out / f"{name}.png")
-        last = np.nonzero(px[-1] >= 0)[0]
-        index.setdefault(name, {"width": px.shape[1], "height": px.shape[0],
-                                "anchor_x": int((last.min() + last.max()) // 2), "anchor_y": px.shape[0] - 1})
+        ax, ay = bottom_anchor(px >= 0)
+        entry = {"width": px.shape[1], "height": px.shape[0], "anchor_x": ax, "anchor_y": ay}
+        entry.update({"mount": list(MOUNT[name])} if name in MOUNT else {"place": list(offset)})
+        index.setdefault(name, entry)
         written.append(name)
     if written:
         index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
@@ -390,7 +395,7 @@ def write_missing(out: Path, palette: np.ndarray) -> list[str]:
 def main(argv: list | None = None) -> int:
     p = argparse.ArgumentParser(prog="pixel.placeholders", description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, default=ASSETS / "decor")
-    p.add_argument("--offsets", action="store_true", help="affiche la table PLACE (ancre − centre de case)")
+    p.add_argument("--offsets", action="store_true", help="affiche les décalages place (ancre − centre de case)")
     args = p.parse_args(argv)
     if args.offsets:
         for name, off in anchor_offsets().items():

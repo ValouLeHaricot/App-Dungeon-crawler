@@ -46,10 +46,34 @@ class PixelGridError(DecorError):
 
 @dataclass(frozen=True)
 class DecorMeta:
+    """Entrée de `assets/decor/index.json` produite par le nettoyage.
+
+    Convention d'ancre (la même que le héros, `rendu.json` « anchor ») : (anchor_x, anchor_y) est un
+    **coin de pixel** (x vers la droite, y vers le bas, depuis le coin haut-gauche de l'image) : le point
+    au sol de la pièce. On pose l'image en mettant ce coin sur le point voulu ; en miroir horizontal,
+    anchor_x devient width − anchor_x. Pour le décor : milieu du bord bas de la rangée opaque la plus
+    basse (`bottom_anchor`).
+
+    `pixel_size` : taille détectée d'un pixel d'art, en pixels de l'image source ; `scale` : facteur
+    appliqué (un pixel de sortie couvre `scale` pixels d'art ; > 1 réduit la pièce).
+
+    L'index peut aussi porter, par pièce, des clés écrites à la main ou par le décor provisoire et
+    gardées par le nettoyage : `place` [dx, dy] (pixels de jeu, ancre par rapport au centre de sa
+    case, pour une pièce non mirrorée) et `mount` [dx, dy] (objet accroché : ancre par rapport au
+    milieu de la face du mur, au sol). Valeurs par défaut : voir `essai/iso.js`.
+    """
     width: int
     height: int
     anchor_x: int
     anchor_y: int
+    pixel_size: float = 0.0
+    scale: float = 1.0
+
+
+def bottom_anchor(opaque: np.ndarray) -> tuple[int, int]:
+    """Ancre (coin de pixel) d'un masque opaque rogné : milieu du bord bas de sa dernière rangée."""
+    last = np.nonzero(opaque[-1])[0]
+    return int((last.min() + last.max() + 1) // 2), int(opaque.shape[0])
 
 
 def _edge_profiles(img: Image.Image) -> tuple[np.ndarray, np.ndarray]:
@@ -187,10 +211,19 @@ def _cell_votes(
     return best, best_count
 
 
-def clean_decor(src: Path, out: Path, palette: np.ndarray) -> DecorMeta:
-    """Écrit `out` : l'art à 1 px par pixel d'art, 100 % palette, fond transparent, recadré."""
+def clean_decor(src: Path, out: Path, palette: np.ndarray, scale: float = 1.0) -> DecorMeta:
+    """Écrit `out` : l'art à 1 px par pixel d'art, 100 % palette, fond transparent, recadré.
+
+    `scale` multiplie la période de la grille avant le vote (un pixel de sortie couvre `scale` pixels
+    d'art détectés) : remet une pièce générée trop grande ou trop petite à l'échelle des autres sans
+    rééchantillonner l'image de sortie.
+    """
+    if scale <= 0:
+        raise DecorError(f"facteur d'échelle {scale} invalide (doit être > 0)")
     img = Image.open(src).convert("RGBA")
     (period_x, phase_x), (period_y, phase_y) = _detect_grid(img)
+    pixel_size = (period_x + period_y) / 2
+    period_x, period_y = period_x * scale, period_y * scale
 
     arr = np.array(img)
     h, w = arr.shape[:2]
@@ -239,42 +272,62 @@ def clean_decor(src: Path, out: Path, palette: np.ndarray) -> DecorMeta:
     art[opaque, :3] = pal[votes[opaque]]
     art[opaque, 3] = 255
 
-    last = np.where(opaque[-1])[0]
-    meta = DecorMeta(
-        width=art.shape[1],
-        height=art.shape[0],
-        anchor_x=int((last.min() + last.max()) // 2),
-        anchor_y=art.shape[0] - 1,
-    )
+    anchor_x, anchor_y = bottom_anchor(opaque)
+    meta = DecorMeta(width=art.shape[1], height=art.shape[0], anchor_x=anchor_x, anchor_y=anchor_y,
+                     pixel_size=round(pixel_size, 3), scale=scale)
     out.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(art).save(out)
     return meta
 
 
+def parse_scale(text: str) -> tuple[str, float]:
+    """`mur_arriere_droit=1.5` → ("mur_arriere_droit", 1.5)."""
+    name, _, value = text.partition("=")
+    try:
+        factor = float(value)
+    except ValueError:
+        factor = 0.0
+    if not name.strip() or factor <= 0:
+        raise ValueError(f"--scale « {text} » : attendu nom=facteur (facteur > 0)")
+    return name.strip(), factor
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Nettoie des images de décor (grille, fond, palette).")
+    parser = argparse.ArgumentParser(
+        description="Nettoie des images de décor (grille, fond, palette).",
+        epilog="L'index est mis à jour pièce par pièce : les clés place/mount d'une pièce sont gardées, "
+               "les pièces absentes de ce lot aussi (supprimer à la main une entrée périmée).")
     parser.add_argument("images", nargs="+", type=Path)
     parser.add_argument("--out", type=Path, default=ASSETS / "decor")
+    parser.add_argument("--scale", action="append", default=[], metavar="NOM=FACTEUR",
+                        help="un pixel de sortie couvre FACTEUR pixels d'art (> 1 réduit la pièce) ; "
+                             "gardé dans l'index et réutilisé aux relances ; répétable")
     args = parser.parse_args(argv)
+    try:
+        scales = dict(parse_scale(t) for t in args.scale)
+    except ValueError as err:
+        print(f"Erreur : {err}", file=sys.stderr)
+        return 1
 
     palette = load_palette()
+    index_path = args.out / "index.json"
+    previous = json.loads(index_path.read_text()) if index_path.exists() else {}
     index: dict[str, dict] = {}
     refused = 0
     for src in args.images:
+        scale = scales.get(src.stem, previous.get(src.stem, {}).get("scale", 1.0))
         try:
-            meta = clean_decor(src, args.out / f"{src.stem}.png", palette)
+            meta = clean_decor(src, args.out / f"{src.stem}.png", palette, scale)
         except (DecorError, OSError) as err:
             refused += 1
             print(f"Image refusée : {src.name} — {err}. Régénérer l'image dans ChatGPT.", file=sys.stderr)
             continue
-        index[src.stem] = asdict(meta)
-        print(f"{src.name} -> {args.out / (src.stem + '.png')} ({meta.width}×{meta.height})")
+        index[src.stem] = {**previous.get(src.stem, {}), **asdict(meta)}
+        print(f"{src.name} : pixel d'art détecté {meta.pixel_size:.2f} px image, facteur {meta.scale:g} "
+              f"→ {args.out / (src.stem + '.png')} ({meta.width}×{meta.height} pixels de jeu)")
     if index:
         args.out.mkdir(parents=True, exist_ok=True)
-        index_path = args.out / "index.json"
-        if index_path.exists():  # lots successifs : on met à jour/ajoute, on garde le reste
-            index = {**json.loads(index_path.read_text()), **index}
-        index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
+        index_path.write_text(json.dumps({**previous, **index}, indent=2, ensure_ascii=False) + "\n")
     return 1 if refused else 0
 
 

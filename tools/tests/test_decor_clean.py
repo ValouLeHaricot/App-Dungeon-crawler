@@ -131,7 +131,8 @@ def test_anchor_is_middle_of_last_opaque_row(tmp_path):
     big[ys:, xs : xs + int(10 * 3.5), :3] = MAGENTA
     big[ys:, xs + int(30 * 3.5) :, :3] = MAGENTA
     meta = clean_decor(save(Image.fromarray(big), tmp_path), tmp_path / "o.png", load_palette())
-    assert meta == DecorMeta(width=40, height=30, anchor_x=19, anchor_y=29)
+    assert (meta.width, meta.height, meta.anchor_x, meta.anchor_y) == (40, 30, 20, 30)   # coin de pixel
+    assert meta.pixel_size == pytest.approx(3.5, abs=0.05) and meta.scale == 1.0
 
 
 def test_rejects_image_without_pixel_grid():
@@ -164,7 +165,10 @@ def test_cli_writes_images_and_index_and_continues_after_refusal(tmp_path, capsy
     assert "bruit.png" in captured.err and "refus" in captured.err.lower()
     assert (out_dir / "mur.png").exists() and not (out_dir / "bruit.png").exists()
     index = json.loads((out_dir / "index.json").read_text())
-    assert index == {"mur": {"width": 40, "height": 30, "anchor_x": 19, "anchor_y": 29}}
+    entry = index["mur"]
+    assert set(index) == {"mur"}
+    assert (entry["width"], entry["height"], entry["anchor_x"], entry["anchor_y"], entry["scale"]) == (40, 30, 20, 30, 1.0)
+    assert "pixel d'art détecté 3.5" in captured.out and "40×30" in captured.out
 
 
 def test_cli_exit_code_zero_when_all_ok(tmp_path):
@@ -181,3 +185,38 @@ def test_cli_merges_into_existing_index(tmp_path):
     assert set(json.loads((out_dir / "index.json").read_text())) == {"mur", "sol"}
     assert main([str(first), "--out", str(out_dir)]) == 0  # relance : mise à jour, pas de doublon
     assert set(json.loads((out_dir / "index.json").read_text())) == {"mur", "sol"}
+
+
+def test_scale_factor_regrids_exactly(tmp_path):
+    """Facteur 2 : chaque pixel de sortie couvre exactement 2 × 2 cellules de la grille détectée et
+    reprend la couleur de l'une d'elles (aucun mélange, aucun rééchantillonnage)."""
+    src = save(make_dirty(scale=3.5), tmp_path)
+    one = clean_decor(src, tmp_path / "x1.png", load_palette())
+    two = clean_decor(src, tmp_path / "x2.png", load_palette(), scale=2)
+    assert (two.width, two.height, two.scale) == (20, 15, 2) and two.pixel_size == one.pixel_size
+    ref = np.array(Image.open(tmp_path / "x1.png").convert("RGBA"))[..., :3]
+    out = np.array(Image.open(tmp_path / "x2.png").convert("RGBA"))[..., :3]
+    best = 0.0
+    for oy in (0, 1):            # le recadrage des deux sorties peut différer d'une cellule
+        for ox in (0, 1):
+            m = np.pad(ref, ((1, 3), (1, 3), (0, 0)), mode="edge")[1 - oy:, 1 - ox:]
+            hit = np.zeros(out.shape[:2], dtype=bool)
+            for a in (0, 1):
+                for b in (0, 1):
+                    hit |= (out == m[a:a + 2 * two.height:2, b:b + 2 * two.width:2]).all(axis=-1)
+            best = max(best, hit.mean())
+    assert best > 0.97
+
+
+def test_cli_scale_is_recorded_reused_and_keeps_placement(tmp_path):
+    out_dir = tmp_path / "decor"
+    out_dir.mkdir()
+    (out_dir / "index.json").write_text(json.dumps({"mur": {"width": 1, "height": 1, "anchor_x": 0,
+                                                            "anchor_y": 1, "place": [15, 0]}}))
+    src = save(make_dirty(scale=3.5), tmp_path, "mur.png")
+    assert main([str(src), "--out", str(out_dir), "--scale", "mur=2"]) == 0
+    entry = json.loads((out_dir / "index.json").read_text())["mur"]
+    assert (entry["width"], entry["scale"], entry["place"]) == (20, 2, [15, 0])
+    assert main([str(src), "--out", str(out_dir)]) == 0          # relance : facteur gardé
+    assert json.loads((out_dir / "index.json").read_text())["mur"]["width"] == 20
+    assert main([str(src), "--out", str(out_dir), "--scale", "mur=x"]) == 1

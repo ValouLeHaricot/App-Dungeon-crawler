@@ -34,3 +34,38 @@ export function integerScale(viewportCssW, viewportCssH, dpr, game = { w: 170, h
 export function drawOrder(items) {
   return [...items].sort((a, b) => (a.gx + a.gy) - (b.gx + b.gy) || a.layer - b.layer);
 }
+
+// Convention d'ancre, la même pour le héros (`anchor` des planches) et le décor (`anchor_x`,
+// `anchor_y` de decor/index.json) : un COIN de pixel (x vers la droite, y vers le bas, depuis le coin
+// haut-gauche de l'image), le point au sol de la pièce. Poser une image = mettre ce coin sur le point
+// voulu ; en miroir horizontal, l'ancre x devient largeur − x. Renvoie le coin haut-gauche de l'image.
+export function topLeftFor(point, anchor, width, flip = false) {
+  const ax = flip ? width - anchor.x : anchor.x;
+  return { x: point.x - ax, y: point.y - anchor.y };
+}
+
+// Décalage `place` [dx, dy] d'une pièce de décor : son ancre par rapport au centre de sa case (pixels de
+// jeu, pièce non mirrorée). Absent de l'index : sol (`sol_*`) → bas du losange ; autre objet → posé
+// au milieu de la case, bas de son empreinte un peu sous le centre.
+export function decorPlace(name, entry) {
+  if (Array.isArray(entry.place)) return entry.place;
+  return name.startsWith('sol_') ? [0, TILE.h / 2] : [0, Math.round(TILE.h * 3 / 8)];
+}
+
+// Décalage `mount` [dx, dy] d'un objet accroché : son ancre par rapport au milieu de la face du mur
+// arrière, au sol. Absent : [0, 0].
+export function decorMount(entry) {
+  return Array.isArray(entry.mount) ? entry.mount : [0, 0];
+}
+
+// Point d'ancre d'une pièce posée sur la case de centre `center` (miroir : dx changé de signe).
+export function placePoint(center, [dx, dy], flip = false) {
+  return { x: center.x + (flip ? -dx : dx), y: center.y + dy };
+}
+
+// Point d'ancre d'un objet accroché au milieu de la face du mur arrière droit de la case (miroir : mur
+// arrière gauche).
+export function mountPoint(center, [dx, dy], flip = false) {
+  const x = TILE.w / 4 + dx;
+  return { x: center.x + (flip ? -x : x), y: center.y - TILE.h / 4 + dy };
+}

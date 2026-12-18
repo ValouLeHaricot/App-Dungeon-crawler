@@ -1,7 +1,10 @@
 // Page d'essai : une petite salle isométrique, le héros en calques, lumière de torches.
 // Tout est rendu dans une image de 170 × 370 pixels de jeu, affichée à un facteur entier.
 import * as THREE from 'three';
-import { TILE, gridToScreen, screenToGrid, directionIndex, integerScale, drawOrder } from './iso.js';
+import {
+  TILE, gridToScreen, screenToGrid, directionIndex, integerScale, drawOrder,
+  topLeftFor, decorPlace, decorMount, placePoint, mountPoint,
+} from './iso.js';
 import { HeroLayers } from './hero.js';
 
 const GAME = { w: 170, h: 370 };
@@ -13,19 +16,13 @@ const ASSETS = new URL('../assets/', import.meta.url); // chemins relatifs : la 
 const ORIGIN = { x: 85, y: 111 };
 const ROOM = 6;
 
-// Où tombe le pixel d'ancre de chaque pièce (milieu de sa rangée la plus basse), par rapport au centre
-// de sa case. Valeurs du décor provisoire (`python -m pixel.placeholders --offsets`) ; à recaler
-// pour les vraies images nettoyées.
-const PLACE = {
-  sol_dalles_a: [-1, 7], sol_dalles_b: [-1, 7],
-  mur_arriere_droit: [15, 0],   // mur le long du bord haut-droit de la case (gy = −½)
-  mur_arriere_coin: [-1, -8],   // poteau d'angle au coin haut de la case
-  mur_avant_ruine: [3, 10],     // le long du bord bas-droit (gx = +½)
-  arche_grille: [31, 8],        // deux cases le long du bord haut-droit
-  pilier: [-1, 5], coffre: [1, 5], tonneau: [-1, 4], squelette_sol: [2, 5],
-};
-// Objets accrochés : pixel d'ancre par rapport au milieu de la face du mur, au sol.
-const MOUNT = { torche_murale: [0, -22], banniere_rouge: [-1, -12] };
+// Pièces de décor utilisées par la salle. Leur placement (`place`, `mount`) et leur ancre sont des
+// données de decor/index.json (convention et valeurs par défaut : iso.js) : une vraie image nettoyée
+// remplace la provisoire sans toucher au code.
+const DECOR_NAMES = [
+  'sol_dalles_a', 'sol_dalles_b', 'mur_arriere_droit', 'mur_arriere_coin', 'mur_avant_ruine', 'arche_grille',
+  'pilier', 'coffre', 'tonneau', 'squelette_sol', 'torche_murale', 'banniere_rouge',
+];
 // Pièces dont les pixels de flamme ne sont pas assombris (et seulement elles).
 const EMISSIVE = new Set(['torche_murale']);
 
@@ -132,7 +129,7 @@ async function loadTexture(path, flipY = true) {
 
 async function loadAssets() {
   const [decorIndex, heroIndex] = await Promise.all([loadJSON('decor/index.json'), loadJSON('hero/index.json')]);
-  const names = Object.keys(PLACE).concat(Object.keys(MOUNT));
+  const names = DECOR_NAMES;
   const decor = {};
   await Promise.all(names.map(async name => {
     if (!decorIndex[name]) throw new Error(`pièce de décor « ${name} » absente de decor/index.json`);
@@ -173,16 +170,10 @@ class Sprite {
   moveTo(x, y) { this.mesh.position.set(Math.round(x) + this.w / 2, -(Math.round(y) + this.h / 2), 0); }
 }
 
-// Pose une pièce : son pixel d'ancre tombe en `point` (miroir horizontal possible).
+// Pose une pièce : son ancre (coin de pixel) tombe en `point` (miroir horizontal possible).
 function placeAt(sprite, meta, point, flip) {
-  const ax = flip ? meta.width - 1 - meta.anchor_x : meta.anchor_x;
-  sprite.moveTo(point.x - ax, point.y - meta.anchor_y);
-}
-
-function anchorPoint(name, gx, gy, flip) {
-  const c = tileCenter(gx, gy);
-  const [dx, dy] = PLACE[name];
-  return { x: c.x + (flip ? -dx - 1 : dx), y: c.y + dy };
+  const p = topLeftFor(point, { x: meta.anchor_x, y: meta.anchor_y }, meta.width, flip);
+  sprite.moveTo(p.x, p.y);
 }
 
 function buildRoom(decor, scene, lightUniforms) {
@@ -192,18 +183,16 @@ function buildRoom(decor, scene, lightUniforms) {
   const add = (group, name, gx, gy, layer = 0, flip = false, point = null) => {
     const { meta, texture } = decor[name];
     const s = new Sprite(texture, meta.width, meta.height, lightUniforms, flip, EMISSIVE.has(name));
-    placeAt(s, meta, point ?? anchorPoint(name, gx, gy, flip), flip);
+    placeAt(s, meta, point ?? placePoint(tileCenter(gx, gy), decorPlace(name, meta), flip), flip);
     scene.add(s.mesh);
     groups[group].push({ gx, gy, layer, sprite: s });
     return s;
   };
   // Accroché au milieu de la face du mur arrière droit (flip = false) ou gauche (flip = true).
   const mount = (name, gx, gy, flip) => {
-    const c = tileCenter(gx, gy);
-    const [dx, dy] = MOUNT[name];
-    const p = { x: c.x + (flip ? -TILE.w / 4 - dx - 1 : TILE.w / 4 + dx), y: c.y - TILE.h / 4 + dy };
+    const p = mountPoint(tileCenter(gx, gy), decorMount(decor[name].meta), flip);
     add('back', name, gx, gy, 1, flip, p);
-    return p;
+    return { ...p, flip };
   };
 
   for (let gx = 0; gx < ROOM; gx++) {
@@ -229,8 +218,8 @@ function buildRoom(decor, scene, lightUniforms) {
   }
   for (const gy of [0, 1, 3, 4, 5]) add('front', 'mur_avant_ruine', 5, gy);
 
-  // Flamme : quelques pixels au-dessus du pixel d'ancre de la torche.
-  const flames = torches.map(p => ({ x: p.x + 0.5, y: p.y - 8 }));
+  // Flamme : quelques pixels au-dessus de l'ancre de la torche (centre de la colonne d'ancre).
+  const flames = torches.map(p => ({ x: p.x + (p.flip ? -0.5 : 0.5), y: p.y - 9 }));
   return { groups, blocked, flames };
 }
 
@@ -371,8 +360,14 @@ async function main() {
     hero.state.t = 0;
   });
 
-  let view = layout(canvas, ui, renderer);
-  addEventListener('resize', () => { view = layout(canvas, ui, renderer); });
+  const debug = document.getElementById('debug');
+  const relayout = () => {
+    const v = layout(canvas, ui, renderer);
+    debug.textContent = `échelle ×${v.scale} · dpr ${v.dpr} · ${GAME.w}×${GAME.h}`;
+    return v;
+  };
+  let view = relayout();
+  addEventListener('resize', () => { view = relayout(); });
 
   // Toucher une dalle : le héros y va.
   canvas.addEventListener('pointerdown', e => {
@@ -444,8 +439,8 @@ async function main() {
   function render() {
     hero.draw();
     // Héros : pixel d'ancre (le sol sous ses pieds) sur sa position, arrondie au pixel de jeu.
-    const feet = tileCenter(player.gx, player.gy);
-    heroSprite.moveTo(feet.x - hero.anchor.x, feet.y - hero.anchor.y);
+    const at = topLeftFor(tileCenter(player.gx, player.gy), hero.anchor, hero.cell.w);
+    heroSprite.moveTo(at.x, at.y);
     // Ordre du peintre : sol, murs du fond, intérieur (héros compris), mur avant.
     let order = 0;
     const heroItem = { gx: player.gx, gy: player.gy, layer: 0, sprite: heroSprite };

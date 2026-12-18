@@ -4,6 +4,7 @@ import json
 import numpy as np
 from PIL import Image
 
+from pixel.decor_clean import bottom_anchor
 from pixel.palette import load_palette
 from pixel.placeholders import NAMES, TILE_H, TILE_W, render_piece, write_missing
 
@@ -26,20 +27,22 @@ def test_index_matches_images_and_bottom_row_anchor(tmp_path):
         with Image.open(tmp_path / f"{name}.png") as im:
             alpha = np.array(im)[..., 3]
         assert (meta["width"], meta["height"]) == (alpha.shape[1], alpha.shape[0])
-        assert meta["anchor_y"] == alpha.shape[0] - 1
+        assert meta["anchor_y"] == alpha.shape[0]                    # coin de pixel, bord bas
         last = np.nonzero(alpha[-1])[0]
-        assert meta["anchor_x"] == (last.min() + last.max()) // 2   # règle de decor_clean
+        assert meta["anchor_x"] == (last.min() + last.max() + 1) // 2   # règle de decor_clean
+        assert ("mount" in meta) != ("place" in meta)
+    assert index["sol_dalles_a"]["place"] == [0, TILE_H // 2]           # bas du losange
+    assert set(n for n in NAMES if "mount" in index[n]) == {"torche_murale", "banniere_rouge"}
 
 
 def test_floor_tiles_pave_without_gap_or_overlap():
     px, (dx, dy) = render_piece("sol_dalles_a")
     assert px.shape[0] == TILE_H and px.shape[1] <= TILE_W
-    last = np.nonzero(px[-1] >= 0)[0]
-    ax, ay = (last.min() + last.max()) // 2, px.shape[0] - 1
+    ax, ay = bottom_anchor(px >= 0)
     cover = np.zeros((TILE_H * 6, TILE_W * 4), dtype=int)
     for gx in range(-4, 8):
         for gy in range(-4, 8):
-            # Même règle de pose que la page : pixel d'ancre en C + (dx, dy).
+            # Même règle de pose que la page : coin d'ancre en C + (dx, dy).
             x = 48 + (gx - gy) * TILE_W // 2 + dx - ax
             y = (gx + gy) * TILE_H // 2 + dy - ay
             for r, c in zip(*np.nonzero(px >= 0)):
