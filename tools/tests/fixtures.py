@@ -239,13 +239,20 @@ def make_test_sword(offset=(0, 0, 0), scale: float = 1.0, blade: str = "forward"
     return path
 
 
-def make_test_plastron(offset=(0, 0, 0), scale: float = 1.0) -> Path:
+def make_test_plastron(offset=(0, 0, 0), scale: float = 1.0, sleeve_drop: float = 0.0,
+                       sleeve_forward_deg: float = 0.0, trunk_segments: int = 16) -> Path:
     """GLB `plastron_test.glb` : tronc (cylindre r 0,23, z 0,75–1,45) et manches en T-pose (z 1,3, |x|
-    jusqu'à 1,2) ; sa plus grande dimension est l'envergure des manches, pas la largeur du torse."""
+    jusqu'à 1,2) ; sa plus grande dimension est l'envergure des manches, pas la largeur du torse.
+
+    `sleeve_drop` abaisse les manches (m) et `sleeve_forward_deg` les incline vers l'avant (-Y) autour
+    de l'épaule, comme les plastrons Meshy dont la T-pose ne coïncide pas avec celle du corps.
+    `trunk_segments` : facettes du tronc (peu nombreuses = grandes faces planes, comme après décimation)."""
     bm = bmesh.new()
-    _add_cylinder(bm, 0.23, 0.75, 1.45, rings=7)
+    _add_cylinder(bm, 0.23, 0.75, 1.45, rings=7, seg=trunk_segments)
     for side in (1, -1):
-        _add_cylinder(bm, 0.07, 0.2, 1.2, rings=5, matrix=_along_x(side))
+        swing = Matrix.Rotation(math.radians(sleeve_forward_deg * side), 4, "Z")
+        _add_cylinder(bm, 0.07, 0.2, 1.2, rings=80,
+                      matrix=swing @ _along_x(side, ARM_Z - sleeve_drop))
     obj = bpy.data.objects.new("Plastron", _finish(bm, "Plastron"))
     _link(obj)
     obj.scale = (scale, scale, scale)

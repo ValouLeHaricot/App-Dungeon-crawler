@@ -12,7 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import bpy
+import bmesh  # noqa: E402 - module fourni par bpy, importable après lui
+import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 # Mots-clés (minuscules) de reconnaissance des os du héros.
 REQUIRED_BONES = {
@@ -60,6 +63,20 @@ TORSO_BAND = (0.35, 0.65)
 # Une armure qui recoupe déjà sa région et dont la taille est à ce facteur près de la cible est
 # gardée telle quelle (pièce modélisée sur ce corps).
 SIZE_TOLERANCE = 1.25
+# Manches et brassards du plastron (ruling R30) : la T-pose d'un plastron Meshy ne coïncide pas avec
+# celle du corps (manches plus basses, inclinées vers l'avant). Leur axe, mesuré par tranches le long du
+# bras entre SLEEVE_FIT_FROM et SLEEVE_FIT_TO × longueur épaule–poignet (tranches de SLEEVE_SLICE), est
+# ramené sur l'axe des os du bras ; correction nulle avant SLEEVE_RAMP_FROM × la longueur (0 :
+# l'articulation de l'épaule), entière à partir de SLEEVE_FIT_FROM, et seulement à moins d'un rayon de
+# manche de l'axe (fondu jusqu'à 2 rayons).
+SLEEVE_FIT_FROM, SLEEVE_FIT_TO, SLEEVE_SLICE, SLEEVE_RAMP_FROM = 0.35, 1.2, 0.05, 0.0
+# Plastron : aucun sommet à moins de ARMOUR_SKIN_GAP (m) sous la surface du corps (sinon la peau du
+# héros torse nu traverse l'armure) ; ≈ 0,4 pixel de jeu à 112 px pour 1,8 m.
+ARMOUR_SKIN_GAP = 0.006
+# Avant de repousser, les arêtes plus longues que SKIN_MAX_EDGE (m) sont subdivisées : une grande face
+# plane (pièce décimée) laisserait sinon le corps bombé ressortir en son milieu.
+SKIN_MAX_EDGE = 0.02
+SKIN_SUBDIVISIONS = 10   # passes au plus (chaque passe coupe en deux les arêtes trop longues)
 # Ruling R17 : au-delà de ce nombre de faces, une pièce est décimée avant calage et transfert de poids
 # (les pièces Meshy font jusqu'à 2,5 M de faces ; à ~56 px de haut la différence est invisible).
 MAX_PIECE_FACES = 25_000
@@ -335,6 +352,121 @@ def _blade_axis(points) -> tuple:
     return axis, {0: 1.0, 1: -1.0, 2: 1.0}[axis]
 
 
+def _arm_axis(armature, slot: str) -> tuple:
+    """(épaule, poignet) monde au repos : tête de l'os de bras le plus haut de la chaîne de la main
+    (os dont le nom contient « arm » : Arm, ForeArm), tête de l'os de la main."""
+    hand = armature.data.bones[_hand_bone(armature, slot)]
+    upper = hand
+    while upper.parent is not None and "arm" in upper.parent.name.lower():
+        upper = upper.parent
+    return armature.matrix_world @ upper.head_local, armature.matrix_world @ hand.head_local
+
+
+def _perpendicular_basis(d):
+    """Deux vecteurs unitaires orthogonaux à d (le premier au plus près de la verticale)."""
+    e1 = np.array([0.0, 0.0, 1.0]) - d * d[2]
+    if np.linalg.norm(e1) < 1e-6:
+        e1 = np.array([0.0, 1.0, 0.0]) - d * d[1]
+    e1 /= np.linalg.norm(e1)
+    return e1, np.cross(d, e1)
+
+
+def _sleeve_centres(rel, axis, t_range, step):
+    """Centres (boîte englobante dans le plan perpendiculaire à `axis`) des tranches de sommets
+    perpendiculaires à `axis`, sur `t_range` ; renvoie (centres (n, 3) relatifs, demi-largeurs)."""
+    e1, e2 = _perpendicular_basis(axis)
+    t, u, w = rel @ axis, rel @ e1, rel @ e2
+    centres, radii = [], []
+    for a in np.arange(t_range[0], t_range[1], step):
+        sel = (t >= a) & (t < a + step)
+        if sel.sum() >= 8:
+            cu, cw = (u[sel].min() + u[sel].max()) / 2, (w[sel].min() + w[sel].max()) / 2
+            centres.append(axis * (a + step / 2) + e1 * cu + e2 * cw)
+            radii.append(max(u[sel].max() - u[sel].min(), w[sel].max() - w[sel].min()) / 2)
+    return np.array(centres).reshape(-1, 3), radii
+
+
+def _align_sleeves(piece, armature, name: str) -> list:
+    """Ramène les manches du plastron sur l'axe des bras (voir SLEEVE_*) ; renvoie, par bras corrigé,
+    (côté, écart moyen corrigé en m). Une manche inclinée coupée perpendiculairement au bras donne des
+    ellipses centrées sur son axe : le centre de chaque tranche est juste si le maillage est dense
+    devant la largeur des tranches (cas des pièces Meshy, même décimées)."""
+    count = len(piece.data.vertices)
+    co = np.empty(count * 3)
+    piece.data.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    report = []
+    for slot, side in (("hand_r", "droit"), ("hand_l", "gauche")):
+        shoulder, wrist = (np.array(v) for v in _arm_axis(armature, slot))
+        length = float(np.linalg.norm(wrist - shoulder))
+        if length <= 1e-9:
+            continue
+        d = (wrist - shoulder) / length
+        rel = co - shoulder
+        span = (SLEEVE_FIT_FROM * length, SLEEVE_FIT_TO * length)
+        centres, radii = _sleeve_centres(rel, d, span, SLEEVE_SLICE * length)
+        if len(centres) < 3:
+            continue
+        e1, e2 = _perpendicular_basis(d)
+        t, u, w = rel @ d, rel @ e1, rel @ e2
+        ct = centres @ d
+        fu, fw = np.polyfit(ct, centres @ e1, 1), np.polyfit(ct, centres @ e2, 1)
+        du, dw = np.polyval(fu, t), np.polyval(fw, t)
+        ramp = np.clip((t - SLEEVE_RAMP_FROM * length) / ((SLEEVE_FIT_FROM - SLEEVE_RAMP_FROM) * length), 0, 1)
+        ramp = ramp * ramp * (3 - 2 * ramp)
+        near = np.clip(2 - np.hypot(u - du, w - dw) / max(radii), 0, 1)
+        k = (ramp * near)[:, None]
+        co = co - k * (du[:, None] * e1 + dw[:, None] * e2)
+        report.append((side, float(np.mean(np.hypot(centres @ e1, centres @ e2)))))
+    piece.data.vertices.foreach_set("co", co.ravel())
+    piece.data.update()
+    bpy.context.view_layer.update()
+    for side, offset in report:
+        print(f"{name} : manche du bras {side} recentrée sur l'os (écart moyen {offset * 100:.1f} cm)")
+    return report
+
+
+def _height_above(tree, point) -> float:
+    """Hauteur signée du point au-dessus de la surface la plus proche (négative à l'intérieur)."""
+    location, normal, _, _ = tree.find_nearest(point)
+    return float("inf") if location is None else (point - location).dot(normal)
+
+
+def _push_outside(piece, body, name: str) -> int:
+    """Repousse hors du corps (au repos) les sommets de la pièce situés sous sa surface ou à moins de
+    ARMOUR_SKIN_GAP au-dessus : point le plus proche de la surface + normale × écart. Les arêtes plus
+    longues que SKIN_MAX_EDGE et proches du corps sont d'abord subdivisées. Renvoie le nombre de
+    sommets déplacés."""
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = body.evaluated_get(deps)
+    mesh = ev.to_mesh()
+    verts = [ev.matrix_world @ v.co for v in mesh.vertices]
+    tree = BVHTree.FromPolygons(verts, [tuple(p.vertices) for p in mesh.polygons])
+    ev.to_mesh_clear()
+    bm = bmesh.new()
+    bm.from_mesh(piece.data)
+    for _ in range(SKIN_SUBDIVISIONS):
+        long_edges = [e for e in bm.edges if e.calc_length() > SKIN_MAX_EDGE
+                      and _height_above(tree, (e.verts[0].co + e.verts[1].co) / 2) < 2 * SKIN_MAX_EDGE]
+        if not long_edges:
+            break
+        bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=1, use_grid_fill=False)
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    bm.to_mesh(piece.data)
+    bm.free()
+    moved = 0
+    for v in piece.data.vertices:
+        location, normal, _, _ = tree.find_nearest(v.co)
+        if location is not None and (v.co - location).dot(normal) < ARMOUR_SKIN_GAP:
+            v.co = location + normal * ARMOUR_SKIN_GAP
+            moved += 1
+    piece.data.update()
+    bpy.context.view_layer.update()
+    if moved:
+        print(f"{name} : {moved} sommet(s) sous la peau repoussé(s) hors du corps")
+    return moved
+
+
 def _fit_held(piece, region, body_height: float, slot: str, name: str, fit) -> tuple:
     """Pièce tenue : couchée lame vers l'avant (épée), mise à la taille, point de prise sur le centre
     de la main ; renvoie (recalé, échelle, translation du point de prise)."""
@@ -435,6 +567,9 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
             piece.vertex_groups.new(name=bone).add(list(range(len(piece.data.vertices))), 1.0, "REPLACE")
         else:
             moved, scale, move = _fit_armour(piece, region, slot, glb.name, fit)
+            if slot == "torso":
+                _align_sleeves(piece, armature, glb.name)
+                _push_outside(piece, body, glb.name)
             _transfer_weights(piece, body)
         print(f"{glb.stem} ({slot}) : {'recalé' if moved else 'gardé tel quel'}, échelle {scale:.3f}, "
               f"translation ({move.x:+.3f}, {move.y:+.3f}, {move.z:+.3f}) m"

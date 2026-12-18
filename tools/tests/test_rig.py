@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from factory.rig import (
@@ -222,9 +224,12 @@ def test_helmet_already_in_place_is_kept_and_reported(capsys):
     assert "casque_test (head) : gardé tel quel, échelle 1.000" in capsys.readouterr().out
 
 
-def test_torso_fit_matches_width_not_sleeve_span():
+def test_torso_fit_matches_width_not_sleeve_span(monkeypatch):
     """Plastron à manches (envergure 2,4 m), 3× trop grand et décalé : c'est la largeur de sa bande
-    médiane qui est calée sur celle du torse, pas sa plus grande dimension."""
+    médiane qui est calée sur celle du torse, pas sa plus grande dimension. (Recentrage des manches
+    neutralisé : il les fait descendre dans la bande mesurée ; testé à part.)"""
+    from factory import rig
+    monkeypatch.setattr(rig, "_align_sleeves", lambda *args: [])
     body, arm = load_body(make_test_character())
     plastron = attach_equipment(body, arm, make_test_plastron(offset=(4, 0, 0), scale=3))
     lo, hi = _anchor_region(body, arm, "torso")
@@ -296,3 +301,62 @@ def test_light_piece_is_not_decimated():
     body, arm = load_body(make_test_character())
     helmet = attach_equipment(body, arm, glb)
     assert len(helmet.data.polygons) == imported
+
+
+def _arm_line(arm, side: str):
+    """(épaule, direction, longueur) de l'axe du bras, pose courante (monde)."""
+    import bpy
+    bpy.context.view_layer.update()
+    upper, hand = arm.pose.bones[f"{side}Arm"], arm.pose.bones[f"{side}Hand"]
+    start, end = arm.matrix_world @ upper.head, arm.matrix_world @ hand.head
+    return start, (end - start).normalized(), (end - start).length
+
+
+def _sleeve_spread(plastron, arm, side: str, indices) -> float:
+    """Écart (max − min) des distances à l'axe du bras des sommets de manche donnés : ≈ 0 pour une
+    manche centrée sur le bras (tube), ≈ 2 × décalage sinon."""
+    verts, _ = _evaluated_world_vertices(plastron)
+    start, d, _ = _arm_line(arm, side)
+    dist = [((verts[i] - start) - d * (verts[i] - start).dot(d)).length for i in indices]
+    return max(dist) - min(dist)
+
+
+def test_sleeves_are_realigned_on_the_arm_bones_and_follow_them():
+    """Ruling R30 (« le placement des armures ne suit pas les bras ») : manches 2 cm trop bas et
+    inclinées de 12° vers l'avant (cas des plastrons Meshy) → recentrées sur l'axe du bras au repos, et
+    toujours centrées quand le bras se lève (action wave)."""
+    body, arm = load_body(make_test_character(action="wave"))
+    plastron = attach_equipment(body, arm, make_test_plastron(sleeve_drop=0.02, sleeve_forward_deg=12))
+    start, d, _ = _arm_line(arm, "Right")
+    verts, _ = _evaluated_world_vertices(plastron)
+    sleeve = [i for i, v in enumerate(verts) if 0.15 < (v - start).dot(d) < 0.8]
+    assert len(sleeve) > 20
+    assert _sleeve_spread(plastron, arm, "Right", sleeve) < 0.02
+    set_frame(arm, "wave", last=True)
+    assert _sleeve_spread(plastron, arm, "Right", sleeve) < 0.03
+
+
+def test_breastplate_smaller_than_the_body_is_pushed_outside_it():
+    """Corps plus large que la coque du plastron (héros torse nu, ruling R31) : la peau ne doit pas
+    traverser l'armure. Plastron réduit à 60 % par --fit : tronc r ≈ 0,17 dans un corps r 0,2 →
+    chaque sommet du tronc est repoussé hors du corps."""
+    body, arm = load_body(make_test_character())
+    plastron = attach_equipment(body, arm, make_test_plastron(), Fit(0.6))
+    verts, _ = _evaluated_world_vertices(plastron)
+    trunk = [v for v in verts if 0.8 < v.z < 1.2 and abs(v.x) < 0.25]
+    assert len(trunk) > 20
+    assert min(math.hypot(v.x, v.y) for v in trunk) >= 0.2
+
+
+def test_large_breastplate_faces_do_not_let_the_body_through():
+    """Grandes faces planes (tronc à 6 facettes, flèche ≈ 2,5 cm) : repousser les seuls sommets
+    laisserait le corps traverser le milieu des faces ; les grandes arêtes sont d'abord subdivisées."""
+    body, arm = load_body(make_test_character())
+    plastron = attach_equipment(body, arm, make_test_plastron(trunk_segments=6), Fit(0.6))
+    verts, polys = _evaluated_world_vertices(plastron)
+    # Faces latérales du tronc (pas les couvercles horizontaux du cylindre).
+    sides = [p for p in polys if max(verts[i].z for i in p) - min(verts[i].z for i in p) > 0.01]
+    centres = [sum((verts[i] for i in p), Vector()) / len(p) for p in sides]
+    trunk = [c for c in centres if 0.8 < c.z < 1.2 and abs(c.x) < 0.25]
+    assert len(trunk) >= 6
+    assert min(math.hypot(c.x, c.y) for c in trunk) >= 0.2 - 0.003
