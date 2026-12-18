@@ -38,9 +38,15 @@ def sheets(tmp_path_factory):
 
 
 def test_all_layers_share_cell_and_anchor(sheets):
-    metas = [json.loads(p.read_text()) for p in sheets.glob("*.json")]
+    metas = [json.loads(p.read_text()) for p in sheets.glob("*.json") if p.name != "index.json"]
     assert len(metas) == 2
     assert len({(tuple(m["cell"]), tuple(m["anchor"])) for m in metas}) == 1
+
+
+def test_cli_writes_layer_index_body_first(sheets):
+    """`index.json` liste les calques (corps d'abord) : la page d'essai ne peut pas lister un dossier."""
+    index = json.loads((sheets / "index.json").read_text())
+    assert index == {"calques": ["corps", "casque_test"]}
 
 
 def test_sheet_dimensions_match_json(sheets):

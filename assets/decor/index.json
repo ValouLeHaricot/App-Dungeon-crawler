@@ -1,0 +1,74 @@
+{
+  "sol_dalles_a": {
+    "width": 30,
+    "height": 16,
+    "anchor_x": 14,
+    "anchor_y": 15
+  },
+  "sol_dalles_b": {
+    "width": 30,
+    "height": 16,
+    "anchor_x": 14,
+    "anchor_y": 15
+  },
+  "mur_arriere_droit": {
+    "width": 20,
+    "height": 72,
+    "anchor_x": 15,
+    "anchor_y": 71
+  },
+  "mur_arriere_coin": {
+    "width": 10,
+    "height": 70,
+    "anchor_x": 4,
+    "anchor_y": 69
+  },
+  "mur_avant_ruine": {
+    "width": 20,
+    "height": 37,
+    "anchor_x": 3,
+    "anchor_y": 36
+  },
+  "arche_grille": {
+    "width": 36,
+    "height": 80,
+    "anchor_x": 31,
+    "anchor_y": 79
+  },
+  "pilier": {
+    "width": 24,
+    "height": 76,
+    "anchor_x": 11,
+    "anchor_y": 75
+  },
+  "torche_murale": {
+    "width": 7,
+    "height": 14,
+    "anchor_x": 3,
+    "anchor_y": 13
+  },
+  "banniere_rouge": {
+    "width": 16,
+    "height": 26,
+    "anchor_x": 12,
+    "anchor_y": 25
+  },
+  "coffre": {
+    "width": 21,
+    "height": 24,
+    "anchor_x": 12,
+    "anchor_y": 23
+  },
+  "tonneau": {
+    "width": 16,
+    "height": 24,
+    "anchor_x": 7,
+    "anchor_y": 23
+  },
+  "squelette_sol": {
+    "width": 20,
+    "height": 14,
+    "anchor_x": 12,
+    "anchor_y": 13
+  }
+}

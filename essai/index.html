@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Donjon — essai pixel art</title>
+<style>
+  :root {
+    /* Marges de l'encoche ; surchargeables (vérification sans vrai iPhone). */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+  }
+  html, body {
+    margin: 0; height: 100%; background: #000; overflow: hidden;
+    overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+    font-family: ui-rounded, "Trebuchet MS", system-ui, sans-serif;
+  }
+  #safe {
+    position: fixed;
+    top: var(--safe-top); right: var(--safe-right); bottom: var(--safe-bottom); left: var(--safe-left);
+  }
+  canvas#jeu { position: absolute; display: block; }
+  #ui {
+    position: absolute; box-sizing: border-box;
+    display: flex; flex-direction: column; justify-content: flex-end; gap: 10px;
+    padding: 0 12px 14px;
+  }
+  #aide {
+    margin: 0 0 auto; padding-top: 10px; text-align: center;
+    color: #95807f; font-size: 13px; letter-spacing: .02em;
+  }
+  .rangee { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  #ui button {
+    min-width: 44px; min-height: 44px; padding: 0 12px;
+    font-family: inherit; font-weight: 700; font-size: 15px; line-height: 1; color: #d6bba6;
+    background: #15141f; border: 3px solid #453635; border-radius: 0;
+    box-shadow: inset 0 -3px 0 #03030b, inset 0 3px 0 #382927;
+    cursor: pointer; touch-action: manipulation;
+  }
+  #ui button[aria-pressed="true"] {
+    color: #f9e3a4; background: #441a15; border-color: #c86b2b;
+    box-shadow: inset 0 -3px 0 #2e1a19, inset 0 3px 0 #72201a;
+  }
+  #ui button:active { transform: translateY(2px); }
+  #ui button#attaque {
+    min-height: 56px; font-size: 18px; letter-spacing: .06em; text-transform: uppercase;
+    color: #faf4de; background: #5a1915; border-color: #95291e;
+    box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e;
+  }
+  #erreur {
+    position: fixed; inset: auto 16px 40% 16px; color: #f29936; text-align: center;
+    font-size: 15px; display: none;
+  }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="safe">
+  <canvas id="jeu" aria-label="Salle du donjon : touchez une dalle pour y faire marcher le héros"></canvas>
+  <div id="ui">
+    <p id="aide">Touchez une dalle pour marcher</p>
+    <div class="rangee" id="equipement" role="group" aria-label="Équipement"></div>
+    <div class="rangee"><button id="attaque" type="button">Attaque</button></div>
+  </div>
+</div>
+<p id="erreur" role="alert"></p>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

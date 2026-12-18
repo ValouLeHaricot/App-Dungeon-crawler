@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -34,6 +35,8 @@ def main(argv: list | None = None) -> int:
                               fps=args.fps, hero_px=args.hero_px, out=Path(tmp))
             render_layers(spec)
             layers = pack_all(Path(tmp), args.out)
+        # Liste des calques pour la page d'essai, qui ne peut pas lister un dossier par HTTP.
+        (args.out / "index.json").write_text(json.dumps({"calques": layers}, ensure_ascii=False) + "\n")
     except (RigError, ValueError, FileNotFoundError) as err:
         print(f"Erreur : {err}", file=sys.stderr)
         return 1

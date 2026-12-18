@@ -1,0 +1,167 @@
+"""Vérification headless de la page d'essai (iPhone 15 : 393 × 852, dpr 3, encoche simulée).
+
+    python3 essai/verifier.py [--three CHEMIN/three.module.js] [--captures DOSSIER]
+
+Sert la racine du dépôt (`python3 -m http.server`, file:// bloque les modules ES), ouvre la page dans
+Chrome (/usr/bin/google-chrome) et vérifie : aucune erreur console, facteur entier 6, rien sous
+l'encoche, rendu net (chaque pixel de jeu = un bloc 6 × 6 uniforme), casque au-dessus du corps dans
+les 8 directions, boutons ≥ 44 px dans le tiers bas, marche au toucher. `--three` sert Three.js
+depuis un fichier local quand le CDN n'est pas joignable.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import functools
+import http.server
+import sys
+import threading
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+CDN = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+SAFE = {"top": 59, "bottom": 34}   # iPhone 15 en portrait
+W, H, DPR = 393, 852, 3
+
+
+@contextlib.contextmanager
+def serve(root: Path):
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+    handler = functools.partial(Quiet, directory=str(root))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+        httpd.shutdown()
+
+
+def check(cond: bool, label: str, failures: list) -> None:
+    print(("ok   " if cond else "ÉCHEC") + " " + label)
+    if not cond:
+        failures.append(label)
+
+
+def blocks_uniform(img: np.ndarray, scale: int) -> float:
+    """Part des pixels de jeu rendus en bloc scale × scale parfaitement uniforme."""
+    h, w = img.shape[0] // scale, img.shape[1] // scale
+    b = img[:h * scale, :w * scale].reshape(h, scale, w, scale, -1)
+    return float((b == b[:, :1, :, :1]).all(axis=(1, 3, 4)).mean())
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--three", type=Path)
+    ap.add_argument("--captures", type=Path, default=Path("/tmp/essai-captures"))
+    args = ap.parse_args()
+    args.captures.mkdir(parents=True, exist_ok=True)
+    failures, errors = [], []
+
+    with serve(ROOT) as base, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome",
+                                     args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                                           "--disable-background-networking", "--no-first-run"])
+        ctx = browser.new_context(viewport={"width": W, "height": H}, device_scale_factor=DPR,
+                                  is_mobile=True, has_touch=True)
+        page = ctx.new_page()
+        if args.three:
+            page.route(CDN, lambda r: r.fulfill(path=str(args.three), content_type="text/javascript"))
+        page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script(f"""document.addEventListener('DOMContentLoaded', () => {{
+            document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
+            document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
+        }});""")
+        page.goto(f"{base}/essai/index.html")
+        page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
+        page.wait_for_timeout(600)
+
+        view = page.evaluate("window.__essai.view")
+        check(view["scale"] == 6, f"facteur entier {view['scale']} (attendu 6)", failures)
+        canvas = page.evaluate("(() => { const c = document.getElementById('jeu'), r = c.getBoundingClientRect();"
+                               " return {x: r.x, y: r.y, w: r.width, h: r.height, bw: c.width, bh: c.height}; })()")
+        check(canvas["bw"] == round(canvas["w"] * DPR) and canvas["bh"] == round(canvas["h"] * DPR)
+              and canvas["x"] == int(canvas["x"]) and canvas["y"] == int(canvas["y"]),
+              f"canvas à la résolution physique exacte ({canvas['bw']}×{canvas['bh']})", failures)
+        # Fenêtre de jeu, en pixels CSS de la page.
+        rect = {"x": canvas["x"] + view["ox"] / DPR, "y": canvas["y"] + view["oy"] / DPR,
+                "w": view["pw"] / DPR, "h": view["ph"] / DPR}
+        check(rect["y"] >= SAFE["top"] and rect["y"] + rect["h"] <= H - SAFE["bottom"],
+              f"rien sous l'encoche ni la barre d'accueil (jeu y {rect['y']:.1f}..{rect['y'] + rect['h']:.1f})", failures)
+
+        def shot(name: str) -> np.ndarray:
+            path = args.captures / f"{name}.png"
+            page.screenshot(path=str(path))
+            print(f"     capture : {path}")
+            with Image.open(path) as im:
+                full = np.array(im.convert("RGB"))
+            x0, y0 = round(rect["x"] * DPR), round(rect["y"] * DPR)
+            return full[y0:y0 + round(rect["h"] * DPR), x0:x0 + round(rect["w"] * DPR)]
+
+        game = shot("1-salle")
+        # Zone de jeu au-dessus du bandeau de commandes (les boutons HTML ne sont pas des pixels de jeu).
+        scene = game[: game.shape[0] * 2 // 3 // view["scale"] * view["scale"]]
+        sharp = blocks_uniform(scene, view["scale"])
+        check(sharp == 1.0, f"rendu net : {sharp:.4%} des pixels de jeu en blocs 6×6 uniformes", failures)
+        lit = scene.reshape(-1, 3).max(axis=1)
+        check((lit > 40).mean() > 0.2, f"scène visible ({(lit > 40).mean():.0%} des pixels non noirs)", failures)
+
+        layers = page.evaluate("Object.keys(window.__essai.hero.layers)")
+        helmet = next((n for n in layers if n.startswith("casque")), None)
+        check(helmet is not None, f"calque de casque présent ({layers})", failures)
+        if helmet:
+            for d in range(8):
+                cov = page.evaluate(f"window.__essai.layerCoverage('{helmet}', {d})")
+                check(cov["ratio"] >= 0.98, f"direction {d} : casque visible sur le corps {cov['kept']}/{cov['total']}", failures)
+        # Contre-épreuve : le test de profondeur agit vraiment (le corps cache une pièce tenue de dos).
+        held = [n for n in layers if n.startswith(("epee", "bouclier"))]
+        if held:
+            hidden = min(page.evaluate(f"window.__essai.layerCoverage('{n}', {d})")["ratio"] for n in held for d in range(8))
+            check(hidden < 0.9, f"profondeur active : le corps cache une pièce tenue (visible au mieux {hidden:.0%})", failures)
+
+        buttons = page.evaluate("""[...document.querySelectorAll('#ui button')].map(b => {
+            const r = b.getBoundingClientRect(); return {t: b.textContent, w: r.width, h: r.height, y: r.y}; })""")
+        third = rect["y"] + rect["h"] * 2 / 3
+        for b in buttons:
+            check(b["w"] >= 44 and b["h"] >= 44 and b["y"] >= third - 0.5,
+                  f"bouton « {b['t']} » {b['w']:.0f}×{b['h']:.0f} dans le tiers bas", failures)
+
+        # Toucher la dalle (5, 5) : le héros doit y aller.
+        tx, ty = page.evaluate("(() => { return [85 + (5 - 5) * 16, 111 + (5 + 5) * 8]; })()")
+        page.touchscreen.tap(rect["x"] + tx / 170 * rect["w"], rect["y"] + ty / 370 * rect["h"])
+        page.wait_for_timeout(350)
+        shot("2-marche")
+        page.wait_for_timeout(1500)
+        pos = page.evaluate("[window.__essai.player.gx, window.__essai.player.gy, window.__essai.player.action]")
+        check(pos == [5, 5, "idle"], f"marche jusqu'à la dalle touchée : {pos}", failures)
+        shot("3-arrivee")
+
+        page.get_by_role("button", name="Casque").click()
+        page.wait_for_timeout(200)
+        worn = page.evaluate("window.__essai.hero.worn")
+        check(helmet not in worn, f"bouton Casque retire le casque ({worn})", failures)
+        shot("4-sans-casque")
+        page.evaluate("window.__vu = new Set(); (function c() { __vu.add(__essai.player.action); requestAnimationFrame(c); })()")
+        page.get_by_role("button", name="Attaque").click()
+        page.wait_for_timeout(120)
+        shot("5-attaque")
+        page.wait_for_timeout(1200)
+        seen = page.evaluate("[...window.__vu]")
+        check("attack" in seen and page.evaluate("window.__essai.player.action") == "idle",
+              f"bouton Attaque joue attack puis revient à idle ({seen})", failures)
+
+        check(not errors, f"aucune erreur console ({errors})", failures)
+        browser.close()
+
+    print("\n" + ("TOUT EST BON" if not failures else f"{len(failures)} échec(s)"))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
