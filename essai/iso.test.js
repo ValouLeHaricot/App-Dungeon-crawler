@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   TILE, gridToScreen, screenToGrid, directionIndex, integerScale, drawOrder,
-  topLeftFor, decorPlace, decorMount, placePoint, mountPoint, DENSITIES, densityFromHash, setTile,
-  litFlames, flameOverride,
+  topLeftFor, decorPlace, decorMount, placePoint, mountPoint, GAME,
+  litFlames, flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
 
 test('aller-retour grille/écran', () => {
@@ -18,7 +18,7 @@ test('screenToGrid arrondit à la case sous le point', () => {
 });
 
 test('échelle entière iPhone 15 portrait', () => {
-  assert.equal(integerScale(393, 852, 3), 6);           // 170*6=1020 ≤ 1179 ; 370*6=2220 ≤ 2556
+  assert.equal(integerScale(393, 852, 3), 3);           // 340·3 = 1020 ≤ 1179 ; 740·3 = 2220 ≤ 2556
 });
 
 test('échelle entière minimum 1', () => {
@@ -63,31 +63,10 @@ test('placement du décor lu dans l\'index, avec valeurs par défaut', () => {
   assert.deepEqual(mountPoint({ x: 10, y: 20 }, [1, -21], true), { x: 10 - TILE.w / 4 - 1, y: 20 - TILE.h / 4 - 21 });
 });
 
-test('densités : même cadrage, deux fois plus de pixels en « fin », facteurs entiers exacts sur iPhone 15', () => {
-  const { gros, fin } = DENSITIES;
-  assert.deepEqual([fin.game.w, fin.game.h, fin.tile.w, fin.tile.h], [2 * gros.game.w, 2 * gros.game.h, 2 * gros.tile.w, 2 * gros.tile.h]);
-  for (const d of [gros, fin]) assert.equal(d.tile.w, 2 * d.tile.h);              // isométrie 2:1
-  assert.equal(integerScale(393, 852, 3, gros.game), 6);
-  assert.equal(integerScale(393, 852, 3, fin.game), 3);                         // 340·3 = 1020, 740·3 = 2220
-});
-
-test('densité lue dans le fragment d\'URL', () => {
-  assert.equal(densityFromHash(''), 'gros');
-  assert.equal(densityFromHash('#pixels=fin'), 'fin');
-  assert.equal(densityFromHash('#tenue=casque_1&pixels=fin'), 'fin');
-  assert.equal(densityFromHash('#pixels=enorme'), 'gros');
-});
-
-test('setTile recale toute la géométrie', () => {
-  const saved = { ...TILE };
-  try {
-    setTile(DENSITIES.fin.tile);
-    assert.deepEqual(gridToScreen(1, 0), { x: 36, y: 18 });
-    assert.deepEqual(screenToGrid(36, 18), { gx: 1, gy: 0 });
-  } finally {
-    setTile(saved);
-  }
-  assert.deepEqual(gridToScreen(1, 0), { x: 18, y: 9 });
+test('fenêtre fine (R26) et case du décor ×2 (R27) en isométrie 2:1', () => {
+  assert.deepEqual(GAME, { w: 340, h: 740 });
+  assert.deepEqual(TILE, { w: 144, h: 72 });
+  assert.deepEqual(gridToScreen(1, 0), { x: 72, y: 36 });
 });
 
 test('flammes éclairantes bornées : une lumière reste au héros, zéro flamme permis', () => {
@@ -101,4 +80,48 @@ test('flammes forcées par le fragment d\'URL (test)', () => {
   assert.equal(flameOverride('#pixels=fin'), null);
   assert.equal(flameOverride('#flammes=0'), 0);
   assert.equal(flameOverride('#pixels=gros&flammes=9'), 9);
+});
+
+test('joystick : zone morte, puis vitesse proportionnelle jusqu\'au rayon max', () => {
+  assert.equal(stickInput(6, 5).amount, 0);                       // < 10 px
+  const half = stickInput(35, 0);
+  assert.equal(half.amount, 0.5);
+  assert.deepEqual([half.x, half.y], [1, 0]);
+  assert.equal(stickInput(0, 200).amount, 1);                      // borné au rayon max
+});
+
+test('joystick : direction du doigt à l\'écran → direction de sprite la plus proche (R3)', () => {
+  assert.equal(stickDirection(0, 1), 0);       // vers le bas de l'écran : face caméra
+  assert.equal(stickDirection(-1, 0), 2);      // gauche
+  assert.equal(stickDirection(0, -1), 4);      // haut : de dos
+  assert.equal(stickDirection(1, 0), 6);       // droite
+  // Diagonale écran vers le bas à droite (arête de case, +gx) : k = 7.
+  const s = gridToScreen(1, 0);
+  assert.equal(stickDirection(s.x, s.y), 7);
+  // La marche dans la direction choisie va bien dans le sens du doigt à l'écran.
+  for (const [x, y] of [[1, 0.2], [-0.3, 1], [-1, -0.6], [0.4, -1]]) {
+    const g = gridDirection(stickDirection(x, y)), m = gridToScreen(g.gx, g.gy);
+    assert.ok(m.x * x + m.y * y > 0.8 * Math.hypot(m.x, m.y) * Math.hypot(x, y), `${x},${y}`);
+  }
+});
+
+test('collision : bloqué par une case pleine, glisse le long du mur', () => {
+  const wall = (gx, gy) => gx < 0 || gy < 0 || gx > 5 || gy > 5 || (gx === 3 && gy === 2);
+  // Droit dans la case bloquée : arrêté devant (rayon 0,25 : x ≤ 2,25).
+  let p = { gx: 2, gy: 2 };
+  for (let i = 0; i < 20; i++) p = moveWithCollision(p, { gx: 0.05, gy: 0 }, wall);
+  assert.ok(p.gx <= 2.25 + 1e-9 && p.gx > 2.2, `${p.gx}`);
+  // En diagonale contre le mur du fond (gy < 0) : glisse le long en x.
+  p = { gx: 2, gy: 0.3 };
+  for (let i = 0; i < 20; i++) p = moveWithCollision(p, { gx: 0.04, gy: -0.04 }, wall);
+  assert.ok(p.gy >= -0.25 - 1e-9 && p.gy < -0.2, `${p.gy}`);
+  assert.ok(p.gx > 2.7, `glisse en x : ${p.gx}`);
+});
+
+test('caméra : suit la cible en douceur, position au pixel entier', () => {
+  let cam = { x: 0, y: 0 };
+  cam = followCamera(cam, { x: 100, y: -50 }, 1 / 60);
+  assert.ok(cam.x > 0 && cam.x < 100 && Number.isInteger(cam.px) && Number.isInteger(cam.py));
+  for (let i = 0; i < 300; i++) cam = followCamera(cam, { x: 100, y: -50 }, 1 / 60);
+  assert.deepEqual([cam.px, cam.py], [100, -50]);
 });

@@ -3,28 +3,10 @@
 // Repère écran : pixels de jeu, x vers la droite, y vers le bas. La case (gx, gy) a son centre en
 // gridToScreen(gx, gy) ; +gx descend vers la droite, +gy descend vers la gauche.
 
-// Densités de pixels proposées à l'auteur (ruling R19) : même cadrage à l'écran, la « fine » a deux
-// fois plus de pixels de jeu dans chaque sens (fenêtre, case, héros). La case suit la largeur des
-// dalles nettoyées (`sol_dalles_a`), le héros la fabrique (`--hero-px`).
-export const DENSITIES = {
-  gros: { game: { w: 170, h: 370 }, tile: { w: 36, h: 18 }, decor: 'decor/', hero: 'hero/', k: 1 },
-  fin: { game: { w: 340, h: 740 }, tile: { w: 72, h: 36 }, decor: 'decor-fin/', hero: 'hero-fin/', k: 2 },
-};
-
-// Densité demandée par le fragment d'URL (`#pixels=fin`) ; « gros » par défaut.
-export function densityFromHash(hash) {
-  const m = /(?:^#|&)pixels=([a-z]+)/.exec(hash ?? '');
-  return m && DENSITIES[m[1]] ? m[1] : 'gros';
-}
-
-// Taille d'une case en pixels de jeu : celle de la densité choisie (setTile), lue par toutes les
-// fonctions ci-dessous.
-export const TILE = { ...DENSITIES.gros.tile };
-
-export function setTile({ w, h }) {
-  TILE.w = w;
-  TILE.h = h;
-}
+// Fenêtre de jeu (pixels fins, ruling R26) et case (décor ×2 par rapport au héros, ruling R27 : la case
+// suit la largeur des dalles nettoyées, `sol_dalles_a`).
+export const GAME = { w: 340, h: 740 };
+export const TILE = { w: 144, h: 72 };
 
 export function gridToScreen(gx, gy) {
   return { x: (gx - gy) * TILE.w / 2, y: (gx + gy) * TILE.h / 2 };
@@ -45,7 +27,7 @@ export function directionIndex(dx, dy) {
 }
 
 // Plus grand facteur entier tel que la fenêtre de jeu tienne en pixels physiques (minimum 1).
-export function integerScale(viewportCssW, viewportCssH, dpr, game = { w: 170, h: 370 }) {
+export function integerScale(viewportCssW, viewportCssH, dpr, game = GAME) {
   const pw = Math.floor(viewportCssW * dpr + 1e-6), ph = Math.floor(viewportCssH * dpr + 1e-6);
   return Math.max(1, Math.min(Math.floor(pw / game.w), Math.floor(ph / game.h)));
 }
@@ -102,4 +84,62 @@ export function litFlames(flames, maxLights) {
 export function flameOverride(hash) {
   const m = /(?:^#|&)flammes=(\d+)/.exec(hash ?? '');
   return m ? Number(m[1]) : null;
+}
+
+// --- joystick au pouce (ruling R29) ------------------------------------------------------------
+
+// Écart du doigt (pixels CSS) à l'origine du joystick → { x, y } unitaire (écran, y vers le bas) et
+// `amount` dans [0, 1] : 0 dans la zone morte, puis proportionnel jusqu'au rayon max.
+export function stickInput(dx, dy, dead = 10, max = 60) {
+  const d = Math.hypot(dx, dy);
+  if (d <= dead) return { x: 0, y: 0, amount: 0 };
+  return { x: dx / d, y: dy / d, amount: Math.min(1, (d - dead) / (max - dead)) };
+}
+
+// Direction de sprite k (convention R3, directionIndex) → vecteur unitaire sur la grille.
+export function gridDirection(k) {
+  const a = Math.PI / 4 + k * Math.PI / 4;
+  return { gx: Math.cos(a), gy: Math.sin(a) };
+}
+
+// Direction écran (x, y, y vers le bas) → la direction de sprite k dont la marche à l'écran est la
+// plus proche en angle (les 8 directions du sol ne sont pas régulières à l'écran en isométrie 2:1).
+export function stickDirection(x, y) {
+  let best = 0, bestDot = -Infinity;
+  for (let k = 0; k < 8; k++) {
+    const g = gridDirection(k), s = gridToScreen(g.gx, g.gy), n = Math.hypot(s.x, s.y);
+    const dot = (s.x * x + s.y * y) / n;
+    if (dot > bestDot) { bestDot = dot; best = k; }
+  }
+  return best;
+}
+
+// Déplacement libre (coordonnées de grille continues) avec collision simple : le héros est un disque
+// de rayon `radius` (cases) ; `blocked(gx, gy)` dit si la case entière est infranchissable (dehors
+// compris). Les axes sont essayés l'un après l'autre : contre un mur, le héros glisse le long au lieu
+// de s'arrêter. Renvoie la nouvelle position.
+export function moveWithCollision(pos, delta, blocked, radius = 0.25) {
+  const hits = (gx, gy) => {
+    for (let x = Math.floor(gx - radius + 0.5); x <= Math.floor(gx + radius + 0.5); x++) {
+      for (let y = Math.floor(gy - radius + 0.5); y <= Math.floor(gy + radius + 0.5); y++) {
+        if (!blocked(x, y)) continue;
+        // Distance du centre au carré de la case (x, y) : [x − ½, x + ½] × [y − ½, y + ½].
+        const nx = Math.max(x - 0.5, Math.min(gx, x + 0.5)), ny = Math.max(y - 0.5, Math.min(gy, y + 0.5));
+        if (Math.hypot(gx - nx, gy - ny) < radius) return true;
+      }
+    }
+    return false;
+  };
+  let { gx, gy } = pos;
+  if (!hits(gx + delta.gx, gy)) gx += delta.gx;
+  if (!hits(gx, gy + delta.gy)) gy += delta.gy;
+  return { gx, gy };
+}
+
+// Caméra qui suit une cible (pixels de jeu) : rapprochement exponentiel (`rate` par seconde) ; la
+// position affichée est arrondie au pixel de jeu (le décor ne bouge que par pixels entiers).
+export function followCamera(cam, target, dt, rate = 6) {
+  const f = 1 - Math.exp(-rate * dt);
+  const x = cam.x + (target.x - cam.x) * f, y = cam.y + (target.y - cam.y) * f;
+  return { x, y, px: Math.round(x), py: Math.round(y) };
 }

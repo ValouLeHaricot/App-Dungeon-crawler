@@ -1,26 +1,30 @@
-// Page d'essai : une petite salle isométrique, le héros en calques, lumière de torches.
-// Tout est rendu dans une image de 170 × 370 pixels de jeu (densité « gros ») ou 340 × 740 (« fin »,
-// ruling R19), affichée à un facteur entier. La densité se choisit par le fragment d'URL
-// (`#pixels=fin`) ; le bouton « Pixels » le change et recharge la page.
+// Page d'essai : une salle isométrique plus grande que l'écran, le héros en calques, lumière de torches.
+// Tout est rendu dans une image de 340 × 740 pixels de jeu (pixels fins, ruling R26), affichée à un
+// facteur entier. Le décor est deux fois plus grand que le héros (case 144 × 72, ruling R27) ; la
+// caméra suit le héros (R28) ; il marche au joystick virtuel, au pouce (R29).
 import * as THREE from 'three';
 import {
-  TILE, DENSITIES, densityFromHash, setTile, gridToScreen, screenToGrid, directionIndex, integerScale,
-  drawOrder, topLeftFor, decorPlace, placePoint, litFlames, flameOverride,
+  TILE, GAME, gridToScreen, integerScale, drawOrder, topLeftFor, decorPlace, placePoint, litFlames,
+  flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
 import { HeroLayers } from './hero.js';
 
-const DENSITY = densityFromHash(location.hash);
-const CONF = DENSITIES[DENSITY];
-setTile(CONF.tile);
-const GAME = CONF.game;
-const K = CONF.k;                                   // pixels de jeu par pixel « gros » (1 ou 2)
+const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
+const DK = TILE.w / 36;                             // idem pour le décor (case de 36 px « gros » × DK)
 const UI_TOP = Math.round(GAME.h * 2 / 3);          // bandeau de commandes : tiers bas
 const ASSETS = new URL('../assets/', import.meta.url); // chemins relatifs : la page reste publiable telle quelle
+const CONF = { decor: 'decor/', hero: 'hero/' };
 
-// Centre de la case (0, 0) dans la fenêtre de jeu : la salle 5 × 5 et ses murs tiennent dans les deux
-// tiers hauts. En pixels « gros » (× K).
-const ORIGIN = { x: GAME.w / 2, y: 104 * K };
-const ROOM = 5;
+// Centre de la case (0, 0) en coordonnées du monde (pixels de jeu) ; la caméra fait le reste.
+const ORIGIN = { x: 0, y: 0 };
+const ROOM = 6;
+// Héros : où la caméra le garde à l'écran (fraction de la fenêtre de jeu, au-dessus des commandes).
+const HERO_ON_SCREEN = { x: 0.5, y: 0.42 };
+// Joystick (pixels CSS) : zone morte, rayon de vitesse max ; vitesse max en cases par seconde ; zone
+// où le pouce peut se poser (fraction basse de l'écran).
+const STICK = { dead: 10, max: 60, zone: 0.6 };
+const SPEED = 1.3;
+const HERO_RADIUS = 0.22;                           // cases
 
 // Pièces de décor utilisées par la salle. Leur placement (`place`), leur ancre et leurs flammes
 // cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
@@ -31,7 +35,7 @@ const DECOR_NAMES = [
 ];
 // Rayon (pixels de jeu) autour d'une flamme déclarée dans lequel les pixels couleur de flamme sont
 // émissifs (ni assombris ni éclairés) ; ailleurs, la même couleur est éclairée normalement.
-const FLAME_RADIUS = 3 * K;
+const FLAME_RADIUS = 3 * DK;
 const MAX_SPOTS = 2;
 
 // --- lumière ---------------------------------------------------------------------------------
@@ -197,14 +201,15 @@ function placeAt(sprite, meta, point, flip) {
   sprite.moveTo(p.x, p.y);
 }
 
-// Salle 5 × 5 : coin au fond, murs arrière droit (cases (g, 0)) et gauche (miroir, cases (0, g)),
-// l'arche dans le mur droit, une torche par mur (variantes à torche cuite, ruling R20 ; le mur sans
-// torche ailleurs), mur en ruine sur une partie des arêtes avant.
-const BACK_RIGHT = [null, 'mur_arriere_droit_c', 'arche_grille', 'mur_arriere_droit', 'mur_arriere_droit_c'];
-const BACK_LEFT = [null, 'mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_b', 'mur_arriere_droit_c'];
-const FRONT_LEFT = [0, 1, 3];     // cases (g, ROOM − 1)
-const FRONT_RIGHT = [0, 2, 3];    // cases (ROOM − 1, g), miroir
-const PROPS = [['tonneau', 0, 1], ['coffre', 1, 0], ['pilier', 4, 0]];
+// Salle 6 × 6 : murs arrière droit (cases (g, 0)) et gauche (miroir, cases (0, g)) sur toute la
+// longueur, case du coin comprise (sinon un vide entre le coin et le premier mur, R30), le coin par-dessus
+// leur raccord ; l'arche dans le mur droit, une torche par mur (variantes à torche cuite, ruling R20 ; le
+// mur sans torche ailleurs), murs bas en ruine sur une partie des arêtes avant.
+const BACK_RIGHT = ['mur_arriere_droit_c', 'mur_arriere_droit_c', 'arche_grille', 'mur_arriere_droit', 'mur_arriere_droit_c', 'mur_arriere_droit_c'];
+const BACK_LEFT = ['mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_b', 'mur_arriere_droit_c', 'mur_arriere_droit_c'];
+const FRONT_LEFT = [0, 1, 4];     // cases (g, ROOM − 1)
+const FRONT_RIGHT = [0, 2, 3, 5]; // cases (ROOM − 1, g), miroir
+const PROPS = [['tonneau', 0, 2], ['coffre', 2, 0], ['pilier', 5, 0], ['pilier', 3, 3]];
 
 function buildRoom(decor, scene, lightUniforms) {
   const groups = { floor: [], back: [], inside: [], front: [] };
@@ -234,13 +239,13 @@ function buildRoom(decor, scene, lightUniforms) {
       add('floor', (gx * 7 + gy * 13) % 3 === 0 ? 'sol_dalles_b' : 'sol_dalles_a', gx, gy);
     }
   }
-  add('floor', 'squelette_sol', 1, 3, 1);
+  add('floor', 'squelette_sol', 1, 4, 1);
 
-  add('back', 'mur_arriere_coin', 0, 0, -1);
-  for (let g = 1; g < ROOM; g++) {
+  for (let g = 0; g < ROOM; g++) {
     add('back', BACK_RIGHT[g], g, 0);
     add('back', BACK_LEFT[g], 0, g, 0, true);          // mur arrière gauche = miroir
   }
+  add('back', 'mur_arriere_coin', 0, 0, 1);            // par-dessus le raccord des deux murs
   for (const [name, gx, gy] of PROPS) {
     add('inside', name, gx, gy);
     blocked.add(`${gx},${gy}`);
@@ -250,28 +255,9 @@ function buildRoom(decor, scene, lightUniforms) {
   return { groups, blocked, flames };
 }
 
-// Plus court chemin sur la grille, 8 directions, sans couper les coins.
-function findPath(from, to, blocked) {
-  const key = (x, y) => `${x},${y}`;
-  const free = (x, y) => x >= 0 && y >= 0 && x < ROOM && y < ROOM && !blocked.has(key(x, y));
-  if (!free(to.gx, to.gy)) return null;
-  const prev = new Map([[key(from.gx, from.gy), null]]);
-  const queue = [[from.gx, from.gy]];
-  while (queue.length) {
-    const [x, y] = queue.shift();
-    if (x === to.gx && y === to.gy) break;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const nx = x + dx, ny = y + dy;
-      if (!free(nx, ny) || prev.has(key(nx, ny))) continue;
-      if (dx && dy && (!free(x + dx, y) || !free(x, y + dy))) continue;
-      prev.set(key(nx, ny), [x, y]);
-      queue.push([nx, ny]);
-    }
-  }
-  if (!prev.has(key(to.gx, to.gy))) return null;
-  const path = [];
-  for (let p = [to.gx, to.gy]; p; p = prev.get(key(...p))) path.unshift({ gx: p[0], gy: p[1] });
-  return path.slice(1);
+// Case infranchissable : hors de la salle, ou occupée par un objet (tonneau, coffre, pilier).
+function blockedTile(blocked) {
+  return (gx, gy) => gx < 0 || gy < 0 || gx >= ROOM || gy >= ROOM || blocked.has(`${gx},${gy}`);
 }
 
 // --- interface -------------------------------------------------------------------------------
@@ -342,7 +328,7 @@ async function main() {
     const src = room.flames.length ? room.flames : [tileCenter(0, 0)];
     room.flames = Array.from({ length: forced }, (_, i) => {
       const c = tileCenter(i % ROOM, Math.floor(i / ROOM) % ROOM);
-      return { x: c.x, y: c.y - 20 * K, ...(i < src.length ? src[i] : {}) };
+      return { x: c.x, y: c.y - 20 * DK, ...(i < src.length ? src[i] : {}) };
     });
   }
   const lit = litFlames(room.flames, MAX_LIGHTS);
@@ -352,7 +338,15 @@ async function main() {
   const hero = new HeroLayers(renderer, sheets);
   const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
   scene.add(heroSprite.mesh);
-  const player = { gx: 2, gy: 2, path: [], dir: 0, action: 'idle' };
+  const player = { gx: 2, gy: 2, dir: 0, action: 'idle' };
+  const free = blockedTile(room.blocked);
+  const heroScreen = () => tileCenter(player.gx, player.gy);
+  const camTarget = () => {
+    const h = heroScreen();
+    return { x: h.x - GAME.w * HERO_ON_SCREEN.x, y: h.y - GAME.h * HERO_ON_SCREEN.y };
+  };
+  let cam = { ...camTarget(), px: 0, py: 0 };
+  cam = followCamera(cam, camTarget(), 1);
 
   const post = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: POST_VERTEX, fragmentShader: POST_FRAGMENT,
@@ -370,7 +364,7 @@ async function main() {
 
   // Équipement : un bouton par pièce, groupés par emplacement ; une seule pièce par emplacement
   // (casque_1 / casque_2…), toucher la pièce portée l'enlève. Tenue de départ : celle du fragment
-  // d'URL (gardée au changement de densité), sinon la première pièce de chaque emplacement.
+  // d'URL (`#tenue=casque_1,epee_1`), sinon la première pièce de chaque emplacement.
   const items = hero.items;
   const fromHash = /(?:^#|&)tenue=([^&]*)/.exec(location.hash);
   let worn = fromHash ? decodeURIComponent(fromHash[1]).split(',').filter(n => items.includes(n)) : [];
@@ -404,18 +398,7 @@ async function main() {
   }
   applyWorn();
 
-  // Densité de pixels : recharge la page avec l'autre jeu d'assets, même tenue.
-  const pixels = document.getElementById('pixels');
-  pixels.textContent = `Pixels : ${DENSITY === 'fin' ? 'fins' : 'gros'}`;
-  pixels.addEventListener('click', () => {
-    const other = DENSITY === 'fin' ? 'gros' : 'fin';
-    location.hash = `pixels=${other}&tenue=${encodeURIComponent(worn.join(','))}`;
-    location.reload();
-  });
-
   document.getElementById('attaque').addEventListener('click', () => {
-    player.path = [];
-    player.gx = Math.round(player.gx); player.gy = Math.round(player.gy);
     player.action = 'attack';
     hero.play('attack', player.dir);
     hero.state.t = 0;
@@ -424,24 +407,45 @@ async function main() {
   const debug = document.getElementById('debug');
   const relayout = () => {
     const v = layout(canvas, ui, renderer);
-    debug.textContent = `pixels ${DENSITY} · échelle ×${v.scale} · dpr ${v.dpr} · ${GAME.w}×${GAME.h}`;
+    debug.textContent = `échelle ×${v.scale} · dpr ${v.dpr} · ${GAME.w}×${GAME.h}`;
     return v;
   };
   let view = relayout();
   addEventListener('resize', () => { view = relayout(); });
 
-  // Toucher une dalle : le héros y va.
-  canvas.addEventListener('pointerdown', e => {
-    const r = canvas.getBoundingClientRect();
-    const x = ((e.clientX - r.left) * view.dpr - view.ox) / view.scale;
-    const y = ((e.clientY - r.top) * view.dpr - view.oy) / view.scale;
-    const t = screenToGrid(x - ORIGIN.x, y - ORIGIN.y);
-    const from = { gx: Math.round(player.gx), gy: Math.round(player.gy) };
-    const path = findPath(from, t, room.blocked);
-    if (!path || !path.length) return;
-    player.path = path;
-    player.action = 'walk';
+  // Joystick flottant (R29) : il naît là où le pouce se pose dans les 60 % bas de l'écran (hors
+  // boutons : ils captent leurs propres touchers), suit le doigt et disparaît au relâcher.
+  const stickEl = document.getElementById('joystick'), knob = stickEl.firstElementChild;
+  const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 };
+  const showStick = () => {
+    const m = Math.min(Math.hypot(stick.dx, stick.dy), STICK.max), a = Math.atan2(stick.dy, stick.dx);
+    Object.assign(stickEl.style, { display: 'block', left: `${stick.x0}px`, top: `${stick.y0}px` });
+    knob.style.transform = `translate(${Math.cos(a) * m}px, ${Math.sin(a) * m}px)`;
+  };
+  const safe = canvas.parentElement;
+  safe.addEventListener('pointerdown', e => {
+    if (stick.id !== null || e.target.closest('button')) return;
+    const r = safe.getBoundingClientRect();
+    if (e.clientY - r.top < r.height * (1 - STICK.zone)) return;
+    stick.id = e.pointerId;
+    stick.x0 = e.clientX - r.left; stick.y0 = e.clientY - r.top; stick.dx = stick.dy = 0;
+    safe.setPointerCapture(e.pointerId);
+    showStick();
+    e.preventDefault();
   });
+  safe.addEventListener('pointermove', e => {
+    if (e.pointerId !== stick.id) return;
+    const r = safe.getBoundingClientRect();
+    stick.dx = e.clientX - r.left - stick.x0; stick.dy = e.clientY - r.top - stick.y0;
+    showStick();
+  });
+  const release = e => {
+    if (e.pointerId !== stick.id) return;
+    stick.id = null; stick.dx = stick.dy = 0;
+    stickEl.style.display = 'none';
+  };
+  safe.addEventListener('pointerup', release);
+  safe.addEventListener('pointercancel', release);
 
   // Braises qui montent des torches.
   const sparks = [];
@@ -449,19 +453,21 @@ async function main() {
 
   function step(dt) {
     time += dt;
-    // Déplacement.
-    if (player.action === 'walk') {
-      let move = dt * 2.6;   // cases par seconde
-      while (move > 0 && player.path.length) {
-        const n = player.path[0];
-        const dx = n.gx - player.gx, dy = n.gy - player.gy, d = Math.hypot(dx, dy);
-        if (d > 1e-6) player.dir = directionIndex(dx, dy);
-        if (d <= move) { player.gx = n.gx; player.gy = n.gy; player.path.shift(); move -= d; }
-        else { player.gx += dx / d * move; player.gy += dy / d * move; move = 0; }
-      }
-      if (!player.path.length) player.action = 'idle';
-    }
+    // Déplacement au joystick : direction de sprite la plus proche du doigt, marche dans cette
+    // direction, vitesse selon l'écart ; l'attaque en cours se termine d'abord.
     if (player.action === 'attack' && hero.finished) player.action = 'idle';
+    if (player.action !== 'attack') {
+      const input = stickInput(stick.dx, stick.dy, STICK.dead, STICK.max);
+      if (input.amount > 0) {
+        player.dir = stickDirection(input.x, input.y);
+        const g = gridDirection(player.dir), d = SPEED * input.amount * dt;
+        Object.assign(player, moveWithCollision(player, { gx: g.gx * d, gy: g.gy * d }, free, HERO_RADIUS));
+        player.action = 'walk';
+      } else {
+        player.action = 'idle';
+      }
+    }
+    cam = followCamera(cam, camTarget(), dt);
     hero.play(player.action, player.dir);
     hero.update(dt);
 
@@ -474,9 +480,9 @@ async function main() {
     const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
     const glows = post.material.uniforms.glows.value;
     flames.forEach((f, i) => {
-      lights[i].set(f.x, f.y + 14 * K, 92 * K * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
+      lights[i].set(f.x, f.y + 14 * DK, 92 * DK * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
       colors[i].copy(TORCH);
-      glows[i].set(f.x, f.y, (16 + 3 * flicker[i]) * K, 0.9 * flicker[i]);
+      glows[i].set(f.x - cam.px, f.y - cam.py, (16 + 3 * flicker[i]) * DK, 0.9 * flicker[i]);   // écran
     });
     const feet = tileCenter(player.gx, player.gy);
     const k = flames.length;
@@ -486,14 +492,14 @@ async function main() {
     // Braises.
     if (room.flames.length && Math.random() < dt * 7) {
       const f = room.flames[Math.floor(Math.random() * room.flames.length)];
-      sparks.push({ x: f.x + (Math.random() * 4 - 2) * K, y: f.y - 2 * K, vx: (Math.random() * 6 - 3) * K, vy: -(10 + Math.random() * 10) * K, life: 0.6 + Math.random() * 0.7, age: 0 });
+      sparks.push({ x: f.x + (Math.random() * 4 - 2) * DK, y: f.y - 2 * DK, vx: (Math.random() * 6 - 3) * DK, vy: -(10 + Math.random() * 10) * DK, life: 0.6 + Math.random() * 0.7, age: 0 });
     }
     for (const p of sparks) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; }
     while (sparks.length && sparks[0].age > sparks[0].life) sparks.shift();
     const su = post.material.uniforms.sparks.value;
     su.forEach((v, i) => {
       const p = sparks[i];
-      v.set(p ? p.x : 0, p ? p.y : 0, p ? Math.max(0, 1 - p.age / p.life) : 0);
+      v.set(p ? p.x - cam.px : 0, p ? p.y - cam.py : 0, p ? Math.max(0, 1 - p.age / p.life) : 0);
     });
   }
 
@@ -502,6 +508,8 @@ async function main() {
     // Héros : pixel d'ancre (le sol sous ses pieds) sur sa position, arrondie au pixel de jeu.
     const at = topLeftFor(tileCenter(player.gx, player.gy), hero.anchor, hero.cell.w);
     heroSprite.moveTo(at.x, at.y);
+    // Caméra au pixel de jeu entier.
+    camera.position.set(cam.px, -cam.py, 0);
     // Ordre du peintre : sol, murs du fond, intérieur (héros compris), mur avant.
     let order = 0;
     const heroItem = { gx: player.gx, gy: player.gy, layer: 0, sprite: heroSprite };
@@ -533,8 +541,12 @@ async function main() {
   // Accès pour la vérification automatique (capture headless) : pose figée, test casque/corps.
   window.__essai = {
     get view() { return view; },
-    hero, player, density: DENSITY, game: GAME, origin: ORIGIN,
+    hero, player, game: GAME, origin: ORIGIN,
     tileCenter,
+    get camera() { return { x: cam.px, y: cam.py }; },
+    /** Position du héros à l'écran (pixels de jeu de la fenêtre). */
+    heroOnScreen() { const h = heroScreen(); return { x: h.x - cam.px, y: h.y - cam.py }; },
+    get stickVisible() { return stickEl.style.display === 'block'; },
     setWorn(names) { worn = names; applyWorn(); },
     /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`). */
     layerCoverage(item, dir, frame = 0) {
@@ -564,7 +576,9 @@ async function main() {
     /** Nombre d'images affichées depuis le chargement. */
     get frames() { return frames; },
     flameCount: room.flames.length,
-    flames: room.flames.map(f => ({ x: Math.floor(f.x), y: Math.floor(f.y) })),
+    /** Flammes en pixels de la fenêtre de jeu (caméra courante). */
+    get flames() { return room.flames.map(f => ({ x: Math.floor(f.x - cam.px), y: Math.floor(f.y - cam.py) })); },
+    /** Couleur d'un pixel de la fenêtre de jeu (y vers le bas). */
     gamePixel(x, y) {
       const px = new Uint8Array(4);
       renderer.readRenderTargetPixels(gameTarget, x, GAME.h - 1 - y, 1, 1, px);
@@ -575,7 +589,7 @@ async function main() {
       const tex = new THREE.DataTexture(new Uint8Array([...rgb, 255]), 1, 1);
       tex.needsUpdate = true;
       const s = new Sprite(tex, 1, 1, lightUniforms, false, emissive ? [[0, 0]] : []);
-      s.moveTo(x, y);
+      s.moveTo(x + cam.px, y + cam.py);
       s.mesh.renderOrder = 1e6;
       scene.add(s.mesh);
       renderer.setRenderTarget(gameTarget);

@@ -1,14 +1,14 @@
 """Vérification headless de la page d'essai (iPhone 15 : 393 × 852, dpr 3, encoche simulée).
 
-    python3 essai/verifier.py [--pixels gros|fin|tout] [--three CHEMIN/three.module.js] [--captures DOSSIER]
+    python3 essai/verifier.py [--three CHEMIN/three.module.js] [--captures DOSSIER]
 
 Sert la racine du dépôt (`python3 -m http.server`, file:// bloque les modules ES), ouvre la page dans
-Chrome (/usr/bin/google-chrome) pour chaque densité de pixels (ruling R19 : « gros » 170 × 370 au
-facteur 6, « fin » 340 × 740 au facteur 3) et vérifie : aucune erreur console, facteur entier attendu,
-rien sous l'encoche, rendu net (chaque pixel de jeu = un bloc uniforme), casque au-dessus du corps dans
-les 8 directions, flammes cuites visibles et émissives, boutons ≥ 44 px dans le tiers bas, marche au
-toucher, équipement, attaque, bascule de densité. `--three` sert Three.js depuis un fichier local quand
-le CDN n'est pas joignable.
+Chrome (/usr/bin/google-chrome) (pixels fins 340 × 740 au facteur 3, ruling R26) et vérifie : aucune
+erreur console, facteur entier, rien sous l'encoche, rendu net (chaque pixel de jeu = un bloc uniforme),
+casque au-dessus du corps dans les 8 directions, flammes cuites visibles et émissives, boutons ≥ 44 px
+dans le tiers bas, joystick au pouce (R29 : un glisser simulé fait marcher le héros dans la direction du
+doigt, relâcher l'arrête, collision avec les murs), caméra qui suit le héros (R28), équipement, attaque.
+`--three` sert Three.js depuis un fichier local quand le CDN n'est pas joignable.
 """
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ ROOT = Path(__file__).resolve().parent.parent
 CDN = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
 SAFE = {"top": 59, "bottom": 34}   # iPhone 15 en portrait
 W, H, DPR = 393, 852, 3
-SCALE = {"gros": 6, "fin": 3}        # facteur entier attendu par densité
-TARGET = (3, 3)                      # dalle libre touchée pour la marche
+SCALE = 3                            # facteur entier attendu (340 × 740 sur 1179 × 2556)
+STICK_AT = (W / 2, H * 0.55)         # où le pouce se pose (pixels CSS) : bas de l'écran, au-dessus des boutons
 
 
 @contextlib.contextmanager
@@ -64,20 +64,16 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--three", type=Path)
     ap.add_argument("--captures", type=Path, default=Path("/tmp/essai-captures"))
-    ap.add_argument("--pixels", choices=["gros", "fin", "tout"], default="tout")
     args = ap.parse_args()
     args.captures.mkdir(parents=True, exist_ok=True)
     failures = []
-    densities = ["gros", "fin"] if args.pixels == "tout" else [args.pixels]
     with serve(ROOT) as base, sync_playwright() as pw:
-        for density in densities:
-            print(f"\n=== pixels {density} ===")
-            check_density(pw, base, density, args, failures)
+        check_page(pw, base, args, failures)
     print("\n" + ("TOUT EST BON" if not failures else f"{len(failures)} échec(s)"))
     return 1 if failures else 0
 
 
-def check_density(pw, base: str, density: str, args, failures: list) -> None:
+def check_page(pw, base: str, args, failures: list) -> None:
     errors = []
     browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome",
                                  args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader",
@@ -93,14 +89,14 @@ def check_density(pw, base: str, density: str, args, failures: list) -> None:
         document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
         document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
     }});""")
-    page.goto(f"{base}/essai/index.html#pixels={density}")
+    page.goto(f"{base}/essai/index.html")
     page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
     page.wait_for_timeout(600)
 
     view = page.evaluate("window.__essai.view")
     game_size = page.evaluate("window.__essai.game")
-    check(page.evaluate("window.__essai.density") == density, f"densité {density} chargée", failures)
-    check(view["scale"] == SCALE[density], f"facteur entier {view['scale']} (attendu {SCALE[density]})", failures)
+    check(game_size == {"w": 340, "h": 740}, f"fenêtre de jeu fine 340 × 740 ({game_size})", failures)
+    check(view["scale"] == SCALE, f"facteur entier {view['scale']} (attendu {SCALE})", failures)
     canvas = page.evaluate("(() => { const c = document.getElementById('jeu'), r = c.getBoundingClientRect();"
                            " return {x: r.x, y: r.y, w: r.width, h: r.height, bw: c.width, bh: c.height}; })()")
     check(canvas["bw"] == round(canvas["w"] * DPR) and canvas["bh"] == round(canvas["h"] * DPR)
@@ -113,7 +109,7 @@ def check_density(pw, base: str, density: str, args, failures: list) -> None:
           f"rien sous l'encoche ni la barre d'accueil (jeu y {rect['y']:.1f}..{rect['y'] + rect['h']:.1f})", failures)
 
     def shot(name: str) -> np.ndarray:
-        path = args.captures / f"{density}-{name}.png"
+        path = args.captures / f"{name}.png"
         page.screenshot(path=str(path))
         print(f"     capture : {path}")
         with Image.open(path) as im:
@@ -149,11 +145,21 @@ def check_density(pw, base: str, density: str, args, failures: list) -> None:
     palette = json.loads((ROOT / "assets/palette.json").read_text())["colors"]
     flame_colors = {tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in palette}
     flame_colors = {c for c in flame_colors if c[0] > 230 and c[1] > 140}
-    for f in page.evaluate("window.__essai.flames"):
+    # La salle dépasse l'écran : le héros est posé près du mur à torche de droite (case (3, 1)), la
+    # caméra le suit ; seules les flammes dans la fenêtre (au-dessus des commandes) comptent.
+    page.evaluate("Object.assign(window.__essai.player, {gx: 3, gy: 1})")
+    page.wait_for_timeout(1500)
+    shot("1b-torche")
+    shown = [f for f in page.evaluate("window.__essai.flames")
+             if 0 <= f["x"] < game_size["w"] and 0 <= f["y"] < game_size["h"] * 2 // 3]
+    check(len(shown) > 0, f"au moins une flamme à l'écran ({len(shown)})", failures)
+    for f in shown:
         px = tuple(page.evaluate(f"window.__essai.gamePixel({f['x']}, {f['y']})"))
         check(px in flame_colors, f"flamme visible en ({f['x']}, {f['y']}) : {px}", failures)
     # Seules les pièces émissives échappent à la lumière : la crème de la palette (index 30)
     # est assombrie dans un coin non éclairé, sauf sur une torche.
+    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    page.wait_for_timeout(1500)
     cream = [249, 227, 164]
     dark = page.evaluate(f"window.__essai.probe({cream}, 2, 2, false)")
     glow = page.evaluate(f"window.__essai.probe({cream}, 2, 2, true)")
@@ -167,15 +173,58 @@ def check_density(pw, base: str, density: str, args, failures: list) -> None:
         check(b["w"] >= 44 and b["h"] >= 44 and b["y"] >= third - 0.5,
               f"bouton « {b['t']} » {b['w']:.0f}×{b['h']:.0f} dans le tiers bas", failures)
 
-    # Toucher une dalle libre : le héros doit y aller.
-    c = page.evaluate(f"window.__essai.tileCenter({TARGET[0]}, {TARGET[1]})")
-    page.touchscreen.tap(rect["x"] + c["x"] / game_size["w"] * rect["w"], rect["y"] + c["y"] / game_size["h"] * rect["h"])
-    page.wait_for_timeout(350)
-    shot("2-marche")
-    page.wait_for_timeout(1500)
-    pos = page.evaluate("[window.__essai.player.gx, window.__essai.player.gy, window.__essai.player.action]")
-    check(pos == [*TARGET, "idle"], f"marche jusqu'à la dalle touchée : {pos}", failures)
-    shot("3-arrivee")
+    # Joystick au pouce (R29) : glisser simulé (souris = un pointeur comme le doigt).
+    def state():
+        return page.evaluate("(() => { const e = window.__essai, p = e.player, c = e.tileCenter(p.gx, p.gy);"
+                             " return {gx: p.gx, gy: p.gy, x: c.x, y: c.y, dir: p.dir, action: p.action,"
+                             " stick: e.stickVisible, screen: e.heroOnScreen()}; })()")
+
+    def drag(dx: float, dy: float, hold_ms: int, name: str | None = None, start=STICK_AT) -> dict:
+        page.mouse.move(*start)
+        page.mouse.down()
+        steps = 6
+        for i in range(1, steps + 1):
+            page.mouse.move(start[0] + dx * i / steps, start[1] + dy * i / steps)
+        page.wait_for_timeout(hold_ms)
+        during = state()
+        if name:
+            shot(name)
+        page.mouse.up()
+        return during
+
+    s0 = state()
+    s1 = drag(50, 0, 700, "2-joystick-droite")
+    check(s1["stick"], "joystick affiché sous le pouce pendant le glisser", failures)
+    check(s1["action"] == "walk" and s1["dir"] == 6, f"pouce vers la droite : marche, direction 6 ({s1['action']}, {s1['dir']})", failures)
+    check(s1["x"] > s0["x"] + 20 and abs(s1["y"] - s0["y"]) < 0.6 * (s1["x"] - s0["x"]),
+          f"le héros va vers la droite de l'écran ({s0['x']:.0f},{s0['y']:.0f} → {s1['x']:.0f},{s1['y']:.0f})", failures)
+    page.wait_for_timeout(150)
+    r1 = state()
+    page.wait_for_timeout(400)
+    r2 = state()
+    check(r1["action"] == "idle" and not r1["stick"] and (r1["gx"], r1["gy"]) == (r2["gx"], r2["gy"]),
+          f"relâcher : arrêt, joystick caché ({r1['action']}, {r1['stick']})", failures)
+    s2 = drag(0, 45, 800, "3-joystick-bas")
+    check(s2["dir"] == 0 and s2["y"] > r2["y"] + 15, f"pouce vers le bas : de face, vers le bas de l'écran (dir {s2['dir']})", failures)
+    page.wait_for_timeout(300)
+    # Petit déplacement (zone morte) : pas de marche.
+    s3 = drag(5, 4, 300)
+    check(s3["action"] == "idle", f"zone morte : le héros ne bouge pas ({s3['action']})", failures)
+    # Pouce posé en haut de l'écran : pas de joystick.
+    s4 = drag(50, 0, 300, start=(W / 2, H * 0.25))
+    check(not s4["stick"] and s4["action"] == "idle", "pouce dans les 40 % hauts : pas de joystick", failures)
+    # Collision : longtemps vers le haut de l'écran (de dos, vers le coin du fond) → arrêté contre les
+    # murs du fond, dans la salle (bord des cases −0,5, rayon du héros 0,22).
+    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    s5 = drag(0, -50, 3500, "4-contre-le-mur")
+    check(-0.3 <= s5["gx"] <= 0 and -0.3 <= s5["gy"] <= 0,
+          f"collision : arrêté contre les murs du fond ({s5['gx']:.2f}, {s5['gy']:.2f})", failures)
+    page.wait_for_timeout(1200)
+    # Caméra : une fois posée, le héros revient à sa place à l'écran (x 50 %, y 42 %).
+    scr = state()["screen"]
+    check(abs(scr["x"] - 0.5 * game_size["w"]) <= 2 and abs(scr["y"] - 0.42 * game_size["h"]) <= 2,
+          f"la caméra suit le héros (à l'écran en {scr['x']:.0f}, {scr['y']:.0f})", failures)
+    shot("5-camera")
 
     # Boutons d'équipement : un par pièce ; un seul casque porté ; retoucher la pièce portée l'enlève.
     labels = page.evaluate("[...document.querySelectorAll('#equipement button, #armes button')].map(b => b.textContent)")
@@ -188,42 +237,26 @@ def check_density(pw, base: str, density: str, args, failures: list) -> None:
         page.wait_for_timeout(150)
         worn = page.evaluate("window.__essai.hero.worn")
         check(helmets[1] in worn and helmets[0] not in worn, f"Casque 2 remplace Casque 1 ({worn})", failures)
-        shot("4-casque-2")
+        shot("6-casque-2")
         page.get_by_role("button", name="Casque 2", exact=True).click()
     else:
         page.get_by_role("button", name="Casque", exact=True).click()
     page.wait_for_timeout(200)
     worn = page.evaluate("window.__essai.hero.worn")
     check(not any(n in worn for n in helmets), f"retoucher le casque porté l'enlève ({worn})", failures)
-    shot("5-sans-casque")
+    shot("7-sans-casque")
     page.evaluate("window.__vu = new Set(); (function c() { __vu.add(__essai.player.action); requestAnimationFrame(c); })()")
     page.get_by_role("button", name="Attaque").click()
     page.wait_for_timeout(120)
-    shot("6-attaque")
+    shot("8-attaque")
     page.wait_for_timeout(1200)
     seen = page.evaluate("[...window.__vu]")
     check("attack" in seen and page.evaluate("window.__essai.player.action") == "idle",
           f"bouton Attaque joue attack puis revient à idle ({seen})", failures)
 
-    # Marche capturée en cours de route, vue de face (vers le bas de l'écran).
-    page.evaluate("window.__essai.player.gx = 1; window.__essai.player.gy = 1;")
-    end = page.evaluate("window.__essai.tileCenter(4, 4)")
-    page.touchscreen.tap(rect["x"] + end["x"] / game_size["w"] * rect["w"], rect["y"] + end["y"] / game_size["h"] * rect["h"])
-    page.wait_for_timeout(500)
-    check(page.evaluate("window.__essai.player.action") == "walk", "marche vers l'avant en cours", failures)
-    shot("7-marche-face")
-    page.wait_for_timeout(1500)
-
-    # Bascule de densité : le bouton recharge la page dans l'autre densité, même tenue.
-    worn = page.evaluate("window.__essai.hero.worn")
-    page.get_by_role("button", name="Pixels", exact=False).click()
-    page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
-    other = "fin" if density == "gros" else "gros"
-    check(page.evaluate("window.__essai.density") == other and page.evaluate("window.__essai.hero.worn") == worn,
-          f"bouton Pixels : passe en « {other} » avec la même tenue", failures)
     # Nombre de flammes venu des données : 0 ou plus que de lumières, la page doit continuer à s'animer.
     for n in (0, 9):
-        page.goto(f"{base}/essai/index.html#pixels={density}&flammes={n}")
+        page.goto(f"{base}/essai/index.html#flammes={n}")
         page.reload()          # un changement de fragment seul ne recharge pas la page
         page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
         check(page.evaluate("window.__essai.flameCount") == n, f"{n} flamme(s) forcée(s) dans la salle", failures)

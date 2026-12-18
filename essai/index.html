@@ -49,11 +49,20 @@
     box-shadow: inset 0 -3px 0 #2e1a19, inset 0 3px 0 #72201a;
   }
   #ui button:active { transform: translateY(2px); }
-  #ui button#pixels { color: #95807f; border-style: dashed; }
   #ui button#attaque {
     min-height: 56px; font-size: 18px; letter-spacing: .06em; text-transform: uppercase;
     color: #faf4de; background: #5a1915; border-color: #95291e;
     box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e;
+  }
+  /* Joystick flottant (R29) : anneau + pastille aux couleurs de l'interface, centré sur le pouce. */
+  #joystick {
+    position: absolute; display: none; width: 120px; height: 120px; margin: -60px 0 0 -60px;
+    box-sizing: border-box; border: 3px solid rgba(200, 107, 43, .55); border-radius: 50%;
+    background: rgba(21, 20, 31, .35); pointer-events: none; z-index: 2;
+  }
+  #joystick > div {
+    position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
+    border-radius: 50%; background: rgba(200, 107, 43, .75); border: 3px solid #f9e3a4; box-sizing: border-box;
   }
   #debug { margin: 0; text-align: center; color: #5b4a48; font-size: 10px; line-height: 1; }
   #erreur {
@@ -67,14 +76,15 @@
 </head>
 <body>
 <div id="safe">
-  <canvas id="jeu" aria-label="Salle du donjon : touchez une dalle pour y faire marcher le héros"></canvas>
+  <canvas id="jeu" aria-label="Salle du donjon : posez le pouce en bas de l'écran et glissez pour faire marcher le héros"></canvas>
   <div id="ui">
-    <p id="aide">Touchez une dalle pour marcher</p>
+    <p id="aide">Pouce en bas de l'écran : glissez pour marcher</p>
     <div class="rangee" id="equipement" role="group" aria-label="Armure"></div>
-    <div class="rangee"><span id="armes" class="rangee" role="group" aria-label="Armes"></span><button id="pixels" type="button">Pixels</button></div>
+    <div class="rangee"><span id="armes" class="rangee" role="group" aria-label="Armes"></span></div>
     <div class="rangee"><button id="attaque" type="button">Attaque</button></div>
     <p id="debug" aria-hidden="true"></p>
   </div>
+  <div id="joystick" aria-hidden="true"><div></div></div>
 </div>
 <p id="erreur" role="alert"></p>
 <script type="module" src="./main.js"></script>
