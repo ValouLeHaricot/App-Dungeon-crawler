@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import functools
 import http.server
+import json
 import sys
 import threading
 from pathlib import Path
@@ -124,6 +125,22 @@ def main() -> int:
         if held:
             hidden = min(page.evaluate(f"window.__essai.layerCoverage('{n}', {d})")["ratio"] for n in held for d in range(8))
             check(hidden < 0.9, f"profondeur active : le corps cache une pièce tenue (visible au mieux {hidden:.0%})", failures)
+
+        # Chaque flamme de torche reste visible (aucune pièce ne la cache) : le pixel garde sa couleur
+        # de flamme exacte de la palette (émissif, donc ni assombri ni éclairci).
+        palette = json.loads((ROOT / "assets/palette.json").read_text())["colors"]
+        flame_colors = {tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in palette}
+        flame_colors = {c for c in flame_colors if c[0] > 230 and c[1] > 140}
+        for f in page.evaluate("window.__essai.flames"):
+            px = tuple(page.evaluate(f"window.__essai.gamePixel({f['x']}, {f['y']})"))
+            check(px in flame_colors, f"flamme visible en ({f['x']}, {f['y']}) : {px}", failures)
+        # Seules les pièces émissives échappent à la lumière : la crème de la palette (index 30)
+        # est assombrie dans un coin non éclairé, sauf sur une torche.
+        cream = [249, 227, 164]
+        dark = page.evaluate(f"window.__essai.probe({cream}, 2, 2, false)")
+        glow = page.evaluate(f"window.__essai.probe({cream}, 2, 2, true)")
+        check(max(dark) < 0.6 * max(cream), f"pixel crème non émissif assombri hors lumière : {dark}", failures)
+        check(glow == cream, f"pixel crème émissif (torche) intact : {glow}", failures)
 
         buttons = page.evaluate("""[...document.querySelectorAll('#ui button')].map(b => {
             const r = b.getBoundingClientRect(); return {t: b.textContent, w: r.width, h: r.height, y: r.y}; })""")

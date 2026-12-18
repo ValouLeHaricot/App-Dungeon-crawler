@@ -26,6 +26,8 @@ const PLACE = {
 };
 // Objets accrochés : pixel d'ancre par rapport au milieu de la face du mur, au sol.
 const MOUNT = { torche_murale: [0, -22], banniere_rouge: [-1, -12] };
+// Pièces dont les pixels de flamme ne sont pas assombris (et seulement elles).
+const EMISSIVE = new Set(['torche_murale']);
 
 // --- lumière ---------------------------------------------------------------------------------
 const AMBIENT = new THREE.Color(0.30, 0.25, 0.27);
@@ -53,6 +55,7 @@ float bayer4(vec2 p) {
 const SPRITE_FRAGMENT = /* glsl */`
 uniform sampler2D map;
 uniform float flip;
+uniform float emissive;                  // 1 : pièce qui porte une flamme (torche)
 uniform vec3 ambient;
 uniform vec4 lights[${MAX_LIGHTS}];      // x, y, rayon, intensité
 uniform vec3 lightColors[${MAX_LIGHTS}];
@@ -63,8 +66,9 @@ ${BAYER}
 void main() {
   vec4 c = texture(map, vec2(flip > 0.5 ? 1.0 - vUv.x : vUv.x, vUv.y));
   if (c.a < 0.5) discard;
-  // Flammes et braises (orange/jaune très clairs) : elles éclairent, rien ne les assombrit.
-  if (c.r > 0.9 && c.g > 0.55 && c.b < 0.8) { fragColor = vec4(c.rgb, 1.0); return; }
+  // Flamme d'une pièce émissive (orange/jaune très clairs) : elle éclaire, rien ne l'assombrit.
+  // Ailleurs, les mêmes couleurs (reflets d'armure, crème de la palette) sont éclairées normalement.
+  if (emissive > 0.5 && c.r > 0.9 && c.g > 0.55) { fragColor = vec4(c.rgb, 1.0); return; }
   vec3 light = ambient;
   for (int i = 0; i < ${MAX_LIGHTS}; i++) {
     vec2 d = (vPos - lights[i].xy) * vec2(1.0, 1.6);
@@ -148,19 +152,19 @@ function tileCenter(gx, gy) {
   return { x: ORIGIN.x + s.x, y: ORIGIN.y + s.y };
 }
 
-function makeSpriteMaterial(texture, lightUniforms, flip = false) {
+function makeSpriteMaterial(texture, lightUniforms, flip = false, emissive = false) {
   return new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
     depthTest: false, depthWrite: false,
-    uniforms: { map: { value: texture }, flip: { value: flip ? 1 : 0 }, ...lightUniforms },
+    uniforms: { map: { value: texture }, flip: { value: flip ? 1 : 0 }, emissive: { value: emissive ? 1 : 0 }, ...lightUniforms },
   });
 }
 
 const QUAD = new THREE.PlaneGeometry(1, 1);
 
 class Sprite {
-  constructor(texture, w, h, lightUniforms, flip = false) {
-    this.mesh = new THREE.Mesh(QUAD, makeSpriteMaterial(texture, lightUniforms, flip));
+  constructor(texture, w, h, lightUniforms, flip = false, emissive = false) {
+    this.mesh = new THREE.Mesh(QUAD, makeSpriteMaterial(texture, lightUniforms, flip, emissive));
     this.mesh.frustumCulled = false;
     this.mesh.scale.set(w, h, 1);
     this.w = w; this.h = h;
@@ -187,7 +191,7 @@ function buildRoom(decor, scene, lightUniforms) {
   const torches = [];
   const add = (group, name, gx, gy, layer = 0, flip = false, point = null) => {
     const { meta, texture } = decor[name];
-    const s = new Sprite(texture, meta.width, meta.height, lightUniforms, flip);
+    const s = new Sprite(texture, meta.width, meta.height, lightUniforms, flip, EMISSIVE.has(name));
     placeAt(s, meta, point ?? anchorPoint(name, gx, gy, flip), flip);
     scene.add(s.mesh);
     groups[group].push({ gx, gy, layer, sprite: s });
@@ -219,7 +223,7 @@ function buildRoom(decor, scene, lightUniforms) {
   torches.push(mount('torche_murale', 0, 2, true));
   mount('banniere_rouge', 0, 4, true);
 
-  for (const [name, gx, gy] of [['pilier', 5, 0], ['pilier', 0, 5], ['tonneau', 1, 0], ['coffre', 5, 1]]) {
+  for (const [name, gx, gy] of [['pilier', 0, 5], ['tonneau', 1, 0], ['coffre', 5, 1]]) {
     add('inside', name, gx, gy);
     blocked.add(`${gx},${gy}`);
   }
@@ -496,6 +500,28 @@ async function main() {
       hero.state = saved;
       applyWorn();
       return { total, kept, ratio: total ? kept / total : 0 };
+    },
+    /** Flammes des torches (pixels de jeu) et couleur d'un pixel de l'image de jeu (y vers le bas). */
+    flames: room.flames.map(f => ({ x: Math.floor(f.x), y: Math.floor(f.y) })),
+    gamePixel(x, y) {
+      const px = new Uint8Array(4);
+      renderer.readRenderTargetPixels(gameTarget, x, GAME.h - 1 - y, 1, 1, px);
+      return [...px.slice(0, 3)];
+    },
+    /** Rend un pixel de couleur `rgb` en (x, y), émissif ou non, et renvoie la couleur obtenue. */
+    probe(rgb, x, y, emissive = false) {
+      const tex = new THREE.DataTexture(new Uint8Array([...rgb, 255]), 1, 1);
+      tex.needsUpdate = true;
+      const s = new Sprite(tex, 1, 1, lightUniforms, false, emissive);
+      s.moveTo(x, y);
+      s.mesh.renderOrder = 1e6;
+      scene.add(s.mesh);
+      renderer.setRenderTarget(gameTarget);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      scene.remove(s.mesh);
+      s.mesh.material.dispose(); tex.dispose();
+      return this.gamePixel(x, y);
     },
     ready: true,
   };
