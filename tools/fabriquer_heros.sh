@@ -10,11 +10,21 @@ cd "$(dirname "$0")"
 M=../incoming/meshy
 QUOI=${1:-tout}
 ANIMS=${2:-idle=Idle_11,walk=Walking,attack=Right_Hand_Sword_Slash,hit=Hit_Reaction}
-fabrique() {   # $1 dossier, $2 hauteur du héros
-    rm -rf "$1"
-    python3 -m factory --body $M/heros_corps.glb \
+fabrique() {   # $1 dossier, $2 hauteur du héros ; le dossier n'est remplacé qu'en cas de succès
+    tmp="$1.nouveau"
+    rm -rf "$tmp"
+    if python3 -m factory --body $M/heros_corps.glb \
         --items $M/casque_1.glb $M/casque_2.glb $M/plastron_1.glb $M/plastron_2.glb $M/epee_1.glb $M/bouclier_1.glb \
-        --anims "$ANIMS" --hero-px "$2" --out "$1"
+        --anims "$ANIMS" --hero-px "$2" --out "$tmp"; then
+        rm -rf "$1.ancien"
+        [ -d "$1" ] && mv "$1" "$1.ancien"
+        mv "$tmp" "$1"
+        rm -rf "$1.ancien"
+    else
+        rm -rf "$tmp"
+        echo "Échec : $1 laissé tel quel." >&2
+        return 1
+    fi
 }
 case $QUOI in
     gros) fabrique ../assets/hero 56 ;;

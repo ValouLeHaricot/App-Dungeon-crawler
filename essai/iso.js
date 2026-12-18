@@ -89,3 +89,17 @@ export function mountPoint(center, [dx, dy], flip = false) {
   const x = TILE.w / 4 + dx;
   return { x: center.x + (flip ? -x : x), y: center.y - TILE.h / 4 + dy };
 }
+
+// Flammes éclairantes de la salle : le nombre vient des données (`lights` du décor), le shader a
+// `maxLights` lumières dont une réservée au héros. Renvoie les flammes gardées et le nombre écarté.
+export function litFlames(flames, maxLights) {
+  const kept = flames.slice(0, Math.max(0, maxLights - 1));
+  return { kept, dropped: flames.length - kept.length };
+}
+
+// Test : `#flammes=N` remplace les flammes de la salle par N copies réparties des flammes réelles
+// (0 = aucune) ; absent : null.
+export function flameOverride(hash) {
+  const m = /(?:^#|&)flammes=(\d+)/.exec(hash ?? '');
+  return m ? Number(m[1]) : null;
+}

@@ -221,6 +221,16 @@ def check_density(pw, base: str, density: str, args, failures: list) -> None:
     other = "fin" if density == "gros" else "gros"
     check(page.evaluate("window.__essai.density") == other and page.evaluate("window.__essai.hero.worn") == worn,
           f"bouton Pixels : passe en « {other} » avec la même tenue", failures)
+    # Nombre de flammes venu des données : 0 ou plus que de lumières, la page doit continuer à s'animer.
+    for n in (0, 9):
+        page.goto(f"{base}/essai/index.html#pixels={density}&flammes={n}")
+        page.reload()          # un changement de fragment seul ne recharge pas la page
+        page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
+        check(page.evaluate("window.__essai.flameCount") == n, f"{n} flamme(s) forcée(s) dans la salle", failures)
+        before = page.evaluate("window.__essai.frames")
+        page.wait_for_timeout(700)
+        after = page.evaluate("window.__essai.frames")
+        check(after > before + 3, f"{n} flamme(s) : la page s'anime ({before} → {after} images)", failures)
     check(not errors, f"aucune erreur console ({errors})", failures)
     browser.close()
 

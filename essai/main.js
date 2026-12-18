@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import {
   TILE, DENSITIES, densityFromHash, setTile, gridToScreen, screenToGrid, directionIndex, integerScale,
-  drawOrder, topLeftFor, decorPlace, placePoint,
+  drawOrder, topLeftFor, decorPlace, placePoint, litFlames, flameOverride,
 } from './iso.js';
 import { HeroLayers } from './hero.js';
 
@@ -213,6 +213,9 @@ function buildRoom(decor, scene, lightUniforms) {
   const add = (group, name, gx, gy, layer = 0, flip = false) => {
     const { meta, texture } = decor[name];
     const lights = meta.lights ?? [];
+    if (lights.length > MAX_SPOTS) {
+      console.warn(`${name} : ${lights.length} flammes déclarées, seules les ${MAX_SPOTS} premières sont émissives`);
+    }
     const s = new Sprite(texture, meta.width, meta.height, lightUniforms, flip, lights);
     const p = topLeftFor(placePoint(tileCenter(gx, gy), decorPlace(name, meta), flip),
       { x: meta.anchor_x, y: meta.anchor_y }, meta.width, flip);
@@ -332,6 +335,19 @@ async function main() {
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: false,
   });
   const room = buildRoom(decor, scene, lightUniforms);
+  // Flammes qui éclairent : bornées au nombre de lumières du shader (une est au héros) ; `#flammes=N`
+  // (test) les remplace par N copies des vraies, réparties dans la salle.
+  const forced = flameOverride(location.hash);
+  if (forced !== null) {
+    const src = room.flames.length ? room.flames : [tileCenter(0, 0)];
+    room.flames = Array.from({ length: forced }, (_, i) => {
+      const c = tileCenter(i % ROOM, Math.floor(i / ROOM) % ROOM);
+      return { x: c.x, y: c.y - 20 * K, ...(i < src.length ? src[i] : {}) };
+    });
+  }
+  const lit = litFlames(room.flames, MAX_LIGHTS);
+  if (lit.dropped) console.warn(`${lit.dropped} flamme(s) sans lumière (au plus ${MAX_LIGHTS - 1})`);
+  const flames = lit.kept;
 
   const hero = new HeroLayers(renderer, sheets);
   const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
@@ -453,22 +469,22 @@ async function main() {
     const s = Math.floor(time * 12);
     if (s !== flickerStep) {
       flickerStep = s;
-      flicker = room.flames.map((_, i) => 0.82 + 0.18 * Math.abs(Math.sin(s * 1.7 + i * 2.3) * Math.sin(s * 0.63 + i)));
+      flicker = flames.map((_, i) => 0.82 + 0.18 * Math.abs(Math.sin(s * 1.7 + i * 2.3) * Math.sin(s * 0.63 + i)));
     }
     const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
     const glows = post.material.uniforms.glows.value;
-    room.flames.forEach((f, i) => {
+    flames.forEach((f, i) => {
       lights[i].set(f.x, f.y + 14 * K, 92 * K * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
       colors[i].copy(TORCH);
       glows[i].set(f.x, f.y, (16 + 3 * flicker[i]) * K, 0.9 * flicker[i]);
     });
     const feet = tileCenter(player.gx, player.gy);
-    const k = room.flames.length;
-    lights[k].set(feet.x, feet.y - 16 * K, 60 * K, 1.5 * (0.9 + 0.1 * flicker[0]));   // lumière qui suit le héros
+    const k = flames.length;
+    lights[k].set(feet.x, feet.y - 16 * K, 60 * K, 1.5 * (0.9 + 0.1 * (flicker[0] ?? 1)));   // lumière qui suit le héros
     colors[k].setRGB(1.0, 0.68, 0.38);
 
     // Braises.
-    if (Math.random() < dt * 7) {
+    if (room.flames.length && Math.random() < dt * 7) {
       const f = room.flames[Math.floor(Math.random() * room.flames.length)];
       sparks.push({ x: f.x + (Math.random() * 4 - 2) * K, y: f.y - 2 * K, vx: (Math.random() * 6 - 3) * K, vy: -(10 + Math.random() * 10) * K, life: 0.6 + Math.random() * 0.7, age: 0 });
     }
@@ -503,11 +519,13 @@ async function main() {
     renderer.render(postScene, camera);
   }
 
+  let frames = 0;   // images affichées (la vérification s'assure que la page s'anime)
   function frame(now) {
     const dt = Math.min(0.1, (now - clock) / 1000);
     clock = now;
     step(dt);
     render();
+    frames++;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -543,6 +561,9 @@ async function main() {
       return { total, kept, ratio: total ? kept / total : 0 };
     },
     /** Flammes des torches (pixels de jeu) et couleur d'un pixel de l'image de jeu (y vers le bas). */
+    /** Nombre d'images affichées depuis le chargement. */
+    get frames() { return frames; },
+    flameCount: room.flames.length,
     flames: room.flames.map(f => ({ x: Math.floor(f.x), y: Math.floor(f.y) })),
     gamePixel(x, y) {
       const px = new Uint8Array(4);
