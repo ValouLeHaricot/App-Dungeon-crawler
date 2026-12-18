@@ -1,5 +1,10 @@
 # Premier essai visuel — prompts à générer
 
+> **Mis à jour le 18/12/2026 (après relecture)** — si tu as déjà commencé à générer, seuls ces points changent :
+> - **Héros (`heros_corps`)** : garde le squelette humanoïde proposé par défaut par Meshy (modèle **Mixamo**) et, à l'export, choisis **Download → GLB → Animation : « All Added »** ; sinon Meshy n'exporte que l'animation affichée à l'écran.
+> - **Épée (`epee_1`)** : la **lame pointe vers l'avant** (vers le regard du personnage, +Z), plus vers le haut ; la poignée est près du pommeau. Si tu l'as déjà générée lame en haut, régénère-la avec le nouveau prompt.
+> - Le décor ChatGPT et les autres pièces Meshy ne changent pas.
+
 Ce document contient tous les prompts pour le premier essai. Tu n'as rien d'autre à faire que **générer et ranger les fichiers** : le nettoyage et l'assemblage sont faits par les outils.
 
 Les prompts sont en anglais (c'est ce que comprennent le mieux les générateurs) : copie chaque bloc **tel quel**.
@@ -106,7 +111,7 @@ One isolated human skeleton lying on its back on the ground, pale grey-beige bon
 
 **Important :**
 
-- Seul le **corps du héros** passe par le rig automatique de Meshy (rig humanoïde). Il doit être exporté avec les 4 animations `idle`, `walk`, `attack`, `hit`.
+- Seul le **corps du héros** passe par le rig automatique de Meshy (rig humanoïde ; garde le modèle de squelette proposé par défaut, **Mixamo**). Il doit être exporté avec les 4 animations `idle`, `walk`, `attack`, `hit` **dans un seul GLB** : **Download → GLB → Animation : « All Added »** (sinon Meshy n'exporte que l'animation en cours). Les noms d'animation de Meshy (ex. « Walking », « Idle_03 ») n'ont pas besoin d'être renommés : note simplement lesquelles tu as choisies pour idle, walk, attack et hit. Choisis une marche **sur place** (« in place ») si Meshy le propose.
 - Les **pièces d'équipement** s'exportent **seules, sans rig, sans animation**. Elles doivent être à la bonne taille pour ce corps : si une pièce sort très grande ou très petite par rapport au corps, régénère-la plutôt que de la redimensionner (l'outil recale l'échelle, mais pas les proportions).
 
 ### Meshy 1/7 — `heros_corps.glb`
@@ -115,7 +120,7 @@ One isolated human skeleton lying on its back on the ground, pale grey-beige bon
 Medieval knight character base body, stylized heroic game proportions, about 6.5 heads tall, broad shoulders, strict symmetrical T-pose facing forward, arms straight out horizontally, palms down, legs slightly apart. Wears only a padded off-white and brown quilted gambeson, dark leather belt, brown leather boots, fingerless gloves. Bare head, short dark hair, no beard. No armor, helmet, weapon, shield or cape. Hand-painted warm muted palette, matte, single clean mesh, no base.
 ```
 
-**À vérifier avant l'export :** T-pose bien symétrique, bras horizontaux, mains vides, un seul maillage propre. Ensuite : Rigging → rig humanoïde automatique de Meshy, puis les animations idle, walk, attack, hit (une par une), puis export GLB avec les animations.
+**À vérifier avant l'export :** T-pose bien symétrique, bras horizontaux, mains vides, un seul maillage propre. Ensuite : Rigging → rig humanoïde automatique de Meshy (squelette par défaut **Mixamo**, ne le change pas), puis ajoute les animations idle, walk (sur place), attack, hit (une par une), puis **Download → GLB → Animation : « All Added »** pour avoir les 4 animations dans le même fichier. Dis-moi quel nom Meshy donne à chacune (ex. idle = « Idle_03 »).
 
 ### Meshy 2/7 — `casque_1.glb`
 
@@ -152,10 +157,10 @@ Medieval chainmail hauberk: long-sleeved mail shirt reaching mid-thigh, mail coi
 ### Meshy 6/7 — `epee_1.glb`
 
 ```text
-Medieval one-handed longsword, straight double-edged steel blade with central fuller and pointed tip, plain crossguard, leather-wrapped grip, round pommel, slightly worn polished steel. Sword only, floating alone, no hand, no sheath, no stand. Total length about 3 heads, sized for a stylized heroic human 6.5 heads tall. Blade pointing up. Hand-painted, matte steel, single mesh.
+Medieval one-handed longsword, straight double-edged steel blade with central fuller and pointed tip, plain crossguard, leather-wrapped grip, round pommel, slightly worn polished steel. Sword only, floating alone, no hand, no sheath, no stand. Total length about 3 heads, sized for a stylized heroic human 6.5 heads tall. Lying horizontal, blade pointing straight forward, pommel at the back. Hand-painted, matte steel, single mesh.
 ```
 
-**À vérifier avant l'export :** Épée seule, lame vers le haut (+Y), poignée au centre du modèle (là où la main la tient), plat de la lame vers l'avant (+Z). Ne PAS rigger ; export GLB sans animation.
+**À vérifier avant l'export :** Épée seule, couchée à l'horizontale, **lame vers l'avant** (+Z, dans le sens du regard du personnage : en T-pose, elle sera perpendiculaire au bras), pommeau vers l'arrière ; la main la tient près du pommeau. Si Meshy la sort lame vers le haut, ce n'est pas grave (l'outil la recouche), mais l'avant est préférable. Ne PAS rigger ; export GLB sans animation.
 
 ### Meshy 7/7 — `bouclier_1.glb`
 
