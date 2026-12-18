@@ -55,6 +55,9 @@ def main(argv: list | None = None) -> int:
     try:
         anims, actions = parse_anims(args.anims)
         fits = dict(parse_fit(f) for f in args.fit)
+        missing = [str(f) for f in [args.body, *args.items] if not Path(f).is_file()]
+        if missing:
+            raise FileNotFoundError(f"fichier(s) introuvable(s) : {', '.join(missing)}")
         if not anims and not args.preview:
             print("Erreur : aucune animation demandée (--anims).", file=sys.stderr)
             return 1
