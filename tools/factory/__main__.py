@@ -24,6 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--items", nargs="*", default=[], type=Path, help="GLB des pièces d'équipement")
     p.add_argument("--anims", default="",
                    help="animations séparées par des virgules : idle,walk,attack,hit ou idle=Idle_03,walk=Walking,…")
+    p.add_argument("--anims-from", type=Path, default=None,
+                   help="GLB au même squelette (mêmes noms d'os) dont les animations s'ajoutent à celles du corps")
     p.add_argument("--out", required=True, type=Path, help="dossier de sortie : <calque>.png + <calque>.json")
     p.add_argument("--hero-px", type=int, default=56, help="hauteur du héros en pixels de jeu (56)")
     p.add_argument("--fps", type=int, default=12, help="images par seconde (12)")
@@ -55,7 +57,8 @@ def main(argv: list | None = None) -> int:
     try:
         anims, actions = parse_anims(args.anims)
         fits = dict(parse_fit(f) for f in args.fit)
-        missing = [str(f) for f in [args.body, *args.items] if not Path(f).is_file()]
+        inputs = [args.body, *args.items] + ([args.anims_from] if args.anims_from else [])
+        missing = [str(f) for f in inputs if not Path(f).is_file()]
         if missing:
             raise FileNotFoundError(f"fichier(s) introuvable(s) : {', '.join(missing)}")
         if not anims and not args.preview:
@@ -63,7 +66,7 @@ def main(argv: list | None = None) -> int:
             return 1
         if args.preview:
             spec = RenderSpec(body=args.body, items=list(args.items), anims=anims, actions=actions, fits=fits,
-                              fps=args.fps, hero_px=args.hero_px, out=args.out)
+                              anims_from=args.anims_from, fps=args.fps, hero_px=args.hero_px, out=args.out)
             png = args.out / "apercu.png"
             cost = render_preview(spec, png)
             print(f"Aperçu écrit : {png}")
@@ -74,7 +77,7 @@ def main(argv: list | None = None) -> int:
             return 0
         with tempfile.TemporaryDirectory(prefix="fabrique_") as tmp:
             spec = RenderSpec(body=args.body, items=list(args.items), anims=anims, actions=actions, fits=fits,
-                              fps=args.fps, hero_px=args.hero_px, out=Path(tmp))
+                              anims_from=args.anims_from, fps=args.fps, hero_px=args.hero_px, out=Path(tmp))
             render_layers(spec)
             layers = pack_all(Path(tmp), args.out)
         # Liste des calques pour la page d'essai, qui ne peut pas lister un dossier par HTTP.

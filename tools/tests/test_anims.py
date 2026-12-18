@@ -8,7 +8,7 @@ from factory.__main__ import main, parse_anims
 from factory.render import (
     LOOP_ANIMS, RenderSpec, _sample_frames, _use_action, find_action, render_preview, root_motion_warnings,
 )
-from factory.rig import RigError, load_body
+from factory.rig import RigError, import_actions, load_body
 from tests.fixtures import make_test_character, make_test_helmet, make_test_sword, reset_scene
 import bpy  # noqa: E402 - après factory (chemins)
 
@@ -155,3 +155,49 @@ def test_cli_rejects_fit_for_unknown_piece(tmp_path, capsys):
     code = main(["--body", str(make_test_character()), "--out", str(tmp_path), "--anims", "bend",
                  "--fit", "casque_9=1.1"])
     assert code == 1 and "casque_9" in capsys.readouterr().err
+
+
+def _right_hand_tip(arm):
+    bpy.context.view_layer.update()
+    return arm.matrix_world @ arm.pose.bones["RightHand"].tail
+
+
+def test_actions_are_imported_from_another_glb_with_the_same_bones():
+    """Ruling R31 : le corps (torse nu) n'a pas toutes les animations ; elles viennent d'un autre GLB
+    au même squelette, appliquées à l'armature du corps par nom d'os. Les objets du second GLB ne
+    restent pas dans la scène."""
+    source = make_test_character(action="wave")
+    body, arm = load_body(make_test_character())
+    before = set(bpy.context.scene.objects)
+    names = import_actions(arm, source)
+    assert names == ["wave"]
+    assert set(bpy.context.scene.objects) == before
+    rest = _right_hand_tip(arm)
+    action = find_action("wave")
+    frames = _use_action(arm, action)
+    bpy.context.scene.frame_set(int(frames[1]))
+    raised = _right_hand_tip(arm)
+    assert (raised - rest).length > 0.5           # le bras du corps se lève vraiment
+    assert find_action("bend").name == "bend"      # les actions du corps restent
+
+
+def test_imported_action_with_a_name_already_on_the_body_is_skipped(capsys):
+    source = make_test_character()                 # porte aussi « bend »
+    body, arm = load_body(make_test_character())
+    assert import_actions(arm, source) == []
+    assert find_action("bend").name == "bend"
+    assert "déjà" in capsys.readouterr().out
+
+
+def test_actions_from_a_different_skeleton_are_refused():
+    source = make_test_character(prefix="autre:", action="wave")
+    body, arm = load_body(make_test_character())
+    with pytest.raises(RigError, match="aucun os commun"):
+        import_actions(arm, source)
+
+
+def test_cli_anims_from_renders_an_action_of_the_other_glb(tmp_path, capsys):
+    code = main(["--body", str(make_test_character()), "--anims-from", str(make_test_character(action="wave")),
+                 "--anims", "idle=wave", "--out", str(tmp_path), "--hero-px", "24", "--preview"])
+    assert code == 0, capsys.readouterr().err
+    assert "action « wave »" in capsys.readouterr().out

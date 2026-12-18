@@ -7,6 +7,7 @@ elles suivent donc la déformation du corps au lieu d'être attachées à un seu
 bouclier, sanglé sur l'avant-bras, à 100 % sur l'os de l'avant-bras (parent de l'os de la main).
 """
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -142,6 +143,49 @@ def load_body(glb: Path) -> tuple:
         raise RigError(f"{glb.name} : aucun maillage déformé par l'armature ; os trouvés : {', '.join(bones)}")
     body = max(meshes, key=lambda o: len(o.data.vertices))
     return body, armature
+
+
+def import_actions(armature: bpy.types.Object, glb: Path) -> list:
+    """Ruling R31 : importe les actions d'un autre GLB au même squelette (mêmes noms d'os) pour les
+    jouer sur `armature` ; les courbes visent les os par nom. Les objets du GLB sont retirés. Une action
+    dont le nom existe déjà dans la scène est écartée (celle du corps l'emporte). Renvoie les noms des
+    actions ajoutées."""
+    glb = Path(glb)
+    before_objects = set(bpy.context.scene.objects)
+    before_actions = set(bpy.data.actions)
+    existing = {a.name for a in before_actions}
+    bpy.ops.import_scene.gltf(filepath=str(glb))
+    new_objects = [o for o in bpy.context.scene.objects if o not in before_objects]
+    sources = [o for o in new_objects if o.type == "ARMATURE"]
+    source_bones = {b.name for o in sources for b in o.data.bones}
+    common = source_bones & {b.name for b in armature.data.bones}
+    added, skipped = [], []
+    for action in [a for a in bpy.data.actions if a not in before_actions]:
+        base = re.sub(r"\.\d{3}$", "", action.name)
+        if base in existing or not common:
+            skipped.append(base)
+            bpy.data.actions.remove(action)
+        else:
+            action.use_fake_user = True
+            added.append(action.name)
+    datas = [o.data for o in new_objects if o.data is not None]
+    for o in new_objects:
+        bpy.data.objects.remove(o, do_unlink=True)
+    for d in datas:
+        if isinstance(d, bpy.types.Mesh) and d.users == 0:
+            bpy.data.meshes.remove(d)
+        elif isinstance(d, bpy.types.Armature) and d.users == 0:
+            bpy.data.armatures.remove(d)
+    if not common:
+        raise RigError(f"{glb.name} : aucun os commun avec le corps (os du fichier : "
+                       f"{', '.join(sorted(source_bones)) or 'aucun'})")
+    missing = source_bones - common
+    if missing:
+        print(f"{glb.name} : {len(missing)} os absents du corps, ignorés : {', '.join(sorted(missing))}")
+    if skipped:
+        print(f"{glb.name} : actions déjà présentes sur le corps, gardées telles quelles : {', '.join(skipped)}")
+    print(f"{glb.name} : {len(added)} action(s) importée(s) : {', '.join(added) or 'aucune'}")
+    return added
 
 
 def _slot_for(glb: Path) -> str:

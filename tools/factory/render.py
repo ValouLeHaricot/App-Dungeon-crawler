@@ -47,7 +47,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from PIL import Image
 
-from factory.rig import Fit, RigError, _slot_for, attach_equipment, load_body
+from factory.rig import Fit, RigError, _slot_for, attach_equipment, import_actions, load_body
 from pixel.palette import darkest, load_palette, quantize
 
 BODY_LAYER = "corps"
@@ -85,13 +85,15 @@ class RenderSpec:
     `anims` : noms logiques (idle, walk, attack, hit…), utilisés partout en sortie ; `actions` associe
     à un nom logique le nom de l'action Blender/Meshy à prendre (ex. {"idle": "Idle_03"}) ; sans
     association, l'action est cherchée par nom (voir `find_action`). `fits` : corrections de calage
-    par nom de pièce (`factory.rig.Fit`).
+    par nom de pièce (`factory.rig.Fit`). `anims_from` : GLB au même squelette dont les actions sont
+    ajoutées à celles du corps (ruling R31).
     """
     body: Path
     items: list[Path]
     anims: list[str]
     actions: dict = field(default_factory=dict)
     fits: dict = field(default_factory=dict)
+    anims_from: Path | None = None
     fps: int = 12
     hero_px: int = 56
     directions: int = 8
@@ -482,6 +484,8 @@ def _load(spec: RenderSpec):
     if unknown:
         raise ValueError(f"--fit pour une pièce absente : {', '.join(sorted(unknown))}")
     body, armature = load_body(Path(spec.body))
+    if spec.anims_from:
+        import_actions(armature, Path(spec.anims_from))
     items = {stem: attach_equipment(body, armature, Path(p), spec.fits.get(stem)) for stem, p in zip(stems, spec.items)}
     item_objs = set(items.values())
     # Calque corps : tous les maillages déformés par l'armature (corps, yeux, cheveux…), hors pièces.

@@ -137,8 +137,11 @@ def _arm_weights(ax: float) -> dict:
     return {"HAND": 1.0}
 
 
-def make_test_character(prefix: str = "", fingers: bool = False) -> Path:
+def make_test_character(prefix: str = "", fingers: bool = False, action: str = "bend") -> Path:
     """GLB : corps cylindrique de 1,8 m, armature LegRoot/Spine/Head, action `bend` (torse plié de 60°).
+
+    `action` : nom de l'action exportée ; « wave » lève le bras droit de 90° (seul l'os RightArm tourne),
+    pour les tests d'import d'actions depuis un autre GLB au même squelette.
 
     `prefix` précède chaque nom d'os (ex. « mixamorig: » comme les exports Meshy/Mixamo) ; `fingers`
     ajoute au bout de chaque main des os de doigts sans sommets (`<côté>HandIndex1`, `…Thumb1`).
@@ -182,10 +185,11 @@ def make_test_character(prefix: str = "", fingers: bool = False) -> Path:
     body.modifiers.new("Armature", "ARMATURE").object = arm
 
     arm.animation_data_create()
-    arm.animation_data.action = bpy.data.actions.new("bend")
-    # Torse +60°, tête -40° (relatif au torse, donc la zone de fondu torse/tête se déforme vraiment),
-    # main droite +60° (relatif à l'avant-bras).
-    for bone, degrees in (("Spine", 60), ("Head", -40), ("RightHand", 60)):
+    arm.animation_data.action = bpy.data.actions.new(action)
+    # bend : torse +60°, tête -40° (relatif au torse, donc la zone de fondu torse/tête se déforme
+    # vraiment), main droite +60° (relatif à l'avant-bras). wave : bras droit +90°.
+    keys = (("RightArm", 90),) if action == "wave" else (("Spine", 60), ("Head", -40), ("RightHand", 60))
+    for bone, degrees in keys:
         pb = arm.pose.bones[prefix + bone]
         pb.rotation_mode = "XYZ"
         pb.rotation_euler = Euler((0, 0, 0))

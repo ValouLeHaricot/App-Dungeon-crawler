@@ -13,7 +13,7 @@ ANIMS=${2:-idle=Idle_11,walk=Walking,attack=Right_Hand_Sword_Slash,hit=Hit_React
 fabrique() {   # $1 dossier, $2 hauteur du héros ; le dossier n'est remplacé qu'en cas de succès
     tmp="$1.nouveau"
     rm -rf "$tmp"
-    if python3 -m factory --body $M/heros_corps.glb \
+    if python3 -m factory --body $M/heros_torse_nu.glb --anims-from $M/heros_corps.glb \
         --items $M/casque_1.glb $M/casque_2.glb $M/plastron_1.glb $M/plastron_2.glb $M/epee_1.glb $M/bouclier_1.glb \
         --anims "$ANIMS" --hero-px "$2" --out "$tmp"; then
         rm -rf "$1.ancien"
