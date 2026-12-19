@@ -3,8 +3,10 @@
     python3 essai/verifier.py [--three CHEMIN/three.module.js] [--captures DOSSIER]
 
 Sert la racine du dépôt (`python3 -m http.server`, file:// bloque les modules ES), ouvre la page dans
-Chrome (/usr/bin/google-chrome) (pixels fins 340 × 740 au facteur 3, ruling R26) et vérifie : aucune
-erreur console, facteur entier, rien sous l'encoche, rendu net (chaque pixel de jeu = un bloc uniforme),
+Chrome (/usr/bin/google-chrome) (pixels fins au facteur 3, ruling R26) et vérifie : aucune erreur
+console, facteur entier, fenêtre de jeu qui remplit tout l'écran (R37 : 393 × 852 px de jeu, aucune bande
+hors de l'image de jeu, interface dans la zone sûre), murs ≈ 2,2 × le héros, raccords des murs posés par
+la page, décor translucide devant le héros et jamais un mur du fond (R35), rendu net (chaque pixel de jeu = un bloc uniforme),
 casque au-dessus du corps dans les 8 directions, flammes cuites visibles et émissives, boutons ≥ 44 px
 dans le tiers bas, joystick au pouce (R29 : un glisser simulé fait marcher le héros dans la direction du
 doigt, relâcher l'arrête, collision avec les murs), caméra qui suit le héros (R28), équipement, attaque.
@@ -33,7 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 CDN = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
 SAFE = {"top": 59, "bottom": 34}   # iPhone 15 en portrait
 W, H, DPR = 393, 852, 3
-SCALE = 3                            # facteur entier attendu (340 × 740 sur 1179 × 2556)
+SCALE = 3                            # facteur entier attendu (≥ 340 × 740 dans 1179 × 2556)
+GAME_FULL = {"w": 393, "h": 852}     # R37 : 1179 × 2556 / 3
+WALL_OVER_HERO = (2.05, 2.35)        # R35 : murs ≈ 2,2 × le héros
 STICK_AT = (W / 2, H * 0.55)         # où le pouce se pose (pixels CSS) : bas de l'écran, au-dessus des boutons
 MAX_TEXTURE = 4096                   # R32 : taille de texture simulée (garantie sur les téléphones)
 GPU_BUDGET_MB = 120                  # R32 : tenue complète portée
@@ -121,18 +125,24 @@ def check_page(pw, base: str, args, failures: list) -> None:
 
     view = page.evaluate("window.__essai.view")
     game_size = page.evaluate("window.__essai.game")
-    check(game_size == {"w": 340, "h": 740}, f"fenêtre de jeu fine 340 × 740 ({game_size})", failures)
+    check(game_size == GAME_FULL, f"fenêtre de jeu qui remplit l'écran : {game_size} (attendu {GAME_FULL})", failures)
     check(view["scale"] == SCALE, f"facteur entier {view['scale']} (attendu {SCALE})", failures)
+    check(view["ox"] <= 0 and view["oy"] <= 0 and view["ox"] + view["pw"] >= view["bw"]
+          and view["oy"] + view["ph"] >= view["bh"],
+          f"image de jeu sur tout le canvas (décalage {view['ox']}, {view['oy']} ; {view['pw']}×{view['ph']} "
+          f"pour {view['bw']}×{view['bh']})", failures)
     canvas = page.evaluate("(() => { const c = document.getElementById('jeu'), r = c.getBoundingClientRect();"
                            " return {x: r.x, y: r.y, w: r.width, h: r.height, bw: c.width, bh: c.height}; })()")
     check(canvas["bw"] == round(canvas["w"] * DPR) and canvas["bh"] == round(canvas["h"] * DPR)
-          and canvas["x"] == int(canvas["x"]) and canvas["y"] == int(canvas["y"]),
-          f"canvas à la résolution physique exacte ({canvas['bw']}×{canvas['bh']})", failures)
-    # Fenêtre de jeu, en pixels CSS de la page.
+          and canvas["x"] == 0 and canvas["y"] == 0 and canvas["w"] == W and canvas["h"] == H,
+          f"canvas sur tout l'écran, à la résolution physique exacte ({canvas['bw']}×{canvas['bh']})", failures)
+    # Fenêtre de jeu, en pixels CSS de la page (tout l'écran).
     rect = {"x": canvas["x"] + view["ox"] / DPR, "y": canvas["y"] + view["oy"] / DPR,
             "w": view["pw"] / DPR, "h": view["ph"] / DPR}
-    check(rect["y"] >= SAFE["top"] and rect["y"] + rect["h"] <= H - SAFE["bottom"],
-          f"rien sous l'encoche ni la barre d'accueil (jeu y {rect['y']:.1f}..{rect['y'] + rect['h']:.1f})", failures)
+    ui = page.evaluate("(() => { const r = document.getElementById('ui').getBoundingClientRect();"
+                       " return {y: r.y, b: r.bottom}; })()")
+    check(ui["y"] >= SAFE["top"] and ui["b"] <= H - SAFE["bottom"] + 0.5,
+          f"interface dans la zone sûre (y {ui['y']:.1f}..{ui['b']:.1f})", failures)
 
     def shot(name: str) -> np.ndarray:
         path = args.captures / f"{name}.png"
@@ -194,7 +204,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
 
     buttons = page.evaluate("""[...document.querySelectorAll('#ui button')].map(b => {
         const r = b.getBoundingClientRect(); return {t: b.textContent, w: r.width, h: r.height, y: r.y}; })""")
-    third = rect["y"] + rect["h"] * 2 / 3
+    third = SAFE["top"] + (H - SAFE["top"] - SAFE["bottom"]) * 2 / 3
     for b in buttons:
         check(b["w"] >= 44 and b["h"] >= 44 and b["y"] >= third - 0.5,
               f"bouton « {b['t']} » {b['w']:.0f}×{b['h']:.0f} dans le tiers bas", failures)
@@ -285,6 +295,8 @@ def check_page(pw, base: str, args, failures: list) -> None:
           f"pouce tenu + Attaque d'un second doigt : marche → attaque → marche ({walking}, {seen2}, {after['action']})", failures)
     page.wait_for_timeout(300)
 
+    check_walls(page, failures)
+    check_see_through(page, args, failures, shot)
     check_memory(page, layers, failures)
 
     # Boutons d'équipement : un par pièce ; un seul casque porté ; retoucher la pièce portée l'enlève.
@@ -317,6 +329,21 @@ def check_page(pw, base: str, args, failures: list) -> None:
     check("attack" in seen and page.evaluate("window.__essai.player.action") == "idle",
           f"bouton Attaque joue attack puis revient à idle ({seen})", failures)
 
+    # R37 : aucune bande hors de l'image de jeu. Fond de test magenta : les bords de l'écran n'ont aucun
+    # pixel noir (le noir n'est que l'obscurité du donjon, dessinée dans l'image de jeu).
+    page.goto(f"{base}/essai/index.html#fond=test")
+    page.reload()
+    page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
+    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    page.wait_for_timeout(800)
+    path = args.captures / "9-fond-test.png"
+    page.screenshot(path=str(path))
+    with Image.open(path) as im:
+        full = np.array(im.convert("RGB")).astype(int)
+    edges = np.concatenate([full[0], full[-1], full[:, 0], full[:, -1]])
+    black = int((edges.sum(axis=1) == 0).sum())
+    check(black == 0, f"aucune bande noire au bord de l'écran ({black} pixel(s) noir(s) sur le bord, fond magenta)", failures)
+
     # Nombre de flammes venu des données : 0 ou plus que de lumières, la page doit continuer à s'animer.
     for n in (0, 9):
         page.goto(f"{base}/essai/index.html#flammes={n}")
@@ -329,6 +356,73 @@ def check_page(pw, base: str, args, failures: list) -> None:
         check(after > before + 3, f"{n} flamme(s) : la page s'anime ({before} → {after} images)", failures)
     check(not errors, f"aucune erreur console ({errors})", failures)
     browser.close()
+
+
+def _wall_face(name: str) -> dict:
+    sys.path.insert(0, str(ROOT / "tools"))
+    import decor_essai   # noqa: E402 - outillage du dépôt
+    with Image.open(ROOT / "assets/decor" / f"{name}.png") as im:
+        return decor_essai.wall_face(np.array(im)[..., 3] > 0)
+
+
+def check_walls(page, failures: list) -> None:
+    """R35 : murs ≈ 2,2 × le héros. R36 : les murs du fond tels que la page les pose (même coins
+    haut-gauche, même miroir) font une rangée continue : dessus sans marche aux raccords, base sur
+    l'arête de la case."""
+    meta = page.evaluate("fetch('../assets/hero/corps.json').then(r => r.json())")
+    hero_h = max(r[3] for r in meta["anims"]["idle"]["rects"][0])
+    wall_h = _wall_face("mur_arriere_droit_c")["height"]
+    ratio = wall_h / hero_h
+    check(WALL_OVER_HERO[0] <= ratio <= WALL_OVER_HERO[1],
+          f"murs {wall_h:.0f} px pour un héros de {hero_h} px : × {ratio:.2f} (≈ 2,2)", failures)
+    placed = page.evaluate("window.__essai.placed")
+    tile = page.evaluate("window.__essai.tile")
+    c00 = page.evaluate("window.__essai.tileCenter(0, 0)")
+    for side, flip in (("droit", False), ("gauche", True)):
+        row = [p for p in placed["back"] if p["flip"] == flip and p["name"] != "mur_arriere_coin"]
+        x0 = min(p["x"] for p in row) - 10
+        y0 = min(p["y"] for p in row) - 10
+        canvas = np.zeros((2000, 2000), dtype=bool)
+        for p in row:
+            with Image.open(ROOT / "assets/decor" / f"{p['name']}.png") as im:
+                a = np.array(im)[..., 3] > 0
+            if flip:
+                a = a[:, ::-1]
+            canvas[p["y"] - y0:p["y"] - y0 + a.shape[0], p["x"] - x0:p["x"] - x0 + a.shape[1]] |= a
+        # Arête du fond : du coin haut de la case (0, 0) vers la droite (ou la gauche) en pente 1 pour 2.
+        sign = -1 if flip else 1
+        xs = np.arange(tile["w"] // 4, 6 * tile["w"] // 2 - tile["w"] // 4)
+        cols = (c00["x"] + sign * xs - x0).astype(int)
+        edge = c00["y"] - tile["h"] / 2 + xs / 2 - y0
+        top = np.array([np.argmax(canvas[:, c]) for c in cols])
+        bottom = np.array([canvas.shape[0] - np.argmax(canvas[::-1, c]) for c in cols])
+        joins = [int(np.searchsorted(xs, j * tile["w"] // 2)) for j in range(1, 6)]
+        steps = [abs(int((top - edge)[i + 1] - (top - edge)[i - 2])) for i in joins]
+        gap = (bottom - edge)
+        check(max(steps) <= 6, f"mur du fond {side} : dessus continu aux raccords (sauts {steps} px ; "
+              f"le dessin du chaperon est irrégulier)", failures)
+        check(gap.min() >= -0.5 and gap.max() <= 8, f"mur du fond {side} : base sur l'arête de la case "
+              f"({gap.min():.1f}..{gap.max():.1f} px sous l'arête)", failures)
+
+
+def check_see_through(page, args, failures: list, shot) -> None:
+    """R35 : un décor qui passe devant le héros devient translucide (mur avant en ruine, pilier) ; aucun
+    mur du fond ne le cache, même collé contre."""
+    cases = [((1, 5.25), "front", "derrière le mur avant en ruine"), ((4, 2.62), "inside", "derrière le pilier")]
+    for (gx, gy), group, label in cases:
+        page.evaluate(f"Object.assign(window.__essai.player, {{gx: {gx}, gy: {gy}}})")
+        page.wait_for_timeout(1300)
+        occ = page.evaluate("window.__essai.occluders")
+        check(any(o["group"] == group and o["opacity"] < 1 for o in occ),
+              f"héros {label} : le décor devant lui est translucide ({occ})", failures)
+    shot("10-derriere-le-pilier")
+    for gx, gy in ((-0.29, -0.29), (2.5, -0.29), (-0.29, 3.5), (5.2, -0.29)):
+        page.evaluate(f"Object.assign(window.__essai.player, {{gx: {gx}, gy: {gy}}})")
+        page.wait_for_timeout(100)
+        occ = page.evaluate("window.__essai.occluders")
+        check(not any(o["group"] == "back" for o in occ), f"héros contre le fond en ({gx}, {gy}) : aucun mur du fond devant lui", failures)
+    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    page.wait_for_timeout(1300)
 
 
 def check_memory(page, layers: list, failures: list) -> None:

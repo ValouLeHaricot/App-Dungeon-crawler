@@ -24,7 +24,8 @@
     position: fixed;
     top: var(--safe-top); right: var(--safe-right); bottom: var(--safe-bottom); left: var(--safe-left);
   }
-  canvas#jeu { position: absolute; display: block; }
+  /* R37 : le jeu remplit tout l'écran, encoche et barre d'accueil comprises ; l'interface reste dans #safe. */
+  canvas#jeu { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #ui {
     position: absolute; box-sizing: border-box;
     display: flex; flex-direction: column; justify-content: flex-end; gap: 8px;
@@ -75,8 +76,8 @@
 </script>
 </head>
 <body>
+<canvas id="jeu" aria-label="Salle du donjon : posez le pouce en bas de l'écran et glissez pour faire marcher le héros"></canvas>
 <div id="safe">
-  <canvas id="jeu" aria-label="Salle du donjon : posez le pouce en bas de l'écran et glissez pour faire marcher le héros"></canvas>
   <div id="ui">
     <p id="aide">Pouce en bas de l'écran : glissez pour marcher</p>
     <div class="rangee" id="equipement" role="group" aria-label="Armure"></div>

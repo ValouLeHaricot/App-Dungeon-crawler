@@ -3,10 +3,13 @@
 // Repère écran : pixels de jeu, x vers la droite, y vers le bas. La case (gx, gy) a son centre en
 // gridToScreen(gx, gy) ; +gx descend vers la droite, +gy descend vers la gauche.
 
-// Fenêtre de jeu (pixels fins, ruling R26) et case (décor ×3 par rapport au héros : ×2 en R27 puis ×1,5
-// en R33 ; la case suit la largeur des dalles nettoyées, `sol_dalles_a`).
-export const GAME = { w: 340, h: 740 };
-export const TILE = { w: 216, h: 108 };
+// Fenêtre de jeu (pixels fins, ruling R26). R37 : elle remplit tout l'écran ; sa taille est recalculée
+// au chargement et au redimensionnement (`gameViewport`) et GAME est mis à jour en place. GAME_MIN est
+// la plus petite fenêtre voulue : elle fixe le facteur entier (×3 sur iPhone 15, donc ≈ 393 × 852).
+// Case du sol et des objets (R35 : 160 × 80, la case suit la largeur des dalles nettoyées).
+export const GAME_MIN = { w: 340, h: 740 };
+export const GAME = { ...GAME_MIN };
+export const TILE = { w: 160, h: 80 };
 
 export function gridToScreen(gx, gy) {
   return { x: (gx - gy) * TILE.w / 2, y: (gx + gy) * TILE.h / 2 };
@@ -26,10 +29,14 @@ export function directionIndex(dx, dy) {
   return ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8;
 }
 
-// Plus grand facteur entier tel que la fenêtre de jeu tienne en pixels physiques (minimum 1).
-export function integerScale(viewportCssW, viewportCssH, dpr, game = GAME) {
-  const pw = Math.floor(viewportCssW * dpr + 1e-6), ph = Math.floor(viewportCssH * dpr + 1e-6);
-  return Math.max(1, Math.min(Math.floor(pw / game.w), Math.floor(ph / game.h)));
+// R37 : fenêtre de jeu qui remplit un écran de `physW` × `physH` pixels physiques. Le facteur entier est le
+// plus grand qui garde au moins GAME_MIN ; la taille de jeu est l'écran divisé par ce facteur, arrondie
+// au pixel de jeu supérieur (le dernier pixel de jeu dépasse au plus d'un pixel de jeu, centré : pas de
+// bande noire). Renvoie { scale, w, h }.
+export function gameViewport(physW, physH, min = GAME_MIN) {
+  const pw = Math.floor(physW + 1e-6), ph = Math.floor(physH + 1e-6);
+  const scale = Math.max(1, Math.min(Math.floor(pw / min.w), Math.floor(ph / min.h)));
+  return { scale, w: Math.ceil(pw / scale - 1e-9), h: Math.ceil(ph / scale - 1e-9) };
 }
 
 // Ordre du peintre : de l'arrière (gx + gy petit) vers l'avant, puis par calque.
@@ -115,16 +122,19 @@ export function stickDirection(x, y) {
 }
 
 // Déplacement libre (coordonnées de grille continues) avec collision simple : le héros est un disque
-// de rayon `radius` (cases) ; `blocked(gx, gy)` dit si la case entière est infranchissable (dehors
-// compris). Les axes sont essayés l'un après l'autre : contre un mur, le héros glisse le long au lieu
+// de rayon `radius` (cases) ; `blocked(gx, gy)` dit si la case est infranchissable : `true` pour la case
+// entière (dehors, murs), un nombre h ∈ ]0, ½] pour un objet dont l'empreinte au sol est le carré de
+// demi-côté h centré sur la case (R36 : la collision suit la taille visible de l'objet). Les axes sont essayés l'un après l'autre : contre un mur, le héros glisse le long au lieu
 // de s'arrêter. Renvoie la nouvelle position.
 export function moveWithCollision(pos, delta, blocked, radius = 0.25) {
   const hits = (gx, gy) => {
     for (let x = Math.floor(gx - radius + 0.5); x <= Math.floor(gx + radius + 0.5); x++) {
       for (let y = Math.floor(gy - radius + 0.5); y <= Math.floor(gy + radius + 0.5); y++) {
-        if (!blocked(x, y)) continue;
-        // Distance du centre au carré de la case (x, y) : [x − ½, x + ½] × [y − ½, y + ½].
-        const nx = Math.max(x - 0.5, Math.min(gx, x + 0.5)), ny = Math.max(y - 0.5, Math.min(gy, y + 0.5));
+        const b = blocked(x, y);
+        if (!b) continue;
+        const h = b === true ? 0.5 : b;
+        // Distance du centre au carré [x − h, x + h] × [y − h, y + h].
+        const nx = Math.max(x - h, Math.min(gx, x + h)), ny = Math.max(y - h, Math.min(gy, y + h));
         if (Math.hypot(gx - nx, gy - ny) < radius) return true;
       }
     }

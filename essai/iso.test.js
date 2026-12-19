@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TILE, gridToScreen, screenToGrid, directionIndex, integerScale, drawOrder,
-  topLeftFor, decorPlace, decorMount, placePoint, mountPoint, GAME,
+  TILE, gridToScreen, screenToGrid, directionIndex, gameViewport, drawOrder,
+  topLeftFor, decorPlace, decorMount, placePoint, mountPoint, GAME, GAME_MIN,
   litFlames, flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
 
@@ -17,12 +17,22 @@ test('screenToGrid arrondit à la case sous le point', () => {
   assert.deepEqual(screenToGrid(c.x - TILE.w / 4 + 1, c.y - 1), { gx: 2, gy: 3 });
 });
 
-test('échelle entière iPhone 15 portrait', () => {
-  assert.equal(integerScale(393, 852, 3), 3);           // 340·3 = 1020 ≤ 1179 ; 740·3 = 2220 ≤ 2556
+test('R37 : la fenêtre de jeu remplit tout l\'écran de l\'iPhone 15 (×3 → 393 × 852)', () => {
+  assert.deepEqual(gameViewport(393 * 3, 852 * 3), { scale: 3, w: 393, h: 852 });
 });
 
-test('échelle entière minimum 1', () => {
-  assert.equal(integerScale(100, 100, 1), 1);
+test('R37 : écran non divisible : arrondi au pixel de jeu supérieur, jamais de bande noire', () => {
+  const v = gameViewport(1170, 2532);                  // iPhone 13 : 390 × 844 pt, dpr 3
+  assert.deepEqual(v, { scale: 3, w: 390, h: 844 });
+  const odd = gameViewport(1001, 2300);
+  assert.equal(odd.scale, 2);                           // 340 × 3 = 1020 > 1001
+  assert.ok(odd.w * odd.scale >= 1001 && (odd.w - 1) * odd.scale < 1001);
+  assert.ok(odd.h * odd.scale >= 2300 && (odd.h - 1) * odd.scale < 2300);
+  assert.ok(odd.w >= GAME_MIN.w && odd.h >= GAME_MIN.h);
+});
+
+test('R37 : facteur minimum 1 sur un petit écran', () => {
+  assert.deepEqual(gameViewport(100, 100), { scale: 1, w: 100, h: 100 });
 });
 
 test('directions', () => {
@@ -63,10 +73,10 @@ test('placement du décor lu dans l\'index, avec valeurs par défaut', () => {
   assert.deepEqual(mountPoint({ x: 10, y: 20 }, [1, -21], true), { x: 10 - TILE.w / 4 - 1, y: 20 - TILE.h / 4 - 21 });
 });
 
-test('fenêtre fine (R26) et case du décor ×3 (R27 puis R33 : ×1,5) en isométrie 2:1', () => {
-  assert.deepEqual(GAME, { w: 340, h: 740 });
-  assert.deepEqual(TILE, { w: 216, h: 108 });
-  assert.deepEqual(gridToScreen(1, 0), { x: 108, y: 54 });
+test('fenêtre fine minimale (R26) et case du sol et des objets 160 × 80 (R35) en isométrie 2:1', () => {
+  assert.deepEqual(GAME_MIN, { w: 340, h: 740 });
+  assert.deepEqual(TILE, { w: 160, h: 80 });
+  assert.deepEqual(gridToScreen(1, 0), { x: 80, y: 40 });
 });
 
 test('flammes éclairantes bornées : une lumière reste au héros, zéro flamme permis', () => {
@@ -116,6 +126,14 @@ test('collision : bloqué par une case pleine, glisse le long du mur', () => {
   for (let i = 0; i < 20; i++) p = moveWithCollision(p, { gx: 0.04, gy: -0.04 }, wall);
   assert.ok(p.gy >= -0.25 - 1e-9 && p.gy < -0.2, `${p.gy}`);
   assert.ok(p.gx > 2.7, `glisse en x : ${p.gx}`);
+});
+
+test('collision R36 : un objet bloque son empreinte au sol, pas toute sa case', () => {
+  const props = (gx, gy) => (gx === 3 && gy === 2 ? 0.25 : false);
+  let p = { gx: 2, gy: 2 };
+  for (let i = 0; i < 40; i++) p = moveWithCollision(p, { gx: 0.05, gy: 0 }, props, 0.2);
+  // Arrêté au bord de l'empreinte (3 − 0,25 − 0,2 = 2,55), pas au bord de la case (2,3).
+  assert.ok(p.gx > 2.5 && p.gx <= 2.55 + 1e-9, `${p.gx}`);
 });
 
 test('caméra : suit la cible en douceur, position au pixel entier', () => {

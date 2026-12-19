@@ -1,10 +1,11 @@
 // Page d'essai : une salle isométrique plus grande que l'écran, le héros en calques, lumière de torches.
-// Tout est rendu dans une image de 340 × 740 pixels de jeu (pixels fins, ruling R26), affichée à un
-// facteur entier. Le décor est trois fois plus grand que le héros (case 216 × 108 : ×2 en R27, ×1,5 en R33) ; la
-// caméra suit le héros (R28) ; il marche au joystick virtuel, au pouce (R29).
+// Tout est rendu dans une image en pixels de jeu (pixels fins, ruling R26) qui remplit tout l'écran à un
+// facteur entier (R37 : ≈ 393 × 852 au facteur 3 sur iPhone 15). Sol et objets en case de 160 × 80, murs
+// hauts de 2,2 × le héros (R35) ; un décor qui passe devant le héros devient translucide. La caméra suit
+// le héros (R28) ; il marche au joystick virtuel, au pouce (R29).
 import * as THREE from 'three';
 import {
-  TILE, GAME, gridToScreen, integerScale, drawOrder, topLeftFor, decorPlace, placePoint, litFlames,
+  TILE, GAME, gridToScreen, gameViewport, drawOrder, topLeftFor, decorPlace, placePoint, litFlames,
   flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
 import { HeroLayers } from './hero.js';
@@ -12,7 +13,7 @@ import { textureBytes, megabytes, MAX_TEXTURE_SIDE } from './memoire.js';
 
 const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
 const DK = TILE.w / 36;                             // idem pour le décor (case de 36 px « gros » × DK)
-const UI_TOP = Math.round(GAME.h * 2 / 3);          // bandeau de commandes : tiers bas
+const UI_TOP = 2 / 3;                               // bandeau de commandes : tiers bas de la zone sûre
 const ASSETS = new URL('../assets/', import.meta.url); // chemins relatifs : la page reste publiable telle quelle
 const CONF = { decor: 'decor/', hero: 'hero/' };
 
@@ -24,9 +25,13 @@ const HERO_ON_SCREEN = { x: 0.5, y: 0.42 };
 // Joystick (pixels CSS) : zone morte, rayon de vitesse max ; vitesse max en cases par seconde ; zone
 // où le pouce peut se poser (fraction basse de l'écran).
 const STICK = { dead: 10, max: 60, zone: 0.6 };
-// R33 : case ×1,5 → mêmes vitesse et rayon à l'écran qu'avec la case de 144 (1,3 et 0,22 case).
-const SPEED = 1.3 * 144 / TILE.w;                   // ≈ 0,87 case/s
-const HERO_RADIUS = 0.22 * 144 / TILE.w;            // ≈ 0,15 case
+// Mêmes vitesse et rayon à l'écran qu'avec la case de 144 (1,3 et 0,22 case), quelle que soit la case.
+const SPEED = 1.3 * 144 / TILE.w;                   // ≈ 1,17 case/s (case 160)
+const HERO_RADIUS = 0.22 * 144 / TILE.w;            // ≈ 0,2 case
+// Décor qui passe devant le héros (R35) : opacité, et boîte du héros autour de ses pieds (pixels de
+// jeu : demi-largeur, hauteur) pour savoir s'il est caché.
+const SEE_THROUGH = 0.45;
+const HERO_BOX = { half: 26, h: 112 };
 
 // Pièces de décor utilisées par la salle. Leur placement (`place`), leur ancre et leurs flammes
 // cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
@@ -71,6 +76,7 @@ uniform vec3 spots[${MAX_SPOTS}];        // flammes cuites : x, y (pixels de l'i
 uniform vec3 ambient;
 uniform vec4 lights[${MAX_LIGHTS}];      // x, y, rayon, intensité
 uniform vec3 lightColors[${MAX_LIGHTS}];
+uniform float opacity;                   // < 1 : décor devant le héros (R35)
 varying vec2 vUv;
 varying vec2 vPos;
 out vec4 fragColor;
@@ -84,7 +90,7 @@ void main() {
   if (c.r > 0.9 && c.g > 0.55) {
     vec2 t = vec2(flip > 0.5 ? 1.0 - vUv.x : vUv.x, 1.0 - vUv.y) * texSize;
     for (int i = 0; i < ${MAX_SPOTS}; i++) {
-      if (spots[i].z > 0.0 && length(t - spots[i].xy) <= spots[i].z) { fragColor = vec4(c.rgb, 1.0); return; }
+      if (spots[i].z > 0.0 && length(t - spots[i].xy) <= spots[i].z) { fragColor = vec4(c.rgb, opacity); return; }
     }
   }
   vec3 light = ambient;
@@ -94,7 +100,7 @@ void main() {
     light += lightColors[i] * lights[i].w * f * f;
   }
   light = floor(light * 9.0 + 0.5) / 9.0;   // paliers nets, sans dégradé
-  fragColor = vec4(min(c.rgb * light, vec3(1.0)), 1.0);
+  fragColor = vec4(min(c.rgb * light, vec3(1.0)), opacity);
 }`;
 
 const POST_VERTEX = /* glsl */`
@@ -182,9 +188,10 @@ function makeSpriteMaterial(texture, w, h, lightUniforms, flip = false, flames =
     flames[i] ? new THREE.Vector3(flames[i][0] + 0.5, flames[i][1] + 0.5, FLAME_RADIUS) : new THREE.Vector3());
   return new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
-    depthTest: false, depthWrite: false,
+    // Tous transparents : une seule liste triée par renderOrder (ordre du peintre), translucides compris.
+    depthTest: false, depthWrite: false, transparent: true,
     uniforms: {
-      map: { value: texture }, flip: { value: flip ? 1 : 0 },
+      map: { value: texture }, flip: { value: flip ? 1 : 0 }, opacity: { value: 1 },
       texSize: { value: new THREE.Vector2(w, h) }, spots: { value: spots }, ...lightUniforms,
     },
   });
@@ -200,7 +207,12 @@ class Sprite {
     this.w = w; this.h = h;
   }
   // Coin haut-gauche en pixels de jeu (entiers : un texel = un pixel).
-  moveTo(x, y) { this.mesh.position.set(Math.round(x) + this.w / 2, -(Math.round(y) + this.h / 2), 0); }
+  moveTo(x, y) {
+    this.x = Math.round(x); this.y = Math.round(y);
+    this.mesh.position.set(this.x + this.w / 2, -(this.y + this.h / 2), 0);
+  }
+  set opacity(v) { this.mesh.material.uniforms.opacity.value = v; }
+  get opacity() { return this.mesh.material.uniforms.opacity.value; }
 }
 
 // Pose une pièce : son ancre (coin de pixel) tombe en `point` (miroir horizontal possible).
@@ -221,7 +233,7 @@ const PROPS = [['tonneau', 0, 2], ['coffre', 2, 0], ['pilier', 5, 0], ['pilier',
 
 function buildRoom(decor, scene, lightUniforms) {
   const groups = { floor: [], back: [], inside: [], front: [] };
-  const blocked = new Set();
+  const blocked = new Map();
   const flames = [];
   const add = (group, name, gx, gy, layer = 0, flip = false) => {
     const { meta, texture } = decor[name];
@@ -234,10 +246,14 @@ function buildRoom(decor, scene, lightUniforms) {
       { x: meta.anchor_x, y: meta.anchor_y }, meta.width, flip);
     s.moveTo(p.x, p.y);
     scene.add(s.mesh);
-    groups[group].push({ gx, gy, layer, sprite: s });
-    // Flamme cuite → lumière de la salle (centre du pixel de flamme, en pixels de jeu).
+    groups[group].push({ gx, gy, layer, sprite: s, name, flip });
+    // Flamme cuite → lumière de la salle (centre du pixel de flamme, en pixels de jeu) ; `ground` : le sol
+    // au pied du mur sous la flamme (base de la face, pente 1 pour 2 depuis le point d'ancre au coin de
+    // la case), d'où la lumière éclaire la salle même quand la torche est haut sur un mur haut (R35).
+    const anchor = placePoint(tileCenter(gx, gy), decorPlace(name, meta), flip);
     for (const [x, y] of lights) {
-      flames.push({ x: Math.round(p.x) + (flip ? meta.width - 1 - x : x) + 0.5, y: Math.round(p.y) + y + 0.5 });
+      const fx = Math.round(p.x) + (flip ? meta.width - 1 - x : x) + 0.5;
+      flames.push({ x: fx, y: Math.round(p.y) + y + 0.5, ground: anchor.y - Math.abs(anchor.x - fx) / 2 });
     }
     return s;
   };
@@ -256,16 +272,17 @@ function buildRoom(decor, scene, lightUniforms) {
   add('back', 'mur_arriere_coin', 0, 0, 1);            // par-dessus le raccord des deux murs
   for (const [name, gx, gy] of PROPS) {
     add('inside', name, gx, gy);
-    blocked.add(`${gx},${gy}`);
+    blocked.set(`${gx},${gy}`, decor[name].meta.footprint ?? true);   // empreinte au sol (R36)
   }
   for (const g of FRONT_LEFT) add('front', 'mur_avant_ruine', g, ROOM - 1);
   for (const g of FRONT_RIGHT) add('front', 'mur_avant_ruine', ROOM - 1, g, 0, true);
   return { groups, blocked, flames };
 }
 
-// Case infranchissable : hors de la salle, ou occupée par un objet (tonneau, coffre, pilier).
+// Case infranchissable : hors de la salle (case entière : les murs sont sur ses arêtes), ou objet
+// (tonneau, coffre, pilier) : son empreinte au sol (demi-côté en cases, R36), voir moveWithCollision.
 function blockedTile(blocked) {
-  return (gx, gy) => gx < 0 || gy < 0 || gx >= ROOM || gy >= ROOM || blocked.has(`${gx},${gy}`);
+  return (gx, gy) => (gx < 0 || gy < 0 || gx >= ROOM || gy >= ROOM) || (blocked.get(`${gx},${gy}`) ?? false);
 }
 
 // --- interface -------------------------------------------------------------------------------
@@ -280,24 +297,23 @@ function itemLabel(name, all) {
   return sameSlot > 1 && suffix ? `${base} ${suffix}` : base;
 }
 
-// Le canvas couvre toute la zone sûre, à la résolution exacte de l'écran (un pixel de canvas = un
-// pixel physique : le navigateur ne rééchantillonne rien). L'image de jeu y est dessinée au facteur
-// entier `scale`, centrée, à un décalage entier en pixels physiques.
+// R37 : le canvas couvre tout l'écran (encoche et barre d'accueil comprises), à la résolution exacte de
+// l'écran (un pixel de canvas = un pixel physique : le navigateur ne rééchantillonne rien). La fenêtre de
+// jeu (GAME, mise à jour en place) est l'écran divisé par le facteur entier `scale`, arrondie au pixel
+// de jeu supérieur et centrée (décalage ≤ 0 : rien de noir autour). L'interface reste dans la zone sûre.
 function layout(canvas, ui, renderer) {
-  const safe = canvas.parentElement;
   const dpr = window.devicePixelRatio || 1;
-  const cw = safe.clientWidth, ch = safe.clientHeight;
+  const cw = canvas.clientWidth, ch = canvas.clientHeight;
   const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
   renderer.setPixelRatio(1);
   renderer.setSize(bw, bh, false);
-  Object.assign(canvas.style, { width: `${cw}px`, height: `${ch}px`, left: '0px', top: '0px' });
-  const scale = integerScale(cw, ch, dpr, GAME);
-  const pw = GAME.w * scale, ph = GAME.h * scale;
+  const { scale, w, h } = gameViewport(bw, bh);
+  GAME.w = w; GAME.h = h;
+  const pw = w * scale, ph = h * scale;
   const ox = Math.floor((bw - pw) / 2), oy = Math.floor((bh - ph) / 2);   // haut-gauche, pixels physiques
-  const uiTop = (oy + ph * UI_TOP / GAME.h) / dpr;
-  Object.assign(ui.style, {
-    left: `${ox / dpr}px`, top: `${uiTop}px`, width: `${pw / dpr}px`, height: `${(oy + ph) / dpr - uiTop}px`,
-  });
+  const safe = ui.parentElement;
+  const top = Math.round(safe.clientHeight * UI_TOP);
+  Object.assign(ui.style, { left: '0px', top: `${top}px`, width: `${safe.clientWidth}px`, height: `${safe.clientHeight - top}px` });
   return { scale, dpr, ox, oy, pw, ph, bw, bh };
 }
 
@@ -315,6 +331,9 @@ async function main() {
   if (!renderer.capabilities.isWebGL2) throw new Error('WebGL 2 indisponible sur cet appareil');
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // couleurs de la palette telles quelles
   renderer.setClearColor(0x000000, 1);
+  // Test (`#fond=test`) : fond magenta au lieu du noir, pour vérifier qu'aucune bande hors de la fenêtre
+  // de jeu ne reste à l'écran (R37).
+  if (/(?:^#|&)fond=test/.test(location.hash)) renderer.setClearColor(0xff00ff, 1);
 
   const { decor, corps, calques } = await loadAssets();
 
@@ -443,6 +462,11 @@ async function main() {
   };
   const relayout = () => {
     view = layout(canvas, ui, renderer);
+    // La fenêtre de jeu suit l'écran : image de jeu, caméra et post-traitement à la nouvelle taille.
+    gameTarget.setSize(GAME.w, GAME.h);
+    camera.right = GAME.w; camera.bottom = -GAME.h;
+    camera.updateProjectionMatrix();
+    post.material.uniforms.size.value.set(GAME.w, GAME.h);
     showDebug();
     return view;
   };
@@ -459,7 +483,7 @@ async function main() {
     Object.assign(stickEl.style, { display: 'block', left: `${stick.x0}px`, top: `${stick.y0}px` });
     knob.style.transform = `translate(${Math.cos(a) * m}px, ${Math.sin(a) * m}px)`;
   };
-  const safe = canvas.parentElement;
+  const safe = ui.parentElement;
   safe.addEventListener('pointerdown', e => {
     if (stick.id !== null || e.target.closest('button')) return;
     const r = safe.getBoundingClientRect();
@@ -518,7 +542,7 @@ async function main() {
     const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
     const glows = post.material.uniforms.glows.value;
     flames.forEach((f, i) => {
-      lights[i].set(f.x, f.y + 14 * DK, 92 * DK * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
+      lights[i].set(f.x, f.ground !== undefined ? f.ground - 6 * DK : f.y + 14 * DK, 92 * DK * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
       colors[i].copy(TORCH);
       glows[i].set(f.x - cam.px, f.y - cam.py, (16 + 3 * flicker[i]) * DK, 0.9 * flicker[i]);   // écran
     });
@@ -555,6 +579,17 @@ async function main() {
       const list = group === 'inside' ? [...room.groups.inside, heroItem] : room.groups[group];
       for (const it of drawOrder(list)) it.sprite.mesh.renderOrder = order++;
     }
+    // Décor dessiné après le héros (donc devant lui) dont l'image recouvre sa silhouette : translucide.
+    const feet = tileCenter(player.gx, player.gy);
+    const box = { x0: feet.x - HERO_BOX.half, x1: feet.x + HERO_BOX.half, y0: feet.y - HERO_BOX.h, y1: feet.y };
+    for (const group of ['back', 'inside', 'front']) {
+      for (const it of room.groups[group]) {
+        const s = it.sprite;
+        const covers = s.mesh.renderOrder > heroSprite.mesh.renderOrder
+          && s.x < box.x1 && s.x + s.w > box.x0 && s.y < box.y1 && s.y + s.h > box.y0;
+        s.opacity = covers ? SEE_THROUGH : 1;
+      }
+    }
     renderer.setRenderTarget(gameTarget);
     renderer.clear();
     renderer.render(scene, camera);
@@ -582,11 +617,30 @@ async function main() {
   window.__essai = {
     get view() { return view; },
     hero, player, game: GAME, origin: ORIGIN, heroRadius: HERO_RADIUS,
-    tileCenter,
+    tileCenter, tile: TILE,
     get camera() { return { x: cam.px, y: cam.py }; },
     /** Position du héros à l'écran (pixels de jeu de la fenêtre). */
     heroOnScreen() { const h = heroScreen(); return { x: h.x - cam.px, y: h.y - cam.py }; },
     get stickVisible() { return stickEl.style.display === 'block'; },
+    /** Pièces de décor posées (nom, coin haut-gauche en pixels du monde, miroir), par groupe. */
+    get placed() {
+      return Object.fromEntries(Object.entries(room.groups).map(([g, list]) =>
+        [g, list.map(it => ({ name: it.name, gx: it.gx, gy: it.gy, x: it.sprite.x, y: it.sprite.y, flip: it.flip }))]));
+    },
+    /** Décor dessiné devant le héros qui recouvre sa silhouette (groupe, case, opacité) ; les murs du
+     *  fond n'y figurent jamais (ils sont dessinés avant lui). */
+    get occluders() {
+      const out = [];
+      for (const group of ['back', 'inside', 'front']) {
+        for (const it of room.groups[group]) {
+          if (it.sprite.mesh.renderOrder > heroSprite.mesh.renderOrder && it.sprite.opacity < 1) {
+            out.push({ group, gx: it.gx, gy: it.gy, opacity: it.sprite.opacity });
+          }
+        }
+      }
+      return out;
+    },
+
     /** Porte `names` ; résout une fois la tenue affichée. */
     setWorn(names) { worn = names; return applyWorn(); },
     /** Mémoire GPU des textures : octets, plus grand côté, calques du héros chargés. */

@@ -30,7 +30,7 @@ MIN_BANNER_PX = 30   # amas rouges plus petits : reflets rougeâtres de la pierr
 DECOR_MARGIN, DECOR_ROD = 2, 5
 # Une torche : sa flamme, plus le support dessous (multiple de la hauteur de la flamme).
 TORCH_DROP = 4.0
-TORCH_SIDE = 3   # support plus large que la flamme
+TORCH_SIDE = 6   # support plus large que la flamme
 # Partie d'un amas couleur flamme gardée autour du point de flamme (x, y) : la pierre éclairée qui le
 # prolonge n'est pas la torche.
 FLAME_REACH = (6, 12)
