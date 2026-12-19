@@ -1,0 +1,74 @@
+"""Murs allongés par répétition d'assises (pixel/wall_stretch.py, ruling R35)."""
+import numpy as np
+import pytest
+
+from pixel import wall_stretch
+from pixel.wall_stretch import BANNER_COLORS
+
+STONE, MORTAR, TOP = (0x71, 0x3D, 0x25), (0x2E, 0x1A, 0x19), (0x9B, 0x60, 0x3C)
+RED = BANNER_COLORS[3]
+
+
+def _face(h=60, w=40, banner=True):
+    """Face déjà redressée (shift nul) : chaperon de 6 rangées, assises de 6 rangées séparées par un
+    joint de mortier, bannière rouge accrochée sous le chaperon (rangées 8 à 30, colonnes 24 à 32)."""
+    img = np.zeros((h, w, 4), dtype=np.uint8)
+    img[..., 3] = 255
+    img[..., :3] = STONE
+    img[::6, :, :3] = MORTAR
+    for r in range(h):                       # joints verticaux décalés d'une assise à l'autre
+        img[r, (r // 6 % 2) * 5::10, :3] = MORTAR
+    img[:6, :, :3] = TOP
+    if banner:
+        img[8:30, 24:32, :3] = RED
+    return img
+
+
+def test_face_reaches_the_target_height_with_whole_courses():
+    img = _face(banner=False)
+    out, _, info = wall_stretch.stretch(img, np.zeros(40, int), 132, (0, 40))
+    assert out.shape[0] == 132
+    assert (out[:6, :, :3] == TOP).all(), "le chaperon reste en haut"
+    assert (out[-10:] == img[-10:]).all(), "la base garde ses pixels"
+    # Coutures sur des joints de mortier : chaque assise insérée fait toujours 5 rangées de pierre.
+    col = (out[:, 2, :3] == MORTAR).all(-1)
+    runs = np.diff(np.nonzero(col)[0])
+    assert set(runs[1:-1]) <= {6}, runs
+
+
+def test_banner_is_neither_repeated_nor_stretched_and_stays_under_the_coping():
+    img = _face()
+    out, _, info = wall_stretch.stretch(img, np.zeros(40, int), 132, (0, 40))
+    red = (out[..., :3] == RED).all(-1)
+    assert red.sum() == 22 * 8, "bannière recopiée ou coupée"
+    rows = np.nonzero(red.any(axis=1))[0]
+    assert (rows.min(), rows.max()) == (8, 29), "bannière toujours accrochée sous le chaperon"
+    assert len(info["boxes"]) == 1
+
+
+def test_baked_flame_moves_with_its_decoration():
+    img = _face(banner=False)
+    img[10:14, 6:9, :3] = (0xFA, 0xF4, 0xDE)          # flamme (cœur clair) sous le chaperon
+    img[14:24, 7, :3] = (0x15, 0x14, 0x1F)            # support
+    out, moved, _ = wall_stretch.stretch(img, np.zeros(40, int), 132, (0, 40), flames=[[7, 11]],
+                                         points=[[20, 60]])
+    x, y = moved[0]
+    assert tuple(out[y, x, :3]) == (0xFA, 0xF4, 0xDE)
+    assert moved[1] == [20, 132], "l'ancre au sol suit la base"
+    assert not ((out[30:, 7, :3] == (0x15, 0x14, 0x1F)).all(-1)).any(), "support recopié dans les assises"
+
+
+def test_top_becomes_parallel_to_the_base():
+    """Un dessus dessiné en pente (4 rangées sur 40 colonnes) devient parallèle à la base : chaque
+    colonne reçoit ce qu'il faut pour atteindre la hauteur visée (pas de dent de scie bout à bout)."""
+    img = _face(banner=False)
+    for x in range(40):
+        img[:x // 10, x, 3] = 0
+    out, _, _ = wall_stretch.stretch(img, np.zeros(40, int), 132, (0, 40))
+    top = np.argmax(out[..., 3] > 0, axis=0)
+    assert top.max() - top.min() <= 2   # ±1 px autour de la droite ajustée (sans correction : 4)
+
+
+def test_undecorated_face_too_low_for_a_band_is_refused():
+    with pytest.raises(ValueError):
+        wall_stretch.stretch(_face(h=12, banner=False), np.zeros(40, int), 80, (0, 40))

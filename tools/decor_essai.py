@@ -36,36 +36,49 @@ from PIL import Image
 
 from pixel.decor_clean import BACKGROUND, BACKGROUND_DISTANCE
 from pixel.decor_clean import main as clean_main
+from pixel import wall_stretch
 from pixel.palette import srgb_to_oklab
 
 ROOT = Path(__file__).resolve().parent.parent
 INCOMING = ROOT / "incoming" / "decor"
 OUT = ROOT / "assets" / "decor"
 FLOOR = "sol_dalles_a"
-TILE_W = 216   # R33 : 144 × 1,5 (la cellule source suit : CELL ÷ 1,5)
-# Facteurs par pièce (> 1 réduit) par rapport à l'échelle du sol (avant mise à hauteur des murs).
+# R35 : échelles découplées. Sol et objets : case de TILE_W × TILE_W/2 (la cellule source suit la
+# largeur du sol). Murs : exactement une case de long, hauts de WALL_HEIGHT (≈ 2,2 × le héros de
+# HERO_PX, du pied de la face au sommet du chaperon), allongés par répétition d'assises (wall_stretch).
+TILE_W = 160
+HERO_PX = 112
+WALL_HEIGHT = round(2.2 * HERO_PX)
+# Facteurs par pièce (> 1 réduit) par rapport à l'échelle du sol (objets seulement ; les murs sont mis
+# à la longueur d'une case).
 SCALES = {"banniere_rouge": 1.5}
 FLAMES = ("mur_arriere_droit", "mur_arriere_droit_b", "torche_murale")
 # Pièces posées sur l'arête arrière droite de leur case (mirrorées : arrière gauche), face vers le bas
 # à gauche ; le bas droit de leur face tombe sur le coin droit de la case.
 BACK_WALLS = ("mur_arriere_droit", "mur_arriere_droit_b", "mur_arriere_droit_c", "arche_grille", "torche_murale")
-# Murs droits et coin mis à la même hauteur de face (la torche murale n'est pas un mur).
+# Murs droits : une case de long, hauteur WALL_HEIGHT, bouts gauches coupés (raccord sans couture).
 STRAIGHT_WALLS = ("mur_arriere_droit", "mur_arriere_droit_b", "mur_arriere_droit_c", "arche_grille")
 CORNER = "mur_arriere_coin"
 # Part de la largeur du coin gardée autour de sa colonne centrale (voir `crop_corner`).
 CORNER_KEEP = 0.3
 WALL_REFERENCE = "mur_arriere_droit_c"
 # Mur en ruine : même orientation, posé sur l'arête avant gauche (mirroré : avant droite), bas droit de
-# la face sur le coin bas de la case. Dessus déchiqueté : pas de mise à hauteur.
+# la face sur le coin bas de la case. Une case de long ; reste bas (ne cache pas le héros).
 FRONT_WALLS = ("mur_avant_ruine",)
 # Objets posés au milieu de la case : bas de l'image à cette fraction de la demi-hauteur de case
 # sous le centre.
 PROPS = {"coffre": 0.6, "tonneau": 0.45, "pilier": 0.45, "squelette_sol": 0.7, "banniere_rouge": 0.0}
-# Pente isométrique d'une base de mur (1 pour 2) ; une base dessinée plus ou moins pentue (l'arche :
-# 0,33) est redressée par décalage vertical des colonnes, au-delà de cette tolérance.
-ISO_SLOPE, SLOPE_TOLERANCE = 0.5, 0.04
+# Empreinte au sol des objets qui bloquent le passage : demi-côté (cases) du carré de grille couvert,
+# tiré de la largeur de l'image (`footprint` dans l'index, lu par la collision de la page).
+BLOCKING_PROPS = ("coffre", "tonneau", "pilier")
+# Pente isométrique d'une base de mur (1 pour 2) ; une base dessinée autrement est redressée par
+# décalage vertical des colonnes (pixels entiers).
+ISO_SLOPE = 0.5
 # Partie de la face (fractions de sa longueur) où se mesurent ligne de base et hauteur : loin des chants.
 FACE_SPAN = (0.2, 0.8)
+# Longueur de face gardée en plus d'une case à la mise à l'échelle, coupée ensuite côté gauche : le bout
+# gauche dessiné (chaperon en débord, pilastre) ferait une couture à chaque raccord.
+START_CUT = 1 / 6
 
 
 def _source_width(path: Path) -> int:
@@ -113,10 +126,10 @@ def shear_to_iso(path: Path, entry: dict) -> bool:
     with Image.open(path) as im:
         rgba = np.array(im.convert("RGBA"))
     face = wall_face(rgba[..., 3] > 0)
-    if abs(face["slope"] - ISO_SLOPE) <= SLOPE_TOLERANCE:
-        return False
     end = face["end"]
     shift = [round((face["slope"] - ISO_SLOPE) * (end - x)) if x < end else 0 for x in range(rgba.shape[1])]
+    if not any(shift):
+        return False
     up, down = max(0, -min(shift)), max(0, max(shift))
     out = np.zeros((rgba.shape[0] + up + down, rgba.shape[1], 4), dtype=np.uint8)
     for x, dy in enumerate(shift):
@@ -135,7 +148,7 @@ def shear_to_iso(path: Path, entry: dict) -> bool:
 def crop_corner(path: Path, entry: dict) -> None:
     """Ne garde du coin que sa colonne centrale (CORNER_KEEP de sa largeur) : les murs droits posés
     sur les deux arêtes de la case du coin font les ailes, et les pilastres plus hauts du bout des ailes
-    ne font plus de marche au raccord (R30). `width` et `anchor_x` sont mis à jour."""
+    ne font plus de marche au raccord (R30). `width`, `height` et l'ancre (bas de la colonne du milieu) sont mis à jour."""
     with Image.open(path) as im:
         rgba = np.array(im.convert("RGBA"))
     mid, half = rgba.shape[1] // 2, round(rgba.shape[1] * CORNER_KEEP / 2)
@@ -144,8 +157,9 @@ def crop_corner(path: Path, entry: dict) -> None:
     rows = np.nonzero(out[..., 3].any(axis=1))[0]
     out = out[rows.min():rows.max() + 1]
     Image.fromarray(out).save(path)
-    entry["anchor_x"] -= x0
-    entry["anchor_y"] -= int(rows.min())
+    # Ancre : bas de la colonne du milieu (le coin intérieur), dans l'image gardée.
+    entry["anchor_x"] = out.shape[1] // 2
+    entry["anchor_y"] = int(np.nonzero(out[:, out.shape[1] // 2, 3])[0].max() + 1)
     entry["width"], entry["height"] = out.shape[1], out.shape[0]
 
 
@@ -188,41 +202,130 @@ def _alpha(path: Path) -> np.ndarray:
         return np.array(im)[..., 3] > 0
 
 
-def wall_scales(folder: Path, names) -> dict:
-    """Facteurs (> 1 réduit) qui mettent chaque mur droit et le coin à la hauteur de face de
-    WALL_REFERENCE (ou du premier mur présent)."""
-    heights = {}
-    for name in names:
+def wall_shift(alpha: np.ndarray) -> np.ndarray:
+    """Décalage par colonne qui rend horizontales les assises d'un mur d'arête arrière droite (base à
+    pente ISO_SLOPE descendant vers la droite jusqu'au bas droit de la face, chant au-delà)."""
+    end = wall_face(alpha)["end"]
+    x = np.arange(alpha.shape[1])
+    return np.where(x < end, (end - x) // 2, 0)
+
+
+def corner_shift(alpha: np.ndarray) -> np.ndarray:
+    """Idem pour le coin : ses deux ailes descendent de part et d'autre de la colonne du milieu."""
+    x = np.arange(alpha.shape[1])
+    return -(np.abs(x - alpha.shape[1] // 2) // 2)
+
+
+def _stretch_file(path: Path, entry: dict, shift: np.ndarray, target: float, cols: tuple) -> dict:
+    with Image.open(path) as im:
+        rgba = np.array(im.convert("RGBA"))
+    lights = entry.get("lights", [])
+    out, moved, info = wall_stretch.stretch(rgba, shift, target, cols, flames=lights,
+                                            points=[[entry["anchor_x"], entry["anchor_y"]]])
+    Image.fromarray(out).save(path)
+    if lights:
+        entry["lights"] = [[int(x), int(y)] for x, y in moved[:len(lights)]]
+    entry["anchor_y"] = int(moved[-1][1])
+    entry["width"], entry["height"] = out.shape[1], out.shape[0]
+    return info
+
+
+def stretch_wall(path: Path, entry: dict, target: float) -> dict:
+    """Mur droit (ou arche) allongé jusqu'à `target` px de face (R35)."""
+    alpha = _alpha(path)
+    face = wall_face(alpha)
+    start = int(np.argmax(alpha.any(axis=0)))
+    cols = (round(start + (face["end"] - start) * 0.1), face["end"] - 1)
+    return _stretch_file(path, entry, wall_shift(alpha), target, cols)
+
+
+def face_height(alpha: np.ndarray, shift: np.ndarray, cols: tuple) -> float:
+    """Hauteur médiane (pied → sommet) de la face redressée sur les colonnes `cols`."""
+    face, _ = wall_stretch.unshear(alpha[..., None].astype(np.uint8), shift)
+    a = face[..., 0] > 0
+    xs = [x for x in range(*cols) if a[:, x].any()]
+    return float(np.median([a.shape[0] - np.argmax(a[::-1, x]) - np.argmax(a[:, x]) for x in xs]))
+
+
+def crop_start(path: Path, entry: dict, tile_w: int) -> None:
+    """Ne garde que la dernière demi-largeur de case de la face (et le chant à droite) : les tronçons
+    posés bout à bout se touchent exactement, sans montrer le bout gauche dessiné de chacun."""
+    with Image.open(path) as im:
+        rgba = np.array(im.convert("RGBA"))
+    x0 = max(0, wall_face(rgba[..., 3] > 0)["end"] - tile_w // 2)
+    out = rgba[:, x0:]
+    rows = np.nonzero(out[..., 3].any(axis=1))[0]
+    out = out[rows.min():rows.max() + 1]
+    Image.fromarray(out).save(path)
+    entry["anchor_x"] -= x0
+    entry["anchor_y"] -= int(rows.min())
+    if "lights" in entry:
+        entry["lights"] = [[x - x0, y - int(rows.min())] for x, y in entry["lights"] if x >= x0]
+    entry["width"], entry["height"] = out.shape[1], out.shape[0]
+
+
+def wall_scales(folder: Path, tile_w: int) -> dict:
+    """Facteurs (> 1 réduit) : chaque mur droit, l'arche et la ruine font une case de long (face de
+    tile_w/2 px de large, plus START_CUT pour les murs droits, coupé ensuite) ; le coin garde la
+    hauteur d'aile du mur de référence."""
+    scales, heights = {}, {}
+    for name in (*STRAIGHT_WALLS, *FRONT_WALLS):
         path = folder / f"{name}.png"
         if path.exists():
             alpha = _alpha(path)
-            heights[name] = (corner_wing(alpha) if name == CORNER else wall_face(alpha))["height"]
-    if not heights:
-        return {}
-    reference = heights.get(WALL_REFERENCE, next(iter(heights.values())))
-    return {name: h / reference for name, h in heights.items()}
+            face = wall_face(alpha)
+            length = face["end"] - int(np.argmax(alpha.any(axis=0)))
+            wanted = tile_w / 2 * (1 + START_CUT if name in STRAIGHT_WALLS else 1)
+            scales[name] = length / wanted
+            heights[name] = face["height"]
+    reference = WALL_REFERENCE if WALL_REFERENCE in heights else next((n for n in STRAIGHT_WALLS if n in heights), None)
+    if (folder / f"{CORNER}.png").exists() and reference:
+        wing = corner_wing(_alpha(folder / f"{CORNER}.png"))["height"]
+        scales[CORNER] = scales[reference] * wing / heights[reference]
+    return scales
 
 
-def build(incoming: Path, out: Path, tile_w: int = TILE_W, flames=FLAMES) -> dict:
-    """Nettoie `incoming/*.png` dans `out` (case de `tile_w` px), murs mis à hauteur, `place` calculé ;
-    renvoie l'index écrit."""
+def footprint(width: int, tile_w: int) -> float:
+    """Demi-côté (cases) du carré de grille dont le losange a la largeur de l'image."""
+    return round(min(0.5, max(0.15, width / (2 * tile_w))), 3)
+
+
+def build(incoming: Path, out: Path, tile_w: int = TILE_W, flames=FLAMES, wall_height: float = WALL_HEIGHT) -> dict:
+    """Nettoie `incoming/*.png` dans `out` (case de `tile_w` px), murs à la longueur d'une case et à
+    `wall_height` px de haut, `place` calculé ; renvoie l'index écrit."""
     images = sorted(Path(incoming).glob("*.png"))
     cell = _source_width(Path(incoming) / f"{FLOOR}.png") / tile_w
-    print(f"— case {tile_w} px, cellule {cell:.3f} px source")
+    print(f"— case {tile_w} px, cellule {cell:.3f} px source, murs de {wall_height} px")
     with tempfile.TemporaryDirectory(prefix="decor_mesure_") as tmp:
         _clean(images, Path(tmp), cell, SCALES)
-        walls = wall_scales(Path(tmp), (*STRAIGHT_WALLS, CORNER))
+        walls = wall_scales(Path(tmp), tile_w)
     for name, f in walls.items():
-        print(f"{name} : hauteur de face ramenée à celle de {WALL_REFERENCE} (facteur {f:.3f})")
-    scales = {**SCALES, **{n: SCALES.get(n, 1.0) * f for n, f in walls.items()}}
+        print(f"{name} : facteur {f:.3f} (une case de long)")
+    scales = {**SCALES, **walls}
     index = _clean(images, Path(out), cell, scales, [n for n in flames if (Path(incoming) / f"{n}.png").exists()])
     for name in STRAIGHT_WALLS:
         if name in index:
             shear_to_iso(Path(out) / f"{name}.png", index[name])
+    reference = WALL_REFERENCE if WALL_REFERENCE in index else next((n for n in STRAIGHT_WALLS if n in index), None)
+    insert = wall_height - wall_face(_alpha(Path(out) / f"{reference}.png"))["height"] if reference else 0
+    for name in STRAIGHT_WALLS:
+        if name in index:
+            info = stretch_wall(Path(out) / f"{name}.png", index[name], wall_height)
+            print(f"{name} : face allongée de {info['inserted']:.0f} px (bande {info.get('band')}, "
+                  f"{len(info.get('boxes', []))} décoration(s) détachée(s))")
+            crop_start(Path(out) / f"{name}.png", index[name], tile_w)
     if CORNER in index:
-        crop_corner(Path(out) / f"{CORNER}.png", index[CORNER])
+        path = Path(out) / f"{CORNER}.png"
+        crop_corner(path, index[CORNER])
+        alpha = _alpha(path)
+        shift = corner_shift(alpha)
+        cols = (0, alpha.shape[1])
+        # Même nombre de rangées que les murs : le pilier d'angle garde son surplomb dessiné.
+        _stretch_file(path, index[CORNER], shift, face_height(alpha, shift, cols) + insert, cols)
     for name, entry in index.items():
         entry["place"] = placement(name, entry, _alpha(Path(out) / f"{name}.png"), tile_w)
+        if name in BLOCKING_PROPS:
+            entry["footprint"] = footprint(entry["width"], tile_w)
     if index[FLOOR]["width"] != tile_w:
         print(f"attention : {FLOOR} fait {index[FLOOR]['width']} px de large au lieu de {tile_w}")
     (Path(out) / "index.json").write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")

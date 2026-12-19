@@ -25,20 +25,29 @@ def _floor(path):
     im.save(path)
 
 
-def _wall(path, height, thickness=4, run=TILE / 2 + 3, slope=0.5):
+def _wall(path, height, thickness=4, run=TILE / 2 + 3, slope=0.5, top_slope=None, cap=0):
     """Tronçon de mur d'arête arrière droite : face (base qui descend de `slope` par pixel vers la
     droite, 1 pour 2 en isométrie juste, `run` px de long), dessus et chant droit d'épaisseur
-    `thickness`, hauteur de face `height`."""
+    `thickness`, hauteur de face `height` à gauche ; dessus de pente `top_slope` (par défaut celle de la
+    base : un dessus moins pentu fait une dent de scie bout à bout) ; `cap` : bout gauche dessiné
+    (pilastre plus clair et plus haut, comme les tronçons ChatGPT)."""
     t = thickness
-    im = Image.new("RGB", (int((run + t + 4) * CELL), int((height + t / 2 + run * slope + 4) * CELL)), MAGENTA)
+    top_slope = slope if top_slope is None else top_slope
+    im = Image.new("RGB", (int((run + t + 4) * CELL), int((height + t / 2 + run * slope + 4 + cap) * CELL)), MAGENTA)
     d = ImageDraw.Draw(im)
     pal = [tuple(int(v) for v in c) for c in load_palette()]
     back = lambda p: (p[0] + t, p[1] - t / 2)    # noqa: E731 - vers l'arrière (haut droite)
-    tl, tr = (2, 2 + t / 2), (2 + run, 2 + t / 2 + run * slope)
-    bl, br = (tl[0], tl[1] + height), (tr[0], tr[1] + height)
+    y0 = 2 + cap
+    tl, tr = (2, y0 + t / 2), (2 + run, y0 + t / 2 + run * top_slope)
+    bl, br = (tl[0], y0 + t / 2 + height), (tr[0], y0 + t / 2 + height + run * slope)
     _poly(d, [tl, tr, back(tr), back(tl)], pal[20])           # dessus
     _poly(d, [tr, back(tr), back(br), br], pal[8])            # chant droit
     _poly(d, [tl, tr, br, bl], pal[16])                       # face
+    for k in range(1, int(height + run * slope) // 5):        # joints de mortier (assises)
+        d.line([(tl[0] * CELL, (tl[1] + 5 * k) * CELL), (tr[0] * CELL, (tl[1] + 5 * k + run * slope) * CELL)],
+               fill=pal[4], width=CELL)
+    if cap:
+        _poly(d, [(2, 2), (2 + cap, 2 + cap / 2), (2 + cap, bl[1] + cap / 2), (2, bl[1])], pal[25])
     im.save(path)
 
 
@@ -59,63 +68,98 @@ def _corner(path, height=20, run=TILE / 2 - 4, pilaster=12):
     im.save(path)
 
 
+WALL_H = 60       # hauteur de mur visée (pixels de jeu) pour la case de test
+
+
 @pytest.fixture
 def walls_built(tmp_path):
     incoming, out = tmp_path / "incoming", tmp_path / "out"
     incoming.mkdir()
     _floor(incoming / "sol_dalles_a.png")
-    _wall(incoming / "mur_arriere_droit_c.png", height=20)
-    _wall(incoming / "mur_arriere_droit.png", height=26)      # tronçon généré plus haut
-    _wall(incoming / "arche_grille.png", height=20, run=TILE * 0.75, slope=0.33)   # base trop peu pentue
-    _corner(incoming / "mur_arriere_coin.png")
-    index = decor_essai.build(incoming, out, tile_w=TILE, flames=())
+    _wall(incoming / "mur_arriere_droit_c.png", height=24, top_slope=0.35, cap=3)   # dessus trop peu pentu
+    _wall(incoming / "mur_arriere_droit.png", height=30, run=TILE / 2 + 9)        # plus haut, plus long
+    _wall(incoming / "arche_grille.png", height=24, run=TILE * 0.75, slope=0.33)   # base trop peu pentue
+    _wall(incoming / "mur_avant_ruine.png", height=12, run=TILE * 0.6)
+    _corner(incoming / "mur_arriere_coin.png", height=24)
+    index = decor_essai.build(incoming, out, tile_w=TILE, flames=(), wall_height=WALL_H)
     return index, out
 
 
 def _compose(index, out, names):
     """Pose les pièces `names` [(nom, i)] sur l'arête arrière droite des cases (i, 0), dans cet ordre,
-    comme la page (ancre au centre de la case + place). Renvoie (alpha, x et y du coin haut de la case
+    comme la page (ancre au centre de la case + place). Renvoie (RGBA, x et y du coin haut de la case
     0)."""
-    canvas = np.zeros((200, 300), dtype=bool)
-    ox, oy = 60, 80
+    canvas = np.zeros((300, 300, 4), dtype=np.uint8)
+    ox, oy = 60, 160
     for name, i in names:
         e = index[name]
         with Image.open(out / f"{name}.png") as im:
-            a = np.array(im)[..., 3] > 0
+            a = np.array(im.convert("RGBA"))
         cx, cy = ox + i * TILE // 2, oy + i * TILE // 4
         x0, y0 = cx + e["place"][0] - e["anchor_x"], cy + e["place"][1] - e["anchor_y"]
-        canvas[y0:y0 + a.shape[0], x0:x0 + a.shape[1]] |= a
+        sub = canvas[y0:y0 + a.shape[0], x0:x0 + a.shape[1]]
+        sub[a[..., 3] > 0] = a[a[..., 3] > 0]
     return canvas, ox, oy - TILE // 4
 
 
+ROW = [("mur_arriere_droit_c", 0), ("mur_arriere_coin", 0), ("mur_arriere_droit", 1), ("arche_grille", 2),
+       ("mur_arriere_droit_c", 3), ("mur_arriere_droit_c", 4)]
+
+
 def test_wall_segments_join_without_steps_or_gaps(walls_built):
+    """R36 : dessus des tronçons sur une même droite 2:1 (ni marche ni dent de scie au raccord), base
+    sur l'arête de la case."""
     index, out = walls_built
-    # Comme la page : mur droit sur la case du coin, le coin par-dessus, puis les murs suivants.
-    canvas, x_top, y_top = _compose(index, out, [
-        ("mur_arriere_droit_c", 0), ("mur_arriere_coin", 0), ("mur_arriere_droit", 1), ("arche_grille", 2),
-        ("mur_arriere_droit_c", 3)])
-    xs = np.arange(x_top + 4, x_top + 4 * TILE // 2 - 4)
-    edge = y_top + (xs - x_top) / 2                         # arête arrière droite des cases (0..3, 0)
-    top = np.array([np.argmax(canvas[:, x]) for x in xs])
-    bottom = np.array([canvas.shape[0] - np.argmax(canvas[::-1, x]) for x in xs])
+    canvas, x_top, y_top = _compose(index, out, ROW)
+    alpha = canvas[..., 3] > 0
+    xs = np.arange(x_top + TILE // 4, x_top + 5 * TILE // 2 - 4)
+    edge = y_top + (xs - x_top) / 2                         # arête arrière droite des cases (0..4, 0)
+    top = np.array([np.argmax(alpha[:, x]) for x in xs])
+    bottom = np.array([alpha.shape[0] - np.argmax(alpha[::-1, x]) for x in xs])
     rise = top - edge
-    # Dessus sur une même droite 2:1 à 2 px près (escalier de pixels compris) : pas de marche.
-    assert rise.max() - rise.min() <= 2.0, "marche sur le dessus des murs au raccord"
-    assert (bottom >= edge).all(), "fente entre le sol et la base des murs"
+    # Aux raccords (tous les TILE/2 px), le dessus continue : escalier de pixels 2:1 compris, 1 px de
+    # saut au plus ; et sur toute la longueur il reste parallèle à l'arête (pas de dent de scie).
+    for j in range(1, 5):
+        i = int(np.searchsorted(xs, x_top + j * TILE // 2))
+        jump = rise[i + 1] - rise[i - 2]
+        assert abs(jump) <= 1.5, f"marche de {jump} px au raccord {j}"
+    assert rise.max() - rise.min() <= 3, f"dessus pas parallèle à l'arête ({rise.min()}..{rise.max()})"
+    assert (bottom >= edge - 0.5).all(), "fente entre le sol et la base des murs"   # escalier 2:1 : ½ px
     assert np.abs(bottom - edge).max() <= 3
 
 
-def test_walls_are_scaled_to_the_reference_height(walls_built):
+def test_drawn_wall_ends_do_not_show_at_joins(walls_built):
+    """R36 : le bout gauche dessiné d'un tronçon (pilastre) ne fait pas de couture à chaque raccord."""
     index, out = walls_built
-    heights = {n: decor_essai.wall_face(np.array(Image.open(out / f"{n}.png"))[..., 3] > 0)["height"]
-               for n in ("mur_arriere_droit_c", "mur_arriere_droit")}
-    assert heights["mur_arriere_droit"] == pytest.approx(heights["mur_arriere_droit_c"], abs=1.0)
+    canvas, *_ = _compose(index, out, ROW)
+    cap = tuple(int(v) for v in load_palette()[25])
+    assert not (canvas[..., :3] == cap).all(-1).any()
+
+
+def test_walls_are_one_tile_long_and_wall_height_tall(walls_built):
+    """R35 : chaque mur droit (arche comprise) fait une case de long et WALL_H de haut ; la ruine reste
+    basse."""
+    index, out = walls_built
+    for name in ("mur_arriere_droit_c", "mur_arriere_droit", "arche_grille"):
+        alpha = np.array(Image.open(out / f"{name}.png"))[..., 3] > 0
+        face = decor_essai.wall_face(alpha)
+        assert face["end"] - int(np.argmax(alpha.any(axis=0))) == TILE // 2, name
+        assert face["height"] == pytest.approx(WALL_H, abs=1.5), name
+    ruin = decor_essai.wall_face(np.array(Image.open(out / "mur_avant_ruine.png"))[..., 3] > 0)
+    assert ruin["height"] < WALL_H / 2
 
 
 def test_wall_drawn_with_a_shallow_base_is_sheared_to_the_iso_slope(walls_built):
     index, out = walls_built
     face = decor_essai.wall_face(np.array(Image.open(out / "arche_grille.png"))[..., 3] > 0)
     assert face["slope"] == pytest.approx(0.5, abs=0.04)
+
+
+def test_blocking_props_have_a_footprint_from_their_width():
+    """R36 : la collision d'un objet suit sa largeur (pas toute la case)."""
+    assert decor_essai.footprint(80, 160) == 0.25
+    assert decor_essai.footprint(400, 160) == 0.5
+    assert decor_essai.footprint(10, 160) == 0.15
 
 
 def test_shear_moves_baked_flames_with_their_column(tmp_path):

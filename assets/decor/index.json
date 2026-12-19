@@ -1,202 +1,205 @@
 {
   "arche_grille": {
-    "width": 191,
-    "height": 206,
-    "anchor_x": 161,
-    "anchor_y": 206,
-    "pixel_size": 5.435,
-    "scale": 1.0219,
-    "cell": 5.4352,
+    "width": 100,
+    "height": 287,
+    "anchor_x": 81,
+    "anchor_y": 287,
+    "pixel_size": 7.338,
+    "scale": 1.2857,
+    "cell": 7.3375,
     "place": [
-      110,
-      7
+      81,
+      5
     ]
   },
   "banniere_rouge": {
-    "width": 81,
-    "height": 147,
-    "anchor_x": 38,
-    "anchor_y": 147,
-    "pixel_size": 5.435,
+    "width": 60,
+    "height": 109,
+    "anchor_x": 28,
+    "anchor_y": 109,
+    "pixel_size": 7.338,
     "scale": 1.5,
-    "cell": 5.4352,
+    "cell": 7.3375,
     "place": [
       0,
       0
     ]
   },
   "coffre": {
-    "width": 161,
-    "height": 153,
-    "anchor_x": 103,
-    "anchor_y": 153,
-    "pixel_size": 5.435,
+    "width": 120,
+    "height": 113,
+    "anchor_x": 77,
+    "anchor_y": 113,
+    "pixel_size": 7.338,
     "scale": 1.0,
-    "cell": 5.4352,
+    "cell": 7.3375,
     "place": [
       0,
-      32
-    ]
+      24
+    ],
+    "footprint": 0.375
   },
   "mur_arriere_coin": {
-    "width": 64,
-    "height": 159,
-    "anchor_x": 30,
-    "anchor_y": 181,
-    "pixel_size": 5.435,
-    "scale": 0.9124,
-    "cell": 5.4352,
+    "width": 52,
+    "height": 263,
+    "anchor_x": 26,
+    "anchor_y": 240,
+    "pixel_size": 7.338,
+    "scale": 0.809,
+    "cell": 7.3375,
     "place": [
-      -2,
-      -13
+      0,
+      -49
     ]
   },
   "mur_arriere_droit": {
-    "width": 156,
-    "height": 183,
-    "anchor_x": 123,
-    "anchor_y": 183,
-    "pixel_size": 5.435,
-    "scale": 0.9781,
-    "cell": 5.4352,
+    "width": 107,
+    "height": 284,
+    "anchor_x": 81,
+    "anchor_y": 284,
+    "pixel_size": 7.338,
+    "scale": 0.9429,
+    "cell": 7.3375,
     "lights": [
       [
-        26,
-        57
+        7,
+        44
       ]
     ],
     "place": [
-      110,
-      6
+      81,
+      4
     ]
   },
   "mur_arriere_droit_b": {
-    "width": 150,
-    "height": 178,
-    "anchor_x": 113,
-    "anchor_y": 178,
-    "pixel_size": 5.435,
-    "scale": 1.0,
-    "cell": 5.4352,
+    "width": 112,
+    "height": 285,
+    "anchor_x": 82,
+    "anchor_y": 285,
+    "pixel_size": 7.338,
+    "scale": 0.8893,
+    "cell": 7.3375,
     "lights": [
       [
-        26,
-        57
+        9,
+        48
       ]
     ],
     "place": [
-      110,
-      6
+      82,
+      3
     ]
   },
   "mur_arriere_droit_c": {
-    "width": 150,
-    "height": 178,
-    "anchor_x": 113,
-    "anchor_y": 178,
-    "pixel_size": 5.435,
-    "scale": 1.0,
-    "cell": 5.4352,
+    "width": 113,
+    "height": 284,
+    "anchor_x": 82,
+    "anchor_y": 284,
+    "pixel_size": 7.338,
+    "scale": 0.8786,
+    "cell": 7.3375,
     "place": [
-      110,
-      6
+      82,
+      4
     ]
   },
   "mur_avant_ruine": {
-    "width": 192,
-    "height": 169,
-    "anchor_x": 148,
-    "anchor_y": 169,
-    "pixel_size": 5.435,
-    "scale": 1.0,
-    "cell": 5.4352,
+    "width": 106,
+    "height": 93,
+    "anchor_x": 81,
+    "anchor_y": 93,
+    "pixel_size": 7.338,
+    "scale": 1.35,
+    "cell": 7.3375,
     "place": [
-      2,
-      60
+      1,
+      44
     ]
   },
   "pilier": {
-    "width": 96,
-    "height": 247,
-    "anchor_x": 48,
-    "anchor_y": 247,
-    "pixel_size": 5.435,
+    "width": 71,
+    "height": 183,
+    "anchor_x": 36,
+    "anchor_y": 183,
+    "pixel_size": 7.338,
     "scale": 1.0,
-    "cell": 5.4352,
+    "cell": 7.3375,
     "place": [
       0,
-      24
-    ]
+      18
+    ],
+    "footprint": 0.222
   },
   "sol_dalles_a": {
-    "width": 216,
-    "height": 132,
-    "anchor_x": 108,
-    "anchor_y": 132,
-    "pixel_size": 5.435,
+    "width": 160,
+    "height": 98,
+    "anchor_x": 80,
+    "anchor_y": 98,
+    "pixel_size": 7.338,
     "scale": 1.0,
-    "cell": 5.4352,
+    "cell": 7.3375,
     "place": [
       0,
-      78
+      58
     ]
   },
   "sol_dalles_b": {
-    "width": 216,
-    "height": 132,
-    "anchor_x": 108,
-    "anchor_y": 132,
-    "pixel_size": 5.435,
+    "width": 160,
+    "height": 98,
+    "anchor_x": 80,
+    "anchor_y": 98,
+    "pixel_size": 7.338,
     "scale": 1.0,
-    "cell": 5.4352,
+    "cell": 7.3375,
     "place": [
       0,
-      78
+      58
     ]
   },
   "squelette_sol": {
-    "width": 221,
-    "height": 123,
-    "anchor_x": 54,
-    "anchor_y": 123,
-    "pixel_size": 5.435,
+    "width": 164,
+    "height": 91,
+    "anchor_x": 40,
+    "anchor_y": 91,
+    "pixel_size": 7.338,
     "scale": 1.0,
-    "cell": 5.4352,
+    "cell": 7.3375,
     "place": [
       0,
-      38
+      28
     ]
   },
   "tonneau": {
-    "width": 109,
-    "height": 161,
-    "anchor_x": 50,
-    "anchor_y": 161,
-    "pixel_size": 5.435,
+    "width": 81,
+    "height": 119,
+    "anchor_x": 37,
+    "anchor_y": 119,
+    "pixel_size": 7.338,
     "scale": 1.0,
-    "cell": 5.4352,
+    "cell": 7.3375,
     "place": [
       0,
-      24
-    ]
+      18
+    ],
+    "footprint": 0.253
   },
   "torche_murale": {
-    "width": 91,
-    "height": 148,
-    "anchor_x": 67,
-    "anchor_y": 148,
-    "pixel_size": 5.435,
+    "width": 68,
+    "height": 110,
+    "anchor_x": 50,
+    "anchor_y": 110,
+    "pixel_size": 7.338,
     "scale": 1.0,
-    "cell": 5.4352,
+    "cell": 7.3375,
     "lights": [
       [
-        20,
-        62
+        15,
+        46
       ]
     ],
     "place": [
-      112,
-      6
+      83,
+      5
     ]
   }
 }
