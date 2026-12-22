@@ -13,6 +13,14 @@ l'os de la main droite ; poignée au centre de la main (sommets dominés par cet
 dans la direction `aim` (vers l'avant et le haut) ramenée perpendiculaire à l'os de la main ; plat de
 la lame le long de l'os (la main n'a pas d'os de doigts : pas de poing mesurable).
 
+Visée par animation (`makeWeaponAim`, gear.js) : les animations ont été faites mains vides, La Crypte
+tourne donc le poignet à chaque image pour que la lame vise une direction qui dépend du clip joué :
+garde (idle) lame vers le haut et l'avant (≈ 50°), port (walk, run) vers l'avant et basse, coups
+(attack, thrust, spin, slam, combo, sweep, charge, reap, leap) dans le prolongement du bras un peu
+relevée ; autres clips (hit, death, scream, cast…) : poignet laissé tel quel. Rotation limitée à
+1,9 rad. `aim_weapon` l'applique à l'image courante (régime établi : sans le lissage temporel de La
+Crypte, qui rattrape la cible en ≈ 0,1 s).
+
 Yeux (`attachEyes`) : par œil, un cœur émissif (taille 0,035, couleur de flamme de la palette, pour
 que la page le garde émissif près d'un point déclaré, voir `glow_points`) et un halo rouge
 translucide (0,16 dans La Crypte, ici 0,05 de diamètre : à 112 px un halo de 0,16 couvrirait le
@@ -34,6 +42,13 @@ from factory.rig import _anchor_region, _hand_bone
 
 WEAPONS = ("boneSword", "flail", "greatsword")
 AIM_GLTF = (0.0, 0.8, 1.0)                     # makeSockets aim, repère glTF (x, y haut, z avant)
+# Classes de clips de makeWeaponAim (gear.js).
+GUARD = {"idle", "block", "parry"}
+CARRY = {"stand", "walk", "run"}
+SWING = {"attack", "slashr", "upper", "thrust", "finish", "spin", "slam", "combo", "sweep", "charge", "reap", "leap"}
+MAX_WRIST_TURN = 1.9
+FORWARD = Vector((0.0, -1.0, 0.0))             # avant du personnage (+z glTF)
+UP = Vector((0.0, 0.0, 1.0))
 METALLIC = 0.3
 # Couleur de flamme de la palette (#f29936) : r > 0,9 et g > 0,55, la règle des pixels émissifs de la page.
 EYE_CORE = "#f29936"
@@ -236,6 +251,9 @@ def hold_weapon(body, armature, look: str, level: int = 1) -> bpy.types.Object:
         weapon.data.transform(Matrix.Translation(grip) @ basis.to_4x4())
         weapon.data.update()
         _rigid_on(weapon, armature, bone)
+        # Direction de la lame dans le repère de l'os de la main (pour la visée par animation).
+        weapon["lame_os"] = list(rest.to_3x3().inverted() @ blade)
+        weapon["os_main"] = bone
     finally:
         armature.data.pose_position = previous
         bpy.context.view_layer.update()
@@ -268,3 +286,93 @@ def glow_points(armature, points_gltf, bone_name: str = "Head") -> np.ndarray:
     rest_inv = armature.data.bones[bone_name].matrix_local.inverted()
     m = armature.matrix_world @ pb.matrix @ rest_inv @ armature.matrix_world.inverted()
     return np.array([tuple(m @ gltf_to_blender(p)) for p in points_gltf])
+
+
+def _upper_arm(hand):
+    """Os du bras (RightArm) : premier parent dont le nom contient « arm » sans « fore »."""
+    bone = hand.parent
+    while bone is not None:
+        low = bone.name.lower()
+        if "arm" in low and "fore" not in low:
+            return bone
+        bone = bone.parent
+    return hand.parent or hand
+
+
+def _aim_goal(clip: str, armature, hand, blade: Vector):
+    """Direction visée par makeWeaponAim pour `clip` (monde), ou None si le poignet reste tel quel."""
+    world = armature.matrix_world
+    hand_pos = world @ hand.head
+    out = hand_pos - world.translation
+    out.z = 0.0
+    out -= FORWARD * out.dot(FORWARD)
+    if out.length > 1e-3:
+        out.normalize()
+    if clip in GUARD:
+        target = (UP * 0.8 + FORWARD * 0.62 + out * 0.18).normalized()
+        goal = target * 0.8 + blade * 0.2
+    elif clip in CARRY:
+        target = (UP * -0.55 + FORWARD * 0.8 + out * 0.3).normalized()
+        goal = target * 0.85 + blade * 0.15
+    elif clip in SWING:
+        arm = _upper_arm(hand)
+        target = (hand_pos - world @ arm.head).normalized() + UP * 0.3
+        target = (target + FORWARD * 0.25).normalized()
+        goal = target * 0.7 + blade * 0.3
+    else:
+        return None
+    return goal.normalized() if goal.length > 1e-6 else None
+
+
+def blade_direction(armature, weapon) -> Vector:
+    """Direction monde de la lame dans la pose courante."""
+    hand = armature.pose.bones[weapon["os_main"]]
+    return ((armature.matrix_world.to_3x3() @ hand.matrix.to_3x3()) @ Vector(weapon["lame_os"])).normalized()
+
+
+def aim_weapon(armature, weapon, clip: str) -> float:
+    """Tourne le poignet (os de la main, autour de sa tête) pour que la lame vise la direction de
+    makeWeaponAim pour `clip`, dans la pose courante (à rappeler après chaque changement d'image).
+    Renvoie l'angle appliqué (rad)."""
+    hand = armature.pose.bones[weapon["os_main"]]
+    blade = blade_direction(armature, weapon)
+    goal = _aim_goal(clip, armature, hand, blade)
+    if goal is None:
+        return 0.0
+    angle = min(blade.angle(goal), MAX_WRIST_TURN)
+    axis = blade.cross(goal)
+    if angle < 1e-3 or axis.length < 1e-9:
+        return 0.0
+    turn = armature.matrix_world.to_3x3().inverted() @ Matrix.Rotation(angle, 3, axis.normalized()) @ \
+        armature.matrix_world.to_3x3()
+    turn = turn.normalized().to_4x4()
+    pivot = hand.head.copy()
+    hand.matrix = Matrix.Translation(pivot) @ turn @ Matrix.Translation(-pivot) @ hand.matrix
+    bpy.context.view_layer.update()
+    return angle
+
+
+def _wrist_curves(armature, bone: str) -> list:
+    """Courbes de l'action active qui animent l'os `bone` (rotation, position, échelle)."""
+    ad = armature.animation_data
+    action = ad.action if ad else None
+    if action is None:
+        return []
+    prefix = f'pose.bones["{bone}"].'
+    return [fc for layer in action.layers for strip in layer.strips for bag in strip.channelbags
+            for fc in bag.fcurves if fc.data_path.startswith(prefix)]
+
+
+def release_wrist(armature, weapon) -> None:
+    """Avant de changer d'image : poignet rendu à l'animation (courbes actives, base remise à zéro)."""
+    for fc in _wrist_curves(armature, weapon["os_main"]):
+        fc.mute = False
+    armature.pose.bones[weapon["os_main"]].matrix_basis = Matrix.Identity(4)
+
+
+def hold_wrist(armature, weapon) -> None:
+    """Après `aim_weapon` : courbes du poignet coupées, pour que l'évaluation faite au rendu ne remette
+    pas la pose animée par-dessus la visée (jusqu'au prochain `release_wrist`)."""
+    for fc in _wrist_curves(armature, weapon["os_main"]):
+        fc.mute = True
+    bpy.context.view_layer.update()

@@ -48,7 +48,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from PIL import Image
 
-from factory.accessoires import add_eyes, glow_points, hold_weapon
+from factory.accessoires import add_eyes, aim_weapon, glow_points, hold_weapon, hold_wrist, release_wrist
 from factory.enplace import strip_root_motion
 from factory.rig import Fit, RigError, _slot_for, attach_equipment, import_actions, load_body
 from factory.rig import use_action as _use_action
@@ -287,6 +287,25 @@ def _set_frame(frame: float) -> None:
     bpy.context.view_layer.update()
 
 
+def _weapons(objs) -> list:
+    """Armes de La Crypte tenues (accessoires) parmi `objs`."""
+    return [o for o in objs if "lame_os" in o]
+
+
+def _pose(armature, frame: float, anim: str, objs) -> None:
+    """Image `frame` de l'animation `anim`, poignet tourné pour viser comme dans La Crypte (armes).
+    Le poignet est d'abord rendu à l'animation (remis à zéro : une action qui ne l'anime pas ne cumule
+    pas les visées), puis visé et ses courbes coupées : le rendu réévalue l'animation à l'image courante
+    et effacerait sinon la visée."""
+    weapons = _weapons(objs)
+    for weapon in weapons:
+        release_wrist(armature, weapon)
+    _set_frame(frame)
+    for weapon in weapons:
+        aim_weapon(armature, weapon, anim)
+        hold_wrist(armature, weapon)
+
+
 def _setup_render(scene, size) -> None:
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -433,12 +452,12 @@ def _framing(spec: RenderSpec, armature, body_objs, all_objs, frames_by_anim) ->
     # Étendue écran de tout ce qui sera rendu (tous calques, images, directions).
     # Sans animation (aperçu) : la pose courante seule.
     extent = np.zeros(4)  # gauche, droite, haut, bas (pixels, valeurs positives)
-    for action, frames in frames_by_anim.values() or [(None, [None])]:
+    for anim, (action, frames) in list(frames_by_anim.items()) or [(None, (None, [None]))]:
         if action is not None:
             _use_action(armature, action)
         for f in frames:
             if f is not None:
-                _set_frame(f)
+                _pose(armature, f, anim, all_objs)
             pts = _world_vertices(all_objs)
             for k in spec.rendered_dirs():
                 xy = _screen(pts, anchor, k, spec.directions, scale)
@@ -624,7 +643,7 @@ def render_layers(spec: RenderSpec) -> dict:
                 (out / layer / anim).mkdir(parents=True, exist_ok=True)
                 counts[layer][anim] = len(frames)
             for i, f in enumerate(frames):
-                _set_frame(f)
+                _pose(armature, f, anim, stage.all_objs)
                 for k in spec.rendered_dirs():
                     stage.far_input.default_value = _place_camera(stage.cam, stage.sun, framing, k, spec.directions)
                     for layer in layers:
@@ -744,7 +763,7 @@ def render_preview(spec: RenderSpec, out_png: Path) -> dict:
     if "idle" in frames_by_anim:
         action, frames = frames_by_anim["idle"]
         _use_action(armature, action)
-        _set_frame(frames[0])
+        _pose(armature, frames[0], "idle", all_objs)
         print("pose de l'aperçu : première image de idle")
     else:
         armature.data.pose_position = "REST"

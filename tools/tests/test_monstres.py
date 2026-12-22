@@ -297,3 +297,66 @@ def test_delivered_monsters_carry_la_crypte_props():
         frame = _idle_frame(folder, k)
         flame = (frame[..., 3] > 0) & (frame[..., 0] > 229) & (frame[..., 1] > 140)
         assert flame[: frame.shape[0] // 4].sum() >= 2          # dans le quart haut : la tête
+
+
+def _elevation(v) -> float:
+    return math.degrees(math.asin(max(-1.0, min(1.0, v[2]))))
+
+
+def test_weapon_aim_follows_la_crypte_clip_classes():
+    """makeWeaponAim (gear.js) : garde (idle) lame vers le haut et l'avant (cible à 51°), port (walk, run)
+    vers l'avant et basse, coup (attack…) dans le prolongement du bras ; autres clips (hit) : poignet
+    tel quel. Poignet de départ tourné vers le bas (comme une animation faite mains vides)."""
+    from factory.accessoires import aim_weapon, blade_direction, hold_weapon
+    reset_scene()
+    body, armature = load_body(make_test_character())
+    weapon = hold_weapon(body, armature, "boneSword")
+    hand = armature.pose.bones["RightHand"]
+    hand.rotation_mode = "QUATERNION"
+
+    def aimed(clip):
+        hand.matrix_basis = Matrix.Rotation(math.radians(150), 4, "X")
+        bpy.context.view_layer.update()
+        raw = blade_direction(armature, weapon)
+        aim_weapon(armature, weapon, clip)
+        return raw, blade_direction(armature, weapon)
+
+    raw, idle = aimed("idle")
+    assert _elevation(raw) < -20
+    # Régime établi de La Crypte : le mixeur rend chaque image le poignet animé (raw), la visée vise
+    # 0,8 × cible + 0,2 × raw ; cible de garde = haut 0,8 + avant 0,62 + dehors (+x ici) 0,18 (51°).
+    guard = Vector((0.18, -0.62, 0.8)).normalized()
+    assert 50 <= _elevation(guard) <= 52
+    assert math.degrees(idle.angle((guard * 0.8 + raw * 0.2).normalized())) < 1.0
+    assert _elevation(idle) > 30 and idle[1] < -0.4                  # haut et avant (-y)
+    _, walk = aimed("walk")
+    assert _elevation(walk) < -10 and walk[1] < -0.5                # avant et basse
+    _, attack = aimed("attack")
+    assert attack[0] > 0.6 and _elevation(attack) > 0               # prolonge le bras (+x), relevée
+    raw, hit = aimed("hit")
+    assert (hit - raw).length < 1e-6
+
+
+def test_aimed_wrist_survives_the_render_time_reevaluation():
+    """Le rendu réévalue l'animation à l'image courante : la visée posée par `_pose` doit tenir (courbes
+    du poignet coupées), et l'image suivante repart de la pose animée."""
+    from factory.accessoires import blade_direction, hold_weapon
+    from factory.render import _pose
+    from factory.rig import use_action
+    reset_scene()
+    body, armature = load_body(make_test_character(action="idle"))
+    weapon = hold_weapon(body, armature, "boneSword")
+    hand = armature.pose.bones["RightHand"]
+    action = next(a for a in bpy.data.actions if "idle" in a.name)
+    use_action(armature, action)
+    bpy.context.scene.frame_set(10)
+    raw = blade_direction(armature, weapon)
+    _pose(armature, 10.0, "walk", [weapon])
+    aimed = blade_direction(armature, weapon)
+    assert math.degrees(aimed.angle(raw)) > 20
+    bpy.context.scene.frame_set(10)                      # ce que fait le rendu
+    bpy.context.view_layer.update()
+    assert math.degrees(blade_direction(armature, weapon).angle(aimed)) < 0.5
+    _pose(armature, 10.0, "hit", [weapon])                # clip sans visée : pose animée rendue
+    assert math.degrees(blade_direction(armature, weapon).angle(raw)) < 0.5
+    assert hand.name == weapon["os_main"]
