@@ -6,12 +6,16 @@
 # Deux atlas par monstre, pour que le combat ne charge que le sien (budget mémoire, 120 Mo) :
 #   <id>/corps.png|json             toutes les animations, direction de combat k = 1 seule ;
 #   <id>/exploration/corps.png|json idle et walk dans les 8 directions (salle d'exploration).
-# Puis assets/monstres/index.json = { id: { anims, scale } }.
+# Accessoires de La Crypte cuits dans le corps (C10) : armes en main droite, yeux luisants de la goule.
+# Puis assets/monstres/index.json = { id: { anims, scale, arme? } }.
 # Usage (depuis tools/) : sh fabriquer_monstres.sh [ids…]   (par défaut les 4)
 set -e
 cd "$(dirname "$0")"
 C=../incoming/crypte
 DEST=../assets/monstres
+# Combat à 10 images/s (12 en exploration, comme le héros) : budget de 120 Mo pour le héros équipé
+# et goule + squelette + geôlier, armes comprises (à 12 i/s : 119 Mo).
+COMBAT_FPS=10
 
 anims_of() {
     case $1 in
@@ -25,11 +29,26 @@ anims_of() {
 scale_of() {
     case $1 in ghoul|skeleton) echo 1 ;; jailer) echo 1.18 ;; king) echo 1.3 ;; esac
 }
+# Ruling C11 : gain de la couleur de base, réglé pour que l'idle ait la luminance moyenne du chevalier
+# (±20 %, test_monsters_read_as_bright_as_the_knight).
+gain_of() {
+    case $1 in ghoul) echo 1.8 ;; skeleton) echo 3.6 ;; jailer) echo 2.5 ;; king) echo 2.6 ;; esac
+}
+# Ruling C10 : accessoires faits en code dans La Crypte (src/main.js ENEMY_WEAPON, attachEyes).
+props_of() {
+    case $1 in
+        ghoul)    echo "--eyes=-0.041,1.885,0.1;0.047,1.886,0.1" ;;
+        skeleton) echo "--weapon=boneSword" ;;
+        jailer)   echo "--weapon=flail" ;;
+        king)     echo "--weapon=greatsword:4" ;;
+    esac
+}
 
 fabrique() {  # fabrique <id> <facteur> <animations> <dossier> [options…]
     id=$1 scale=$2 anims=$3 out=$4
     shift 4
     python3 -m factory --body "$C/$id.glb" --anims "$anims" --hero-px 112 --scale "$scale" \
+        --base-gain "$(gain_of "$id")" "$(props_of "$id")" \
         --in-place --keep-root-motion death,knock --out "$out" "$@"
 }
 
@@ -38,7 +57,7 @@ for id in ${*:-ghoul skeleton jailer king}; do
     scale=$(scale_of "$id")
     tmp="$DEST/$id.nouveau"   # le dossier du monstre n'est remplacé qu'en cas de succès
     rm -rf "$tmp"
-    if fabrique "$id" "$scale" "$anims" "$tmp" --dirs 1 &&
+    if fabrique "$id" "$scale" "$anims" "$tmp" --dirs 1 --fps "$COMBAT_FPS" &&
         fabrique "$id" "$scale" idle,walk "$tmp/exploration"; then
         rm -rf "$DEST/$id"
         mv "$tmp" "$DEST/$id"
@@ -54,7 +73,9 @@ import json, sys
 from pathlib import Path
 dest, ids = Path(sys.argv[1]), sys.argv[2:]
 scales = {"ghoul": 1, "skeleton": 1, "jailer": 1.18, "king": 1.3}
-index = {i: {"anims": list(json.loads((dest / i / "corps.json").read_text())["anims"]), "scale": scales[i]}
+weapons = {"skeleton": "boneSword", "jailer": "flail", "king": "greatsword"}
+index = {i: {"anims": list(json.loads((dest / i / "corps.json").read_text())["anims"]), "scale": scales[i],
+             **({"arme": weapons[i]} if i in weapons else {})}
          for i in ids if (dest / i / "corps.json").is_file()}
 (dest / "index.json").write_text(json.dumps(index, ensure_ascii=False) + "\n")
 print(f"{dest / 'index.json'} : {', '.join(index)}")

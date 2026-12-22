@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from factory.rig import RigError
+
 
 def _root(armature):
     """Os racine animé : celui dont le nom contient hips/pelvis, sinon le premier sans parent (même
@@ -53,11 +55,14 @@ def strip_root_motion(armature, actions, keep=()) -> dict:
     to_world = np.array(armature.matrix_world.to_3x3() @ armature.data.bones[root.name].matrix_local.to_3x3())
     to_local = np.linalg.inv(to_world)
     keep = {k.lower() for k in keep}
-    removed = {}
+    removed = {}  # action sans courbe de position de la racine : ignorée ; 1 ou 2 courbes : RigError
     for action in actions:
         curves = _location_curves(action, root.name)
+        if not curves:
+            continue                      # racine non déplacée : rien à retirer
         if len(curves) != 3:
-            continue
+            raise RigError(f"action « {action.name} » : {len(curves)} courbe(s) de position sur l'os racine "
+                           f"« {root.name} » au lieu de 3, déplacement intégré impossible à retirer")
         times = np.unique(np.concatenate([[p.co[0] for p in c.keyframe_points] for c in curves]))
         local = np.array([[c.evaluate(t) for c in curves] for t in times])
         world = local @ to_world.T

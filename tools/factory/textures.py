@@ -13,6 +13,13 @@ from pathlib import Path
 import bpy
 
 SUFFIXES = ("base", "mr", "normal")
+# Ruling C11 : sous la lumière figée de la fabrique (soleil + ambiance, sans carte d'environnement),
+# un métal pur ne reflète que l'ambiance sombre ; La Crypte compensait par envMapIntensity 1,5. Le
+# métal du _mr est donc réduit (× METALLIC_SCALE) et la couleur de base éclaircie (× gain) pour
+# que les monstres soient aussi lisibles que le chevalier (luminance moyenne à ±20 %).
+# Le gain dépend des textures de chaque modèle (`--base-gain`, réglé par monstre dans
+# fabriquer_monstres.sh) ; le métal est presque retiré pour tous.
+METALLIC_SCALE = 0.1
 
 
 def external_textures(glb: Path) -> dict:
@@ -33,18 +40,28 @@ def _image_node(nodes, path: Path, colorspace: str):
     return node
 
 
-def _wire(mat, files: dict) -> None:
+def _wire(mat, files: dict, gain: float) -> None:
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     bsdf = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
     if "base" in files:
         base = _image_node(nodes, files["base"], "sRGB")
-        links.new(base.outputs["Color"], bsdf.inputs["Base Color"])
+        mix = nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MULTIPLY"
+        mix.inputs["Factor"].default_value = 1.0
+        mix.inputs["B"].default_value = (gain, gain, gain, 1.0)
+        links.new(base.outputs["Color"], mix.inputs["A"])
+        links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
     if "mr" in files:
         mr = _image_node(nodes, files["mr"], "Non-Color")
         split = nodes.new("ShaderNodeSeparateColor")
         links.new(mr.outputs["Color"], split.inputs["Color"])
         links.new(split.outputs["Green"], bsdf.inputs["Roughness"])
-        links.new(split.outputs["Blue"], bsdf.inputs["Metallic"])
+        metal = nodes.new("ShaderNodeMath")
+        metal.operation = "MULTIPLY"
+        metal.inputs[1].default_value = METALLIC_SCALE
+        links.new(split.outputs["Blue"], metal.inputs[0])
+        links.new(metal.outputs[0], bsdf.inputs["Metallic"])
     if "normal" in files:
         normal = _image_node(nodes, files["normal"], "Non-Color")
         nmap = nodes.new("ShaderNodeNormalMap")
@@ -52,9 +69,10 @@ def _wire(mat, files: dict) -> None:
         links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
 
 
-def apply_external_textures(objs, glb: Path) -> list:
+def apply_external_textures(objs, glb: Path, gain: float = 1.0) -> list:
     """Branche les JPG externes de `glb` sur les matériaux (Principled) des maillages `objs` dont la
-    couleur de base n'est pas déjà texturée (un maillage sans matériau en reçoit un). Renvoie les suffixes appliqués (vide si aucun fichier ou
+    couleur de base n'est pas déjà texturée (un maillage sans matériau en reçoit un) ; `gain` multiplie
+    la couleur de base (ruling C11). Renvoie les suffixes appliqués (vide si aucun fichier ou
     si les matériaux sont déjà texturés)."""
     files = external_textures(glb)
     if not files:
@@ -71,7 +89,7 @@ def apply_external_textures(objs, glb: Path) -> list:
         if bsdf is not None and not bsdf.inputs["Base Color"].is_linked:
             todo.append(mat)
     for mat in todo:
-        _wire(mat, files)
+        _wire(mat, files, gain)
     if not todo:
         return []
     applied = [s for s in SUFFIXES if s in files]

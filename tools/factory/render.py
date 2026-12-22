@@ -48,6 +48,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from PIL import Image
 
+from factory.accessoires import add_eyes, glow_points, hold_weapon
 from factory.enplace import strip_root_motion
 from factory.rig import Fit, RigError, _slot_for, attach_equipment, import_actions, load_body
 from factory.rig import use_action as _use_action
@@ -96,7 +97,10 @@ class RenderSpec:
     `round(hero_px × scale)` pixels. `dirs` : directions rendues (toutes par défaut). `in_place` :
     translation horizontale de la racine retirée des animations (`factory.enplace`), sauf pour celles
     de `keep_root_motion`, ramenées pour partir du repos. Des JPG `<corps>_base|_mr|_normal.jpg`
-    posés à côté du GLB du corps sont appliqués s'il n'a pas de texture (`factory.textures`).
+    posés à côté du GLB du corps sont appliqués s'il n'a pas de texture (`factory.textures`), leur
+    couleur de base multipliée par `base_gain`. `weapon` (+ `weapon_level`) et `eyes` (points de
+    repos glTF sur l'os Head) : accessoires de La Crypte (`factory.accessoires`), cuits dans le corps ;
+    les yeux visibles sont listés par image dans `rendu.json` (`glow`, points émissifs).
     """
     body: Path
     items: list[Path]
@@ -111,6 +115,10 @@ class RenderSpec:
     dirs: list[int] | None = None
     in_place: bool = False
     keep_root_motion: tuple = ()
+    base_gain: float = 1.0
+    weapon: str | None = None
+    weapon_level: int = 1
+    eyes: list = field(default_factory=list)
     out: Path
 
     def rendered_dirs(self) -> list:
@@ -492,7 +500,9 @@ def _load(spec: RenderSpec):
     if unknown:
         raise ValueError(f"--fit pour une pièce absente : {', '.join(sorted(unknown))}")
     body, armature = load_body(Path(spec.body))
-    apply_external_textures([o for o in bpy.context.scene.objects if o.type == "MESH"], Path(spec.body))
+    skinned = [o for o in bpy.context.scene.objects if o.type == "MESH"
+               and any(m.type == "ARMATURE" and m.object == armature for m in o.modifiers)]
+    apply_external_textures(skinned, Path(spec.body), spec.base_gain)
     if spec.anims_from:
         import_actions(armature, Path(spec.anims_from))
     # Prise de l'épée mesurée sur le poing fermé de l'attaque (R30), si elle est demandée.
@@ -507,7 +517,11 @@ def _load(spec: RenderSpec):
         if o.type == "MESH" and o not in item_objs
         and any(m.type == "ARMATURE" and m.object == armature for m in o.modifiers)
     ]
-    layers = {BODY_LAYER: body_objs, **{stem: [obj] for stem, obj in items.items()}}
+    # Accessoires des monstres (C10) : cuits dans le calque du corps, mais hors de `body_objs`
+    # (taille et ancre restent celles du corps seul).
+    props = [hold_weapon(body, armature, spec.weapon, spec.weapon_level)] if spec.weapon else []
+    props += add_eyes(armature, spec.eyes) if spec.eyes else []
+    layers = {BODY_LAYER: body_objs + props, **{stem: [obj] for stem, obj in items.items()}}
     all_objs = [o for objs in layers.values() for o in objs]
     for o in bpy.context.scene.objects:
         if o not in all_objs:
@@ -601,6 +615,7 @@ def render_layers(spec: RenderSpec) -> dict:
     framing = stage.framing
 
     counts = {layer: {} for layer in layers}
+    glow = {anim: [[] for _ in range(spec.directions)] for anim in frames_by_anim}
     with tempfile.TemporaryDirectory(prefix="rendu_") as tmp:
         tmp = Path(tmp)
         for anim, (action, frames) in frames_by_anim.items():
@@ -614,6 +629,8 @@ def render_layers(spec: RenderSpec) -> dict:
                     stage.far_input.default_value = _place_camera(stage.cam, stage.sun, framing, k, spec.directions)
                     for layer in layers:
                         color, levels = _render_layer(stage, layer, tmp)
+                        if layer == BODY_LAYER and spec.eyes:
+                            glow[anim][k].append(_visible_glow(spec, stage, color, levels, k))
                         stem = out / layer / anim / f"{k}_{i}"
                         Image.fromarray(color).save(stem.with_suffix(".png"))
                         Image.fromarray(levels.astype(np.uint8)).save(stem.with_suffix(".depth.png"))
@@ -625,7 +642,7 @@ def render_layers(spec: RenderSpec) -> dict:
         "directions": spec.directions,
         "dirs": spec.rendered_dirs(),
         "anims": {
-            anim: {"frames": len(frames), "loop": anim in LOOP_ANIMS}
+            anim: {"frames": len(frames), "loop": anim in LOOP_ANIMS, **({"glow": glow[anim]} if spec.eyes else {})}
             for anim, (_, frames) in frames_by_anim.items()
         },
         "actions": {anim: action.name for anim, (action, _) in frames_by_anim.items()},
@@ -646,6 +663,35 @@ def render_layers(spec: RenderSpec) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "rendu.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     return counts
+
+
+# Pixel émissif pour la page (essai/main.js) : couleur de flamme, r > 0,9 et g > 0,55. Un œil est vu
+# si un tel pixel est à sa profondeur (le halo est à moins de 3 cm devant le cœur).
+GLOW_DEPTH_TOLERANCE = 6
+def _is_flame(rgb) -> bool:
+    return rgb[0] > 0.9 * 255 and rgb[1] > 0.55 * 255
+
+
+def _visible_glow(spec: RenderSpec, stage: _Stage, color: np.ndarray, levels: np.ndarray, k: int) -> list:
+    """Points émissifs visibles de l'image : centre projeté de chaque œil (pixel [x, y] de la cellule)
+    si, à 1 pixel au plus, un pixel de flamme a la profondeur de l'œil (à GLOW_DEPTH_TOLERANCE
+    niveaux près) ; sinon l'œil est caché (de dos, sous un bras)."""
+    f = stage.framing
+    points = glow_points(stage.armature, spec.eyes)
+    xy = _screen(points, f.anchor_world, k, spec.directions, f.scale)
+    cam = np.array(stage.cam.matrix_world)
+    forward, origin = -cam[:3, 2], cam[:3, 3]
+    lo, hi = DEPTH_BODY_RANGE
+    seen = []
+    for (x, y), p in zip(xy, points):
+        t = (stage.far_input.default_value - (p - origin) @ forward) / (2 * f.radius)
+        level = lo + t * (hi - lo)
+        px, py = int(math.floor(f.anchor_px[0] + x)), int(math.floor(f.anchor_px[1] - y))
+        win = (slice(max(py - 1, 0), py + 2), slice(max(px - 1, 0), px + 2))
+        c, d = color[win].reshape(-1, 4), levels[win].reshape(-1)
+        if any(ci[3] > 0 and _is_flame(ci) and abs(di - level) <= GLOW_DEPTH_TOLERANCE for ci, di in zip(c, d)):
+            seen.append([px, py])
+    return seen
 
 
 def _rest_height(armature, body_objs) -> float:

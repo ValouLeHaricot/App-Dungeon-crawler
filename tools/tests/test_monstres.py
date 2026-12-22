@@ -6,6 +6,8 @@ import math
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from pathlib import Path
+
 from PIL import Image
 
 from factory.enplace import strip_root_motion
@@ -16,17 +18,25 @@ from tests.fixtures import make_test_character, reset_scene
 
 
 def _material_images(obj) -> dict:
-    """{entrée du BSDF (ou « Normal map »): nom de fichier de l'image qui l'alimente}."""
+    """{entrées du BSDF atteintes (jointes par +) : nom de fichier de l'image qui les alimente},
+    en suivant les nœuds intermédiaires (gain, séparation des canaux, carte de normales)."""
     found = {}
+
+    def reached(socket):
+        names = set()
+        for link in socket.links:
+            node = link.to_node
+            if node.type == "BSDF_PRINCIPLED":
+                names.add(link.to_socket.name)
+            else:
+                for out in node.outputs:
+                    names |= reached(out)
+        return names
+
     for mat in obj.data.materials:
         for node in mat.node_tree.nodes:
             if node.type == "TEX_IMAGE" and node.image is not None:
-                for link in node.outputs["Color"].links:
-                    target = link.to_node
-                    key = "Normal map" if target.type == "NORMAL_MAP" else link.to_socket.name
-                    if target.type == "SEPARATE_COLOR":
-                        key = "+".join(sorted(l.to_socket.name for o in target.outputs for l in o.links))
-                    found[key] = bpy.path.basename(node.image.filepath)
+                found["+".join(sorted(reached(node.outputs["Color"])))] = bpy.path.basename(node.image.filepath)
     return found
 
 
@@ -43,7 +53,7 @@ def test_external_jpg_textures_beside_the_glb_are_applied():
     images = _material_images(body)
     assert images["Base Color"] == f"{glb.stem}_base.jpg"
     assert images["Metallic+Roughness"] == f"{glb.stem}_mr.jpg"
-    assert images["Normal map"] == f"{glb.stem}_normal.jpg"
+    assert images["Normal"] == f"{glb.stem}_normal.jpg"
     colorspaces = {bpy.path.basename(i.filepath): i.colorspace_settings.name for i in bpy.data.images}
     assert colorspaces[f"{glb.stem}_base.jpg"] == "sRGB"
     assert colorspaces[f"{glb.stem}_mr.jpg"] == colorspaces[f"{glb.stem}_normal.jpg"] == "Non-Color"
@@ -143,3 +153,147 @@ def test_cli_rejects_bad_directions(tmp_path, capsys):
     body = make_test_character()
     assert main(["--body", str(body), "--anims", "bend", "--dirs", "9", "--out", str(tmp_path / "o")]) == 1
     assert "directions" in capsys.readouterr().err
+
+
+# --- accessoires de La Crypte (ruling C10) ------------------------------------------------------
+
+def _world(obj) -> np.ndarray:
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = obj.evaluated_get(deps)
+    mesh = ev.to_mesh()
+    pts = np.array([tuple(ev.matrix_world @ v.co) for v in mesh.vertices])
+    ev.to_mesh_clear()
+    return pts
+
+
+def test_weapons_follow_make_weapon_dimensions():
+    """Longueurs de makeWeapon (gear.js), poignée à l'origine, lame vers +z : pommeau → pointe."""
+    from factory.accessoires import build_weapon
+    reset_scene()
+    for look, low, high in (("boneSword", -0.159, 1.02), ("greatsword", -0.32, 1.6), ("flail", -0.13, 1.03)):
+        z = _world(build_weapon(look, 4 if look == "greatsword" else 1))[:, 2]
+        assert abs(z.min() - low) < 0.02 and abs(z.max() - high) < 0.03, (look, z.min(), z.max())
+
+
+def test_weapon_is_held_rigidly_in_the_right_hand_blade_forward():
+    from factory.accessoires import hold_weapon
+    from factory.rig import _anchor_region
+    reset_scene()
+    body, armature = load_body(make_test_character())
+    weapon = hold_weapon(body, armature, "boneSword")
+    assert [g.name for g in weapon.vertex_groups] == ["RightHand"]
+    lo, hi = _anchor_region(body, armature, "hand_r")
+    rest = _world(weapon)
+    grip = np.array(tuple((lo + hi) / 2))
+    tip = rest[rest[:, 1].argmin()]
+    # Lame vers l'avant (-y) et le haut, perpendiculaire à l'os de la main (axe x de la fixture).
+    blade = (tip - grip) / np.linalg.norm(tip - grip)
+    assert blade[1] < -0.6 and blade[2] > 0.4 and abs(blade[0]) < 0.05
+    # Rigide : la main tourne, l'arme suit sans se déformer.
+    pb = armature.pose.bones["RightHand"]
+    pb.rotation_mode = "XYZ"
+    pb.rotation_euler = (math.radians(50), 0, 0)
+    bpy.context.view_layer.update()
+    posed = _world(weapon)
+    assert np.abs(posed - rest).max() > 0.2
+    i, j = 0, len(rest) - 1
+    assert math.isclose(np.linalg.norm(posed[i] - posed[j]), np.linalg.norm(rest[i] - rest[j]), rel_tol=1e-4)
+
+
+def test_eyes_ride_on_the_head_and_glow_points_track_them():
+    from factory.accessoires import add_eyes, glow_points
+    reset_scene()
+    _, armature = load_body(make_test_character())
+    eyes = [(-0.06, 1.7, 0.21), (0.06, 1.7, 0.21)]
+    objs = add_eyes(armature, eyes)
+    assert len(objs) == 4 and all([g.name for g in o.vertex_groups] == ["Head"] for o in objs)
+    pb = armature.pose.bones["Head"]
+    pb.rotation_mode = "XYZ"
+    pb.rotation_euler = (math.radians(-40), 0, 0)
+    bpy.context.view_layer.update()
+    centres = np.array([_world(o).mean(axis=0) for o in objs[:2]])
+    assert np.allclose(glow_points(armature, eyes), centres, atol=1e-3)
+    assert np.abs(centres[0] - (-0.06, -0.21, 1.7)).max() > 0.05      # la tête a bien bougé
+
+
+def test_root_with_partial_location_curves_is_refused():
+    import pytest
+    from factory.rig import RigError
+    reset_scene()
+    _, armature = load_body(make_test_character())
+    root = next(b for b in armature.pose.bones if b.parent is None)
+    ad = armature.animation_data or armature.animation_data_create()
+    ad.action = bpy.data.actions.new("bob")
+    root.keyframe_insert("location", index=2, frame=1)
+    with pytest.raises(RigError, match="1 courbe"):
+        strip_root_motion(armature, [ad.action])
+
+
+def _props_render(out, weapon=None, eyes=()):
+    from factory.render import RenderSpec, render_layers
+    reset_scene()
+    render_layers(RenderSpec(body=make_test_character(), items=[], anims=["bend"], hero_px=48, dirs=[0, 2, 4],
+                             weapon=weapon, eyes=list(eyes), out=out))
+    return json.loads((out / "rendu.json").read_text())
+
+
+def test_weapon_and_glowing_eyes_are_baked_into_the_body_layer(tmp_path):
+    """Arme : pixels en plus (calque corps seul) ; yeux : pixels de flamme
+    (règle émissive de la page) listés dans `glow`, visibles de face (k = 0), cachés de dos (k = 4)."""
+    plain = _props_render(tmp_path / "nu")
+    meta = _props_render(tmp_path / "arme", weapon="boneSword", eyes=[(-0.06, 1.7, 0.21), (0.06, 1.7, 0.21)])
+    assert meta["layers"] == ["corps"] and plain["cell"] != meta["cell"]
+
+    def opaque(out, k):
+        with Image.open(out / "corps" / "bend" / f"{k}_0.png") as im:
+            return np.array(im)
+    # De profil (k = 2), la lame tendue vers l'avant ajoute nettement des pixels.
+    bare, armed = (opaque(d, 2)[..., 3] > 0 for d in (tmp_path / "nu", tmp_path / "arme"))
+    assert armed.sum() > bare.sum() + 30
+    face = opaque(tmp_path / "arme", 0)
+    flame = (face[..., 3] > 0) & (face[..., 0] > 229) & (face[..., 1] > 140)
+    assert flame.sum() >= 2
+    glow = meta["anims"]["bend"]["glow"]
+    assert len(glow[0]) == meta["anims"]["bend"]["frames"] and len(glow[0][0]) == 2
+    for x, y in glow[0][0]:
+        assert flame[max(y - 1, 0):y + 2, max(x - 1, 0):x + 2].any()
+    assert glow[4][0] == [] and glow[1] == []
+
+
+# --- planches livrées (assets/monstres) ---------------------------------------------------------
+
+ASSETS = Path(__file__).resolve().parents[2] / "assets"
+
+
+def _idle_frame(folder: Path, k: int) -> np.ndarray:
+    m = json.loads((folder / "corps.json").read_text())
+    with Image.open(folder / "corps.png") as im:
+        atlas = np.array(im)
+    x, y, w, h, _, _ = m["anims"]["idle"]["rects"][k][0]
+    return atlas[y:y + h, x:x + w]
+
+
+def _mean_luminance(rgba: np.ndarray) -> float:
+    return float((rgba[rgba[..., 3] > 0][:, :3].astype(float) @ [0.2126, 0.7152, 0.0722]).mean())
+
+
+def test_monsters_read_as_bright_as_the_knight():
+    """Ruling C11 : image 0 d'idle, luminance moyenne des pixels opaques à ±20 % de celle du chevalier
+    (calque corps, direction de combat k = 5 ; monstres en k = 1)."""
+    knight = _mean_luminance(_idle_frame(ASSETS / "hero", 5))
+    for monster in ("ghoul", "skeleton", "jailer", "king"):
+        mean = _mean_luminance(_idle_frame(ASSETS / "monstres" / monster, 1))
+        assert abs(mean - knight) <= 0.2 * knight, (monster, round(mean, 1), round(knight, 1))
+
+
+def test_delivered_monsters_carry_la_crypte_props():
+    index = json.loads((ASSETS / "monstres" / "index.json").read_text())
+    assert {m: index[m].get("arme") for m in index} == {
+        "ghoul": None, "skeleton": "boneSword", "jailer": "flail", "king": "greatsword"}
+    for folder in (ASSETS / "monstres" / "ghoul", ASSETS / "monstres" / "ghoul" / "exploration"):
+        m = json.loads((folder / "corps.json").read_text())
+        k = 1 if folder.name == "ghoul" else 0
+        assert m["anims"]["idle"]["glow"][k][0], folder        # yeux visibles en face
+        frame = _idle_frame(folder, k)
+        flame = (frame[..., 3] > 0) & (frame[..., 0] > 229) & (frame[..., 1] > 140)
+        assert flame[: frame.shape[0] // 4].sum() >= 2          # dans le quart haut : la tête

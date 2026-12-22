@@ -39,6 +39,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="retire la translation horizontale des hanches des animations (comme La Crypte)")
     p.add_argument("--keep-root-motion", default="",
                    help="avec --in-place : animations qui gardent leur déplacement (ex. death,knock)")
+    p.add_argument("--base-gain", type=float, default=1.0,
+                   help="multiplie la couleur de base des textures JPG externes (monstres trop sombres) (1)")
+    p.add_argument("--weapon", default="", metavar="ARME[:NIVEAU]",
+                   help="arme de La Crypte tenue en main droite : boneSword, flail, greatsword (niveau 1)")
+    p.add_argument("--eyes", default="", metavar="X,Y,Z;X,Y,Z",
+                   help="yeux luisants sur l'os Head, points de repos en repère glTF (y vers le haut)")
     p.add_argument("--fps", type=int, default=12, help="images par seconde (12)")
     p.add_argument("--fit", action="append", default=[], metavar="PIÈCE=ÉCHELLE[,DX,DY,DZ]",
                    help="corrige le calage automatique d'une pièce : échelle multiplicative, décalage en mètres "
@@ -73,6 +79,31 @@ def parse_dirs(text: str) -> list | None:
         raise ValueError(f"--dirs « {text} » invalide (entiers séparés par des virgules)") from None
 
 
+def parse_weapon(text: str) -> tuple:
+    """`greatsword:4` → ("greatsword", 4) ; vide → (None, 1)."""
+    if not text.strip():
+        return None, 1
+    look, _, level = text.partition(":")
+    try:
+        return look.strip(), int(level) if level else 1
+    except ValueError:
+        raise ValueError(f"--weapon « {text} » invalide (arme ou arme:niveau)") from None
+
+
+def parse_eyes(text: str) -> list:
+    """`-0.04,1.88,0.1;0.05,1.88,0.1` → [(-0.04, 1.88, 0.1), (0.05, 1.88, 0.1)]."""
+    points = []
+    for part in (p for p in text.split(";") if p.strip()):
+        try:
+            xyz = tuple(float(v) for v in part.split(","))
+        except ValueError:
+            xyz = ()
+        if len(xyz) != 3:
+            raise ValueError(f"--eyes « {part} » invalide (x,y,z séparés par des virgules, points par ;)")
+        points.append(xyz)
+    return points
+
+
 def main(argv: list | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -80,7 +111,10 @@ def main(argv: list | None = None) -> int:
         fits = dict(parse_fit(f) for f in args.fit)
         if args.scale <= 0:
             raise ValueError("--scale doit être positif")
+        weapon, level = parse_weapon(args.weapon)
         extra = {"scale": args.scale, "dirs": parse_dirs(args.dirs), "in_place": args.in_place,
+                 "base_gain": args.base_gain, "weapon": weapon, "weapon_level": level,
+                 "eyes": parse_eyes(args.eyes),
                  "keep_root_motion": tuple(a.strip() for a in args.keep_root_motion.split(",") if a.strip())}
         inputs = [args.body, *args.items] + ([args.anims_from] if args.anims_from else [])
         missing = [str(f) for f in inputs if not Path(f).is_file()]

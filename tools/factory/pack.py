@@ -7,7 +7,8 @@ l'ancre communes à tous les calques et donne, par animation et par direction, l
 [x, y, w, h, ox, oy] : (ox, oy) est la place du rectangle dans la cellule (coin haut-gauche). Une
 image vide a w = h = 0. `dirs` (par animation) liste les directions rendues (toutes par défaut) ; la
 liste de rectangles d'une direction non rendue est vide (`rects` garde une entrée par direction,
-indice = k).
+indice = k). `glow` (si le rendu en a) : par direction et image, les points émissifs visibles
+[[x, y], …] en pixels de la cellule (yeux luisants : la page les garde émissifs, voir essai/main.js).
 
 Budget (R32) : aucun côté d'atlas ne dépasse MAX_ATLAS_SIDE (4096, taille de texture garantie sur les
 téléphones) ; une planche en grille de cellules faisait 8888 × 6112 (≈ 207 Mo de mémoire GPU).
@@ -97,7 +98,7 @@ def _write(atlas: np.ndarray, rects: dict, meta: dict, out_png: Path, out_json: 
     Image.fromarray(atlas).save(out_png, optimize=True)
     dirs = meta.get("dirs", list(range(meta["directions"])))
     anims = {name: {"fps": meta["fps"], "frames": info["frames"], "loop": info["loop"], "dirs": dirs,
-                    "rects": rects[name]}
+                    "rects": rects[name], **({"glow": info["glow"]} if "glow" in info else {})}
              for name, info in meta["anims"].items()}
     out_json.write_text(json.dumps(
         {"cell": list(meta["cell"]), "anchor": list(meta["anchor"]), "directions": meta["directions"],
