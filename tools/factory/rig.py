@@ -274,6 +274,13 @@ def _action_curves(action) -> list:
             for bag in strip.channelbags for fc in bag.fcurves]
 
 
+def _rest_angle_deg(a: Quaternion, b: Quaternion) -> float:
+    """Écart (degrés, 0–180) entre deux rotations ; q et -q sont la même rotation, alors que
+    `rotation_difference(...).angle` va de 0 à 360° (358° pour deux os presque identiques)."""
+    ang = a.rotation_difference(b).angle
+    return math.degrees(min(ang, 2 * math.pi - ang))
+
+
 def _same_rest(source, armature, mapping: dict) -> bool:
     """Repos identiques (à RETARGET_TOLERANCE_DEG près pour chaque os, même échelle d'armature) : les
     courbes de l'une valent pour l'autre."""
@@ -283,7 +290,7 @@ def _same_rest(source, armature, mapping: dict) -> bool:
     for src, dst in mapping.items():
         a = _rotation(source.matrix_world @ source.data.bones[src].matrix_local)
         b = _rotation(armature.matrix_world @ armature.data.bones[dst].matrix_local)
-        if math.degrees(a.rotation_difference(b).angle) > RETARGET_TOLERANCE_DEG:
+        if _rest_angle_deg(a, b) > RETARGET_TOLERANCE_DEG:
             return False
     return True
 
@@ -430,8 +437,8 @@ def _retarget(source, src_action, armature, mapping: dict, held: dict):
 
 def import_actions(armature: bpy.types.Object, glb: Path) -> list:
     """Ruling R31 : importe les actions d'un autre GLB pour les jouer sur `armature`. Les os se
-    correspondent par nom sans préfixe ni casse (`bone_key`). Même repos (R31 : heros_corps →
-    heros_torse_nu) : les courbes sont gardées, renvoyées sur les os du corps. Repos différents (La
+    correspondent par nom sans préfixe ni casse (`bone_key`). Mêmes noms d'os (R31 : heros_corps →
+    heros_torse_nu), ou même repos : les courbes sont gardées, renvoyées sur les os du corps. Repos différents (La
     Crypte, en A, sans doigts) : l'action est reciblée image par image (`_retarget`), doigts du corps
     fermés en poing (`_tightest_fist`). Les objets du GLB sont retirés. Une action dont le nom existe
     déjà dans la scène est écartée (celle du corps l'emporte). Renvoie les noms des actions ajoutées."""
@@ -447,7 +454,11 @@ def import_actions(armature: bpy.types.Object, glb: Path) -> list:
     source_bones = {b.name for b in source.data.bones} if source else set()
     mapping = match_bones({b.name: len(b.parent_recursive) for b in source.data.bones} if source else {},
                           {b.name: len(b.parent_recursive) for b in armature.data.bones})
-    same = bool(mapping) and _same_rest(source, armature, mapping)
+    # R31 : mêmes noms d'os (heros_corps → heros_torse_nu, même squelette Meshy) → courbes gardées
+    # même si le repos diffère de quelques degrés (doigts ~26° sur les vrais fichiers). Reciblage
+    # seulement quand les noms ont dû être appariés (La Crypte) et que les repos diffèrent.
+    same_names = bool(mapping) and all(s == d for s, d in mapping.items())
+    same = same_names or (bool(mapping) and _same_rest(source, armature, mapping))
     added, skipped = [], []
     try:
         for action in [a for a in bpy.data.actions if a not in before_actions]:

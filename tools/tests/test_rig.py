@@ -566,6 +566,30 @@ def test_actions_of_the_same_skeleton_are_kept_as_they_are():
     assert _curves(next(a for a in bpy.data.actions if a.name == "wave")) == original
 
 
+def test_rest_angle_ignores_the_quaternion_sign():
+    """q et -q sont la même rotation : `rotation_difference(...).angle` donne alors ~358° pour deux
+    os presque identiques (cas réel heros_corps → heros_torse_nu : LeftForeArm 358,3°)."""
+    from mathutils import Quaternion
+    from factory.rig import _rest_angle_deg
+    a = Quaternion((1, 0, 0, 0))
+    b = -Quaternion((0, 0, 1), math.radians(2))
+    assert _rest_angle_deg(a, b) == pytest.approx(2, abs=1e-3)
+
+
+def test_same_bone_names_keep_the_curves_even_with_a_slightly_different_rest():
+    """R31 : mêmes noms d'os (heros_corps → heros_torse_nu), repos à quelques degrés près (doigts
+    ~26° sur les vrais fichiers) : les courbes sont gardées, pas reciblées (pas de poing imposé)."""
+    import bpy
+    from factory.rig import import_actions
+    source = make_test_character(action="wave", arm_drop_deg=4)
+    load_body(source)
+    original = _curves(next(a for a in bpy.data.actions if a.name == "wave"))
+    reset_scene()
+    body, arm = load_body(make_test_character())
+    import_actions(arm, source)
+    assert _curves(next(a for a in bpy.data.actions if a.name == "wave")) == original
+
+
 def _tip_vertices(glb) -> list:
     """Indices des sommets du bout de la pointe du bouclier de test (z ≤ -0,4 sur le GLB seul)."""
     import bpy
