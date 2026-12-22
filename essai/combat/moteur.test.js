@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Combat } from './moteur.js';
-import { heroStats, heroHitDamage, enemyScaled, goldFor } from '../regles/regles.js';
+import { heroStats, heroHitDamage, enemyScaled, goldFor, windowFor } from '../regles/regles.js';
 import { xpFor } from '../regles/niveaux.js';
 import { GESTURES } from '../regles/data.js';
 import { makeRng } from '../regles/util.js';
@@ -122,6 +122,23 @@ test('l\'instant du geste compte, pas celui de l\'image : écart borné à ±0,0
   assert.equal(cue.res, 'perfect');
 });
 
+test('glisser : le retard de détection (0,025 s) est retiré après la borne, hors ralenti', () => {
+  for (const timeScale of [1, 0.12]) {
+    const judged = (lag) => {
+      const { c, clock } = atFirstCue();
+      c.timeScale = timeScale;
+      const cue = c.state.cue;
+      const [perfect] = windowFor(cue.kind, c.stats.focus);
+      // Dernière image 0,015 s après la fin de la fenêtre parfaite ; geste 0,04 s après l'image.
+      cue.t = cue.T + perfect + 0.015 - 0.04 * timeScale;
+      assert.equal(c.gesture(cue.g, clock() + 0.04, lag), true);
+      return cue.res;
+    };
+    assert.equal(judged(0), 'good', `sans retard (timeScale ${timeScale})`);
+    assert.equal(judged(0.025), 'perfect', `avec retard (timeScale ${timeScale})`);
+  }
+});
+
 test('pause : le temps du geste attendu ne court plus', () => {
   const { c, step, clock } = atFirstCue();
   const t0 = c.state.cue.t;
@@ -176,6 +193,14 @@ test('fin de combat : expérience et or des ennemis vaincus', () => {
   assert.ok(m.result.gold <= goldFor('jailer', 1, { next: () => 1 }));
 });
 
+test('élite et boss par défaut depuis ENEMIES', () => {
+  const r = run({ foes: [{ id: 'king' }], auto: {}, floorIndex: 2 });
+  assert.equal(r.won, true);
+  assert.equal(r.xp, xpFor('king', { boss: true }));
+  const m = make({ foes: [{ id: 'jailer' }, { id: 'ghoul', elite: true }] });
+  assert.deepEqual(m.c.state.list.map((f) => [f.elite, f.boss]), [[true, false], [true, false]]);
+});
+
 test('groupe : xp de chaque ennemi vaincu', () => {
   const r = run({ foes: [{ id: 'ghoul' }, { id: 'skeleton' }], auto: {} });
   assert.equal(r.won, true);
@@ -200,6 +225,13 @@ test('action inconnue ou trop chère : ignorée', () => {
   while (m.c.state.mode !== 'choose') m.step();
   m.c.act('tourbillon');
   assert.equal(m.c.state.mode, 'choose');
+  m.c.act('foo');
+  assert.equal(m.c.state.mode, 'choose');
+  const breath = m.c.state.s.breath;
+  m.c.state.s.breath = 1; // coup lourd : 2 souffles
+  m.c.act('heavy');
+  assert.equal(m.c.state.mode, 'choose');
+  m.c.state.s.breath = breath;
   m.c.act('heavy'); // 2 souffles au départ : possible
   assert.equal(m.c.state.mode, 'battle');
 });

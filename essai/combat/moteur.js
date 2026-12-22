@@ -32,7 +32,8 @@ import { xpFor } from '../regles/niveaux.js';
  * @property {(k: number) => void} flash
  * @property {(kind: string, actor: Actor, opts?: object) => void} fx
  *   Effets : dust, hit {mat,k,bone}, emit {n,kind,bone}, spark {n,k}, flare {k}, ring {r,color},
- *   embers {n}, impact {k}, splat {k}, trail {on}, imp {v:[x,y,z]}, push {k}, hurt {k},
+ *   embers {n}, impact {k}, splat {k}, trail {on}, imp {v:[x,y,z]}, push {k, size} (recul de
+ *   La Crypte = k / size, size = facteur de taille de la créature), hurt {k},
  *   dodge {g}, dodgeBack, vibrate {ms}.
  * @property {(event: 'actions'|'seq'|'seqMark'|'ring'|'ringResult'|'bars'|'msg'|'num'|'toast'|'hud', data?: any) => void} ui
  *   actions {list, breath} | null ; seq {list, foe, actor} | null ; seqMark res ; ring cue | null ;
@@ -55,6 +56,9 @@ const RECOIL = { tap: [-0.9, 0, 0], left: [-0.3, 1.5, 0.5], right: [-0.3, -1.5, 
 const INTRO_RUN = 0.35;
 /** Pas de temps maximal (comme la boucle de La Crypte) : un retour d'arrière-plan ne fait pas de saut. */
 const MAX_DT = 0.05;
+
+/** Facteur de taille de La Crypte (roi 1,3, geôlier 1,18). */
+const sizeOf = (def) => (def.boss ? 1.3 : def.id === 'jailer' ? 1.18 : 1);
 
 function clipPhase(m, t, total, split = 0.6) {
   const r = total * split;
@@ -83,7 +87,7 @@ export class Combat {
     // Un combat oppose le héros à 1, 2 ou 3 créatures.
     this.list = foes.map((f) => {
       const def = enemyScaled(f.id, floorIndex, 0, foes.length);
-      return { id: f.id, elite: !!f.elite, boss: !!f.boss, def, ehp: def.maxHp, emax: def.maxHp, poison: 0, burn: 0, stun: false, phase2: false, lastFoe: '', dead: false };
+      return { id: f.id, elite: f.elite ?? !!def.elite, boss: f.boss ?? !!def.boss, def, ehp: def.maxHp, emax: def.maxHp, poison: 0, burn: 0, stun: false, phase2: false, lastFoe: '', dead: false };
     });
     this.cur = 0;
     this.def = this.list[0].def;
@@ -200,12 +204,14 @@ export class Combat {
   }
   /**
    * Appelé par les entrées : un geste du joueur, à l'instant `tSec` de l'événement
-   * (même horloge que `now`). Renvoie vrai si le geste a été jugé.
+   * (même horloge que `now`), moins le retard de détection `lag` (s). Renvoie vrai si le geste a été jugé.
    */
-  gesture(g, tSec) {
+  gesture(g, tSec, lag = 0) {
     const c = this.cue;
     if (this.paused || !c || c.res) return false;
-    const t = c.t + clamp(tSec - this.frameSec, -0.05, 0.05) * this.timeScale;
+    // `lag` : retard de détection propre au geste (0,025 s pour un glisser dans La Crypte,
+    // core/input.js ; 0 pour un toucher), retiré après la borne et hors ralenti.
+    const t = c.t + clamp(tSec - this.frameSec, -0.05, 0.05) * this.timeScale - lag;
     if (t < c.T - 0.36) return false;
     const ok = g === c.g;
     c.res = judge(ok, t - c.T, c.kind, this.stats.focus);
@@ -575,7 +581,7 @@ export class Combat {
     } else {
       this.fx('imp', this.cur, { v: [rc[0] * 9 * k, rc[1] * 9 * k, rc[2] * 9 * k] });
       if (finisher || res === 'perfect') this.play(this.cur, 'hit', this.def.id === 'jailer' ? 0.05 : 0.12, 1.25, 0.06);
-      this.fx('push', this.cur, { k: finisher ? 0.45 : 0.1 * k });
+      this.fx('push', this.cur, { k: finisher ? 0.45 : 0.1 * k, size: sizeOf(this.def) });
     }
     this.fx('imp', 'hero', { v: [0.6 * k, 0, 0] });
     return { dead, dmg };
@@ -770,7 +776,7 @@ export class Combat {
     this.shot('wide', 3);
     this.play('hero', 'idle', null, 1, 0.25);
     this.scene.moveTo('hero', 'home', 0);
-    yield* this.hop(me, 'home', 0.45, 0.28 / (d.boss ? 1.3 : d.id === 'jailer' ? 1.18 : 1), 'idle');
+    yield* this.hop(me, 'home', 0.45, 0.28 / sizeOf(d), 'idle');
     yield* wait(0.15);
     return 'ok';
   }
