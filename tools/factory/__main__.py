@@ -45,6 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="arme de La Crypte tenue en main droite : boneSword, flail, greatsword (niveau 1)")
     p.add_argument("--eyes", default="", metavar="X,Y,Z;X,Y,Z",
                    help="yeux luisants sur l'os Head, points de repos en repère glTF (y vers le haut)")
+    p.add_argument("--shield-hold", default="locomotion", choices=["locomotion", "combat"],
+                   help="tenue du bouclier : locomotion (exploration, défaut) ou combat (tout sur l'avant-bras, "
+                        "garde visible de dos)")
     p.add_argument("--fps", type=int, default=12, help="images par seconde (12)")
     p.add_argument("--fit", action="append", default=[], metavar="PIÈCE=ÉCHELLE[,DX,DY,DZ]",
                    help="corrige le calage automatique d'une pièce : échelle multiplicative, décalage en mètres "
@@ -114,7 +117,7 @@ def main(argv: list | None = None) -> int:
         weapon, level = parse_weapon(args.weapon)
         extra = {"scale": args.scale, "dirs": parse_dirs(args.dirs), "in_place": args.in_place,
                  "base_gain": args.base_gain, "weapon": weapon, "weapon_level": level,
-                 "eyes": parse_eyes(args.eyes),
+                 "eyes": parse_eyes(args.eyes), "shield_hold": args.shield_hold,
                  "keep_root_motion": tuple(a.strip() for a in args.keep_root_motion.split(",") if a.strip())}
         inputs = [args.body, *args.items] + ([args.anims_from] if args.anims_from else [])
         missing = [str(f) for f in inputs if not Path(f).is_file()]

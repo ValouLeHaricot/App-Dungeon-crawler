@@ -53,10 +53,14 @@ GRIP_FROM_POMMEL = {"hand_r": 0.17}
 # d'un os de bras du même côté) et l'avant-bras : SHIELD_FOREARM_SHARE de la rotation de
 # l'avant-bras (mélange par quaternions duaux, donc sans déformation) ; tout sur l'avant-bras, le
 # coude qui plie en marche (jusqu'à ≈ 60°) le couchait vers l'avant comme une planche.
-# Combat (tâche 2) : en parade et en blocage (animations de La Crypte), le bouclier à 30 % de
-# l'avant-bras et tourné vers l'extérieur restait derrière le bras (axe à ≈ 70° de l'avant-bras, face
-# à ≈ 90° de l'avant). Ces actions le mettent tout entier sur l'avant-bras, face vers l'avant du torse
-# (`SHIELD_POSES`) ; les autres gardent la tenue de la locomotion (`SHIELD_LOCOMOTION`).
+# Combat (tâche 2, rulings C15 et C16) : avec les coudes très pliés des animations de La Crypte, le
+# bouclier à 30 % de l'avant-bras restait derrière le bras ou se couchait en collier sur les épaules.
+# Tenue « combat » (`SHIELD_HOLDS["combat"]`, atlas de combat seulement) : tout sur l'avant-bras pour
+# chaque action, comme La Crypte (socket sur LeftForeArm), face visée par rapport au torse comme son
+# `makeShieldAim` (gear.js : n = L(1 - 0,75 g) + F(0,25 + 0,9 g), g = 1 en garde et en frappe) ; la
+# garde (idle, parry, block) est en plus tournée vers l'extérieur de SHIELD_GUARD_OUT_DEG pour qu'une
+# part du bouclier se voie à côté du corps en k = 5 (dos à la caméra, C16). La tenue par défaut
+# (exploration, « locomotion ») reste celle de la tâche 8e, inchangée.
 SHIELD_SLOT = "hand_l"
 SHIELD_TILT_DEG = 45.0
 SHIELD_FOREARM_SHARE = 0.3
@@ -108,13 +112,27 @@ FORWARD = Vector((0.0, -1.0, 0.0))
 class ShieldPose:
     """Tenue du bouclier pour une action : part de la rotation de l'avant-bras (le reste au bras) et
     visée de la face, « outward » (extérieur incliné de SHIELD_TILT_DEG vers l'avant, fixe dans le
-    monde) ou « forward » (avant du torse : suit sa rotation)."""
+    monde) ou « chest » (avant du torse tourné de `outward_deg` vers l'extérieur du bras, et qui suit
+    la rotation du torse à chaque image)."""
     forearm_share: float
     aim: str
+    outward_deg: float = 0.0
 
 
+# Garde vue de dos (k = 5) : 0° la cache entièrement derrière le corps (C16).
+SHIELD_GUARD_OUT_DEG = 50.0
+_GUARD = ShieldPose(1.0, "chest", SHIELD_GUARD_OUT_DEG)
+# makeShieldAim de La Crypte : frappe (g = 1) atan(0,25 / 1,15) ≈ 12° de l'avant vers l'extérieur ;
+# le reste (g = 0 : course, esquive, coup reçu, mort) atan(1 / 0,25) ≈ 76°.
+_STRIKE = ShieldPose(1.0, "chest", math.degrees(math.atan2(0.25, 1.15)))
+_CARRY = ShieldPose(1.0, "chest", math.degrees(math.atan2(1.0, 0.25)))
 SHIELD_LOCOMOTION = ShieldPose(SHIELD_FOREARM_SHARE, "outward")
-SHIELD_POSES = {"parry": ShieldPose(1.0, "forward"), "block": ShieldPose(1.0, "forward")}
+# Tenues par nom logique d'animation ; "*" : toute autre animation.
+SHIELD_HOLDS = {
+    "locomotion": {"parry": _GUARD, "block": _GUARD, "*": SHIELD_LOCOMOTION},
+    "combat": {**{a: _GUARD for a in ("idle", "parry", "block")},
+               **{a: _STRIKE for a in ("attack", "slashr", "upper", "thrust", "finish")}, "*": _CARRY},
+}
 
 
 @dataclass(frozen=True)
@@ -197,7 +215,7 @@ def load_body(glb: Path) -> tuple:
 
 def use_action(armature, action, anim: str | None = None) -> list:
     """Active l'action sur l'armature ; renvoie les images (scène) à échantillonner. `anim` : nom
-    logique de l'animation (parry, walk…), qui choisit la tenue du bouclier (`SHIELD_POSES`) ; à
+    logique de l'animation (parry, walk…), qui choisit la tenue du bouclier (`SHIELD_HOLDS`) ; à
     défaut, le nom de l'action.
 
     Créneau (slot, Blender ≥ 4.4) : un créneau d'objet, de préférence celui qui porte le nom de
@@ -925,6 +943,7 @@ def _fit_shield(piece, armature, body_height: float, body_centre, name: str, fit
     piece["shield_axis"] = list(along)
     piece["shield_face"] = list(rotation.to_3x3() @ Vector((0.0, -1.0, 0.0)))
     piece["shield_wanted"] = list(wanted.normalized())
+    piece["shield_out"] = list(outward.normalized())
     return True, scale, destination - center, forearm.name
 
 
@@ -942,7 +961,15 @@ def _shield_bones(armature, forearm: str) -> tuple:
 
 
 def _set_shield_share(shield, share: float) -> None:
-    """Poids du bouclier : `share` sur l'avant-bras, le reste sur le bras (s'il y en a un)."""
+    """Poids du bouclier : `share` sur l'avant-bras, le reste sur le bras (s'il y en a un). Avec un os de
+    roulis (tenue de combat), tout le poids va à cet os, enfant de l'avant-bras ; `shield_bones` garde
+    l'os dont la rotation mène le bouclier hors roulis (l'avant-bras)."""
+    roll = shield.get("shield_roll_bone")
+    if roll:
+        group = shield.vertex_groups.get(roll) or shield.vertex_groups.new(name=roll)
+        group.add(list(range(len(shield.data.vertices))), 1.0, "REPLACE")
+        shield["shield_bones"] = {shield["shield_forearm"]: 1.0}
+        return
     upper = shield.get("shield_upper")
     weights = [(upper, 1.0 - share), (shield["shield_forearm"], share)] if upper else \
         [(shield["shield_forearm"], 1.0)]
@@ -974,8 +1001,8 @@ def _blended_rotation(armature, weights):
 
 
 def orient_shields(armature, action, anim: str | None = None) -> None:
-    """Tenue de chaque bouclier lié à `armature` pour `action` (`SHIELD_POSES[anim]`, nom logique ou, à
-    défaut, nom de l'action ; sinon SHIELD_LOCOMOTION) : poids bras / avant-bras, puis rotation autour
+    """Tenue de chaque bouclier lié à `armature` pour `action` (`SHIELD_HOLDS[tenue du bouclier][anim]`,
+    nom logique ou, à défaut, nom de l'action ; sinon l'entrée "*") : poids bras / avant-bras, puis rotation autour
     de l'axe coude → poignet du repos pour que sa face pointe au mieux, en moyenne sur toutes les images
     de l'action, vers la face voulue (Task 8e) : l'extérieur incliné vers l'avant, fixe dans le monde,
     ou l'avant du torse, tourné avec lui à chaque image. Le score Σ face(φ)·voulue = A cos φ + B sin φ
@@ -984,9 +1011,11 @@ def orient_shields(armature, action, anim: str | None = None) -> None:
     if not shields:
         return
     name = re.sub(r"\.\d{3}$", "", anim or action.name.rsplit("|", 1)[-1]).lower()
-    pose = SHIELD_POSES.get(name, SHIELD_LOCOMOTION)
+    poses = {}
     for o in shields:
-        _set_shield_share(o, pose.forearm_share)
+        table = SHIELD_HOLDS[o.get("shield_hold", "locomotion")]
+        poses[o.name] = table.get(name, table["*"])
+        _set_shield_share(o, poses[o.name].forearm_share)
     scene = bpy.context.scene
     current = (scene.frame_current, scene.frame_subframe)
     f0, f1 = (int(math.floor(action.frame_range[0])), int(math.ceil(action.frame_range[1])))
@@ -996,14 +1025,20 @@ def orient_shields(armature, action, anim: str | None = None) -> None:
         for o in shields:
             weights = [(n, float(w)) for n, w in o["shield_bones"].items()]
             rotations.setdefault(o.name, []).append(_blended_rotation(armature, weights))
-            if pose.aim == "forward":
+            pose = poses[o.name]
+            if pose.aim == "chest":
                 chest = o.get("shield_chest")
                 turn = _bone_rotation(armature, chest) if chest else Quaternion()
-                wanted.setdefault(o.name, []).append(turn @ FORWARD)
+                out = math.radians(pose.outward_deg)
+                aim = FORWARD * math.cos(out) + Vector(o["shield_out"]) * math.sin(out)
+                wanted.setdefault(o.name, []).append(turn @ aim)
             else:
                 wanted.setdefault(o.name, []).append(Vector(o["shield_wanted"]))
     scene.frame_set(current[0], subframe=current[1])
     for o in shields:
+        if o.get("shield_roll_bone"):
+            _key_shield_roll(armature, action, o, range(f0, f1 + 1), rotations[o.name], wanted[o.name])
+            continue
         elbow, axis = Vector(o["shield_elbow"]), Vector(o["shield_axis"])
         face = Vector(o["shield_face"])
         side = axis.cross(face)
@@ -1013,6 +1048,60 @@ def orient_shields(armature, action, anim: str | None = None) -> None:
         if abs(phi) > 1e-6:
             _apply(o, Matrix.Translation(elbow) @ Matrix.Rotation(phi, 4, axis) @ Matrix.Translation(-elbow))
             o["shield_face"] = list(Matrix.Rotation(phi, 3, axis) @ face)
+
+
+def _key_shield_roll(armature, action, shield, frames, rotations, wanted) -> None:
+    """Tenue de combat : roulis φ de l'os du bouclier autour de l'axe coude → poignet, calculé à chaque
+    image (comme makeShieldAim de La Crypte, qui vise à chaque image) et écrit dans `action` : un
+    roulis unique par action laissait le bouclier de chant, en planche, quand l'avant-bras tourne
+    (thrust, bras tendu). φ suit la précédente (continuité), et la garde si la visée est presque
+    dans l'axe de l'avant-bras."""
+    axis, face = Vector(shield["shield_axis"]), Vector(shield["shield_face"])
+    side = axis.cross(face)
+    phis, prev = [], 0.0
+    for q, w in zip(rotations, wanted):
+        a, b = (q @ face).dot(w), (q @ side).dot(w)
+        if math.hypot(a, b) > 0.2:
+            phi = math.atan2(b, a)
+            prev = phi + 2 * math.pi * round((prev - phi) / (2 * math.pi))
+        phis.append(prev)
+    bone = shield["shield_roll_bone"]
+    path = f'pose.bones["{bone}"].rotation_quaternion'
+    for layer in getattr(action, "layers", []):
+        for strip in layer.strips:
+            for bag in strip.channelbags:
+                for fc in [fc for fc in bag.fcurves if fc.data_path == path]:
+                    bag.fcurves.remove(fc)
+    armature.pose.bones[bone].rotation_mode = "QUATERNION"
+    keys = [Quaternion((0.0, 1.0, 0.0), phi) for phi in phis]
+    for i in range(4):
+        fc = action.fcurve_ensure_for_datablock(armature, path, index=i, group_name=bone)
+        fc.keyframe_points.add(len(keys))
+        fc.keyframe_points.foreach_set("co", [x for f, k in zip(frames, keys) for x in (float(f), k[i])])
+        for k in fc.keyframe_points:
+            k.interpolation = "LINEAR"
+        fc.update()
+
+
+def _add_roll_bone(armature, forearm: str, elbow, along) -> str:
+    """Os du bouclier (tenue de combat) : enfant de l'avant-bras, du coude le long de l'axe coude →
+    poignet du repos ; seul le bouclier en dépend."""
+    name = "Bouclier_roulis"
+    to_arm = armature.matrix_world.inverted()
+    previous = bpy.context.view_layer.objects.active
+    bpy.context.view_layer.objects.active = armature
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        eb = armature.data.edit_bones.new(name)
+        eb.head = to_arm @ Vector(elbow)
+        eb.tail = to_arm @ (Vector(elbow) + Vector(along) * 0.2)
+        eb.parent = armature.data.edit_bones[forearm]
+        eb.use_connect = False
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.context.view_layer.objects.active = previous
+    armature.pose.bones[name].rotation_mode = "QUATERNION"
+    return name
 
 
 def _transfer_weights(piece, body) -> None:
@@ -1032,8 +1121,9 @@ def _transfer_weights(piece, body) -> None:
 
 
 def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Path, fit: Fit | None = None,
-                     grip_action=None) -> bpy.types.Object:
+                     grip_action=None, shield_hold: str = "locomotion") -> bpy.types.Object:
     """Importe une pièce d'équipement, la recale, la lie à l'armature et affiche une ligne de calage.
+    `shield_hold` : tenue du bouclier (clé de SHIELD_HOLDS), « combat » pour l'atlas de combat.
 
     Armure (casque, plastron) : poids recopiés du corps, elle suit sa déformation. Pièce tenue (épée,
     bouclier ; ruling R14) : rigide comme un objet tenu, 100 % sur l'os de la main (épée) ou de
@@ -1060,7 +1150,13 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
                 piece["shield_upper"] = upper
             if chest:
                 piece["shield_chest"] = chest
-            _set_shield_share(piece, SHIELD_LOCOMOTION.forearm_share)
+            if shield_hold not in SHIELD_HOLDS:
+                raise ValueError(f"tenue du bouclier « {shield_hold} » inconnue ({', '.join(SHIELD_HOLDS)})")
+            piece["shield_hold"] = shield_hold
+            if shield_hold == "combat":
+                piece["shield_roll_bone"] = _add_roll_bone(armature, forearm, piece["shield_elbow"],
+                                                           piece["shield_axis"])
+            _set_shield_share(piece, SHIELD_HOLDS[shield_hold]["*"].forearm_share)
         elif slot in HELD_SIZE:
             bone = _hand_bone(armature, slot)
             grip = _fist_grip(armature, slot, grip_action) if slot in GRIP_FROM_POMMEL else None

@@ -100,7 +100,8 @@ class RenderSpec:
     posés à côté du GLB du corps sont appliqués s'il n'a pas de texture (`factory.textures`), leur
     couleur de base multipliée par `base_gain`. `weapon` (+ `weapon_level`) et `eyes` (points de
     repos glTF sur l'os Head) : accessoires de La Crypte (`factory.accessoires`), cuits dans le corps ;
-    les yeux visibles sont listés par image dans `rendu.json` (`glow`, points émissifs).
+    les yeux visibles sont listés par image dans `rendu.json` (`glow`, points émissifs). `shield_hold` :
+    tenue du bouclier (`factory.rig.SHIELD_HOLDS`), « combat » pour l'atlas de combat du chevalier.
     """
     body: Path
     items: list[Path]
@@ -119,6 +120,7 @@ class RenderSpec:
     weapon: str | None = None
     weapon_level: int = 1
     eyes: list = field(default_factory=list)
+    shield_hold: str = "locomotion"
     out: Path
 
     def rendered_dirs(self) -> list:
@@ -526,7 +528,8 @@ def _load(spec: RenderSpec):
         import_actions(armature, Path(spec.anims_from))
     # Prise de l'épée mesurée sur le poing fermé de l'attaque (R30), si elle est demandée.
     grip = find_action("attack", spec.actions.get("attack")) if "attack" in spec.anims else None
-    items = {stem: attach_equipment(body, armature, Path(p), spec.fits.get(stem), grip_action=grip)
+    items = {stem: attach_equipment(body, armature, Path(p), spec.fits.get(stem), grip_action=grip,
+                                    shield_hold=spec.shield_hold)
              for stem, p in zip(stems, spec.items)}
     item_objs = set(items.values())
     # Calque corps : tous les maillages déformés par l'armature (corps, yeux, cheveux…), hors pièces.

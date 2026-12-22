@@ -576,39 +576,73 @@ def _tip_vertices(glb) -> list:
     return tip
 
 
-@pytest.mark.parametrize("anim", ["parry", "block"])
-def test_shield_guards_forward_on_the_forearm_in_parry_and_block(anim):
+def _forearm_weight(shield, bone="LeftForeArm") -> float:
+    """Poids du bouclier qui suit l'avant-bras : sur l'os lui-même, ou sur un os enfant (roulis, tenue
+    de combat)."""
+    arm = shield.parent
+    total = 0.0
+    for g in shield.data.vertices[0].groups:
+        b = arm.data.bones.get(shield.vertex_groups[g.group].name)
+        if b is not None and (b.name == bone or (b.parent is not None and b.parent.name == bone)):
+            total += g.weight
+    return total
+
+
+@pytest.mark.parametrize("anim, hold", [("parry", "locomotion"), ("block", "locomotion"), ("parry", "combat"),
+                                        ("block", "combat"), ("idle", "combat")])
+def test_shield_guard_is_on_the_forearm_facing_forward_turned_outward(anim, hold):
     """Revue (combat, tâche 2) : en parade et en blocage, le bouclier à 30 % de l'avant-bras et tourné
-    vers l'extérieur restait derrière (axe à 70° de l'avant-bras, face à 90° de l'avant). Pour ces
-    actions il est tout entier sur l'avant-bras, pointe vers la main, face vers l'avant du torse
-    (qui suit la rotation du torse) ; repasser en marche rend la part et la visée de la locomotion."""
+    vers l'extérieur restait derrière (axe à 70° de l'avant-bras). En garde (parry, block ; idle aussi
+    en tenue de combat, C15) il est tout entier sur l'avant-bras, pointe vers la main, face vers l'avant
+    du torse (qui suit sa rotation) tournée de SHIELD_GUARD_OUT_DEG vers l'extérieur, pour se voir à
+    côté du corps de dos (C16) ; repasser en marche rend la tenue de la locomotion."""
     import bpy
     import numpy as np
-    from factory.rig import FORWARD, SHIELD_FOREARM_SHARE, use_action
+    from factory.rig import FORWARD, SHIELD_FOREARM_SHARE, SHIELD_GUARD_OUT_DEG, use_action
     body, arm = load_body(make_test_character(forearm=True, arm_actions=("parade", "marche")))
     glb = make_test_shield()
     boss, tip = _boss_vertices(glb), _tip_vertices(glb)
-    shield = attach_equipment(body, arm, glb)
+    shield = attach_equipment(body, arm, glb, shield_hold=hold)
     parade = next(a for a in bpy.data.actions if a.name.startswith("parade"))
     f0, f1 = use_action(arm, parade, anim)
+    out = math.radians(SHIELD_GUARD_OUT_DEG)
+    guard = FORWARD * math.cos(out) + Vector((-1, 0, 0)) * math.sin(out)   # bras gauche du test : -X
     for f, turn in ((f0, 0.0), (f1, 40.0)):
         bpy.context.scene.frame_set(int(f))
-        chest_forward = Matrix.Rotation(math.radians(turn), 3, "Z") @ FORWARD
+        wanted = Matrix.Rotation(math.radians(turn), 3, "Z") @ guard
         face = _shield_face(shield, boss)
-        assert math.degrees(face.angle(chest_forward)) < 8, f"image {f} : face loin de l'avant du torse"
+        assert math.degrees(face.angle(wanted)) < 8, f"image {f} : face loin de la garde"
         pts = np.array(_evaluated_world_vertices(shield)[0])
         forearm = arm.pose.bones["LeftForeArm"]
         along = (forearm.tail - forearm.head).normalized()
         long_axis = Vector(pts[tip].mean(axis=0) - pts.mean(axis=0)).normalized()
         assert math.degrees(long_axis.angle(along)) < 10, f"image {f} : pointe hors de l'axe de l'avant-bras"
-    weights = {g.name: g.index for g in shield.vertex_groups}
-
-    def forearm_weight():
-        return next(g.weight for g in shield.data.vertices[0].groups if g.group == weights["LeftForeArm"])
-
-    assert forearm_weight() == pytest.approx(1.0)
+    assert _forearm_weight(shield) == pytest.approx(1.0)
     use_action(arm, next(a for a in bpy.data.actions if a.name.startswith("marche")), "walk")
-    assert forearm_weight() == pytest.approx(SHIELD_FOREARM_SHARE)
+    assert _forearm_weight(shield) == pytest.approx(1.0 if hold == "combat" else SHIELD_FOREARM_SHARE)
+
+
+@pytest.mark.parametrize("anim", ["idle", "attack", "run"])
+def test_combat_hold_puts_the_shield_on_the_forearm_for_every_action(anim):
+    """Ruling C15 : dans l'atlas de combat, le bouclier est à 100 % sur l'avant-bras quelle que soit
+    l'action (sinon il se couchait en collier sur les épaules en attack et slashr) ; la tenue par
+    défaut (exploration) reste à SHIELD_FOREARM_SHARE pour ces mêmes noms."""
+    import bpy
+    from factory.rig import SHIELD_FOREARM_SHARE, use_action
+    weights = {}
+    for hold in ("locomotion", "combat"):
+        reset_scene()
+        body, arm = load_body(make_test_character(forearm=True, arm_actions=("marche",)))
+        shield = attach_equipment(body, arm, make_test_shield(), shield_hold=hold)
+        use_action(arm, next(a for a in bpy.data.actions if a.name.startswith("marche")), anim)
+        weights[hold] = _forearm_weight(shield)
+    assert weights == pytest.approx({"locomotion": SHIELD_FOREARM_SHARE, "combat": 1.0})
+
+
+def test_unknown_shield_hold_is_rejected():
+    body, arm = load_body(make_test_character(forearm=True))
+    with pytest.raises(ValueError, match="tenue du bouclier"):
+        attach_equipment(body, arm, make_test_shield(), shield_hold="parade")
 
 
 def test_numbered_spine_bones_are_paired_by_depth_not_by_number():
@@ -622,3 +656,34 @@ def test_numbered_spine_bones_are_paired_by_depth_not_by_number():
     assert match_bones(crypte, mixamo) == {
         "Hips": "mixamorig:Hips", "Spine02": "mixamorig:Spine", "Spine01": "mixamorig:Spine1",
         "Spine": "mixamorig:Spine2", "neck": "mixamorig:Neck", "LeftArm": "mixamorig:LeftArm"}
+
+
+def test_combat_hold_rolls_the_shield_at_every_frame():
+    """Revue (C15) : en thrust, l'avant-bras tendu tourne sur lui-même et un roulis unique par action
+    laissait le bouclier de chant, en planche. En tenue de combat, le roulis est visé à chaque image
+    (comme makeShieldAim de La Crypte) : la face reste sur la visée au début, au milieu et à la fin
+    d'une action où le bras tourne de 110° ; le bouclier reste rigide."""
+    import bpy
+    import numpy as np
+    from factory.rig import FORWARD, SHIELD_HOLDS, use_action
+    body, arm = load_body(make_test_character(arm_actions=("vrille",)))
+    glb = make_test_shield()
+    boss = _boss_vertices(glb)
+    shield = attach_equipment(body, arm, glb, shield_hold="combat")
+    out = math.radians(SHIELD_HOLDS["combat"]["*"].outward_deg)
+    wanted = FORWARD * math.cos(out) + Vector((-1, 0, 0)) * math.sin(out)
+    f0, f1 = use_action(arm, next(a for a in bpy.data.actions if a.name.startswith("vrille")), "run")
+    shapes = []
+    for f in (f0, (f0 + f1) / 2, f1):
+        bpy.context.scene.frame_set(int(f), subframe=f - int(f))
+        face = _shield_face(shield, boss)
+        target = wanted - _arm_down_axis(arm) * wanted.dot(_arm_down_axis(arm))
+        assert math.degrees(face.angle(target.normalized())) < 6, f"image {f}"
+        shapes.append(np.array(_evaluated_world_vertices(shield)[0]))
+    d = [np.linalg.norm(x[:50] - x[50:100], axis=1) for x in shapes]
+    assert np.abs(d[0] - d[2]).max() < 2e-3, "bouclier déformé"
+
+
+def _arm_down_axis(arm):
+    pb = arm.pose.bones["LeftArm"]
+    return (pb.tail - pb.head).normalized()

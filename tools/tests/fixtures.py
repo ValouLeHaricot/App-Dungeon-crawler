@@ -152,6 +152,8 @@ ARM_ACTIONS = {
     "marche": ("LeftArm", ((("Z", 70.0),) + ARM_DOWN, (("Z", 80.0),) + ARM_DOWN)),
     "garde": ("LeftArm", ((("Z", -40.0),) + ARM_DOWN, (("Z", -30.0),) + ARM_DOWN)),
     "coude": ("LeftForeArm", ((), (("Z", 60.0),))),
+    # « vrille » : bras baissé qui tourne sur lui-même de 110° pendant l'action (de τ = -40° à 70°).
+    "vrille": ("LeftArm", ((("Z", -40.0),) + ARM_DOWN, (("Z", 70.0),) + ARM_DOWN)),
     # « parade » (avec `forearm`) : avant-bras levé à la verticale devant l'épaule (Ry 90° amène -X sur
     # +Z), puis torse tourné de 40° vers la droite de l'écran (Rz), le bras suivant le torse.
     "parade": (("Spine", ((), (("Z", 40.0),))),

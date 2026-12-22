@@ -8,7 +8,8 @@
 # (../incoming/crypte/hero.glb, os sans préfixe mixamorig: et repos en A : reciblées par
 # factory/rig.py import_actions) sur le même corps et les mêmes pièces, direction de combat k = 5
 # seule, 10 images/s comme les monstres (budget mémoire de 120 Mo), sur place comme dans La Crypte
-# (déplacement gardé pour death). L'exploration (assets/hero/) n'est pas chargée en combat.
+# (déplacement gardé pour death), bouclier en tenue de combat (rulings C15, C16 : tout sur l'avant-bras,
+# garde tournée vers l'extérieur pour se voir de dos). L'exploration (assets/hero/) n'est pas chargée en combat.
 # Usage (depuis tools/) : sh fabriquer_heros.sh [animations]
 #                        sh fabriquer_heros.sh combat [animations]
 #                        sh fabriquer_heros.sh monstres [ghoul skeleton jailer king]
@@ -23,7 +24,7 @@ if [ "$1" = combat ]; then
     ANIMS=${2:-idle,attack,slashr,upper,thrust,finish,dodge,parry,block,hit,death,run}
     DEST=../assets/hero-combat
     SOURCE=../incoming/crypte/hero.glb
-    set -- --dirs 5 --fps 10 --in-place --keep-root-motion death
+    set -- --dirs 5 --fps 10 --in-place --keep-root-motion death --shield-hold combat
 else
     ANIMS=${1:-idle=Idle_11,walk=Walking,attack=Right_Hand_Sword_Slash,hit=Hit_Reaction}
     DEST=../assets/hero
