@@ -320,3 +320,25 @@ def test_only_requested_directions_are_rendered(monster):
     assert len(color_frames(out, "corps")) == 2 * counts["corps"]["bend"]
     meta = json.loads((out / "rendu.json").read_text())
     assert meta["directions"] == 8 and meta["dirs"] == [0, 1]
+
+
+def test_render_only_requested_directions(tmp_path):
+    """Combat (tâche 2) : le chevalier n'est vu qu'en k = 5 ; `--dirs 5` ne rend que des images 5_*,
+    pour le corps comme pour l'équipement, et l'atlas l'écrit (`dirs: [5]` par animation)."""
+    from factory.__main__ import main
+    reset_scene()
+    raw = tmp_path / "rendu"
+    spec5 = RenderSpec(body=make_test_character(), items=[make_test_helmet()], anims=["bend"], hero_px=24,
+                       dirs=[5], out=raw)
+    counts = render_layers(spec5)
+    for layer in ("corps", "casque_test"):
+        assert {p.name.split("_")[0] for p in color_frames(raw, layer)} == {"5"}
+        assert len(color_frames(raw, layer)) == counts[layer]["bend"]
+    reset_scene()
+    out = tmp_path / "atlas"
+    assert main(["--body", str(make_test_character()), "--items", str(make_test_helmet()), "--anims", "bend",
+                 "--hero-px", "24", "--dirs", "5", "--out", str(out)]) == 0
+    for layer in ("corps", "casque_test"):
+        bend = json.loads((out / f"{layer}.json").read_text())["anims"]["bend"]
+        assert bend["dirs"] == [5]
+        assert [len(r) > 0 for r in bend["rects"]] == [k == 5 for k in range(8)]

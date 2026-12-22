@@ -255,9 +255,9 @@ def _match_any(name: str, keywords) -> bool:
     return any(k in low for k in keywords)
 
 
-def root_drift(armature, action, frames) -> float:
+def root_drift(armature, action, frames, anim: str | None = None) -> float:
     """Plus grand écart horizontal (m, monde) des hanches par rapport à la première image."""
-    _use_action(armature, action)
+    _use_action(armature, action, anim)
     hip = _hip_bone(armature)
     positions = []
     for f in frames:
@@ -272,7 +272,7 @@ def root_motion_warnings(armature, frames_by_anim, body_height: float) -> list:
     for name, (action, frames) in frames_by_anim.items():
         if name not in LOOP_ANIMS or len(frames) < 2:
             continue
-        drift = root_drift(armature, action, frames)
+        drift = root_drift(armature, action, frames, name)
         if drift > ROOT_DRIFT_WARN * body_height:
             warnings.append(
                 f"Attention : l'animation « {name} » ({action.name}) déplace les hanches de {drift:.2f} m "
@@ -454,7 +454,7 @@ def _framing(spec: RenderSpec, armature, body_objs, all_objs, frames_by_anim) ->
     extent = np.zeros(4)  # gauche, droite, haut, bas (pixels, valeurs positives)
     for anim, (action, frames) in list(frames_by_anim.items()) or [(None, (None, [None]))]:
         if action is not None:
-            _use_action(armature, action)
+            _use_action(armature, action, anim)
         for f in frames:
             if f is not None:
                 _pose(armature, f, anim, all_objs)
@@ -556,7 +556,8 @@ def _resolve_anims(spec: RenderSpec, armature) -> dict:
     frames_by_anim = {}
     for name in spec.anims:
         action = find_action(name, spec.actions.get(name))
-        frames_by_anim[name] = (action, _sample_frames(_use_action(armature, action), spec.fps, name in LOOP_ANIMS))
+        frames_by_anim[name] = (action, _sample_frames(_use_action(armature, action, name), spec.fps,
+                                                       name in LOOP_ANIMS))
     if spec.in_place:
         actions = {action.name: (name, action) for name, (action, _) in frames_by_anim.items()}
         keep = [a.name for name, a in actions.values() if name in spec.keep_root_motion]
@@ -638,7 +639,7 @@ def render_layers(spec: RenderSpec) -> dict:
     with tempfile.TemporaryDirectory(prefix="rendu_") as tmp:
         tmp = Path(tmp)
         for anim, (action, frames) in frames_by_anim.items():
-            _use_action(armature, action)
+            _use_action(armature, action, anim)
             for layer in layers:
                 (out / layer / anim).mkdir(parents=True, exist_ok=True)
                 counts[layer][anim] = len(frames)
@@ -762,7 +763,7 @@ def render_preview(spec: RenderSpec, out_png: Path) -> dict:
         print(warning)
     if "idle" in frames_by_anim:
         action, frames = frames_by_anim["idle"]
-        _use_action(armature, action)
+        _use_action(armature, action, "idle")
         _pose(armature, frames[0], "idle", all_objs)
         print("pose de l'aperçu : première image de idle")
     else:

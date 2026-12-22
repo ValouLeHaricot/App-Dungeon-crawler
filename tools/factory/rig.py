@@ -53,6 +53,10 @@ GRIP_FROM_POMMEL = {"hand_r": 0.17}
 # d'un os de bras du même côté) et l'avant-bras : SHIELD_FOREARM_SHARE de la rotation de
 # l'avant-bras (mélange par quaternions duaux, donc sans déformation) ; tout sur l'avant-bras, le
 # coude qui plie en marche (jusqu'à ≈ 60°) le couchait vers l'avant comme une planche.
+# Combat (tâche 2) : en parade et en blocage (animations de La Crypte), le bouclier à 30 % de
+# l'avant-bras et tourné vers l'extérieur restait derrière le bras (axe à ≈ 70° de l'avant-bras, face
+# à ≈ 90° de l'avant). Ces actions le mettent tout entier sur l'avant-bras, face vers l'avant du torse
+# (`SHIELD_POSES`) ; les autres gardent la tenue de la locomotion (`SHIELD_LOCOMOTION`).
 SHIELD_SLOT = "hand_l"
 SHIELD_TILT_DEG = 45.0
 SHIELD_FOREARM_SHARE = 0.3
@@ -90,11 +94,27 @@ SKIN_MAX_EDGE = 0.02
 SKIN_SUBDIVISIONS = 10   # passes au plus (chaque passe coupe en deux les arêtes trop longues)
 # Prise de l'épée (R30) : nombre d'images examinées pour trouver le poing le plus fermé de l'attaque.
 FIST_SAMPLES = 24
+# Actions d'un autre GLB (`import_actions`) : au-delà de cet écart de rotation au repos sur un os commun,
+# les squelettes n'ont pas le même repos et les actions sont reciblées image par image.
+RETARGET_TOLERANCE_DEG = 1.0
 # Ruling R17 : au-delà de ce nombre de faces, une pièce est décimée avant calage et transfert de poids
 # (les pièces Meshy font jusqu'à 2,5 M de faces ; à ~56 px de haut la différence est invisible).
 MAX_PIECE_FACES = 25_000
 # Avant du personnage : -Y Blender (= +Z glTF, convention Meshy).
 FORWARD = Vector((0.0, -1.0, 0.0))
+
+
+@dataclass(frozen=True)
+class ShieldPose:
+    """Tenue du bouclier pour une action : part de la rotation de l'avant-bras (le reste au bras) et
+    visée de la face, « outward » (extérieur incliné de SHIELD_TILT_DEG vers l'avant, fixe dans le
+    monde) ou « forward » (avant du torse : suit sa rotation)."""
+    forearm_share: float
+    aim: str
+
+
+SHIELD_LOCOMOTION = ShieldPose(SHIELD_FOREARM_SHARE, "outward")
+SHIELD_POSES = {"parry": ShieldPose(1.0, "forward"), "block": ShieldPose(1.0, "forward")}
 
 
 @dataclass(frozen=True)
@@ -175,8 +195,10 @@ def load_body(glb: Path) -> tuple:
     return body, armature
 
 
-def use_action(armature, action) -> list:
-    """Active l'action sur l'armature ; renvoie les images (scène) à échantillonner.
+def use_action(armature, action, anim: str | None = None) -> list:
+    """Active l'action sur l'armature ; renvoie les images (scène) à échantillonner. `anim` : nom
+    logique de l'animation (parry, walk…), qui choisit la tenue du bouclier (`SHIELD_POSES`) ; à
+    défaut, le nom de l'action.
 
     Créneau (slot, Blender ≥ 4.4) : un créneau d'objet, de préférence celui qui porte le nom de
     l'armature (les autres peuvent viser un autre objet du fichier).
@@ -189,47 +211,261 @@ def use_action(armature, action) -> list:
     if slots:
         named = [sl for sl in slots if sl.name_display == armature.name]
         ad.action_slot = (named or slots)[0]
-    orient_shields(armature, action)
+    orient_shields(armature, action, anim)
     return list(action.frame_range)
 
 
+def bone_key(name: str) -> str:
+    """Nom d'os comparable d'un squelette à l'autre : sans préfixe (`mixamorig:`), en minuscules,
+    nombres sans zéros de tête (`Spine01` de La Crypte = `Spine1` de Mixamo)."""
+    base = name.rsplit(":", 1)[-1].lower()
+    return re.sub(r"\d+", lambda m: str(int(m.group())), base)
+
+
+def match_bones(source: dict, target: dict) -> dict:
+    """{os source: os du corps} ; `source`, `target` : {nom d'os: profondeur dans la hiérarchie}. Les os
+    se correspondent par `bone_key`. Une famille numérotée (`Spine`, `Spine1`, `Spine2`…, même nom aux
+    chiffres près) présente en nombre égal des deux côtés est appariée dans l'ordre de la profondeur :
+    La Crypte numérote sa colonne depuis le haut (Spine02 sous Spine01 sous Spine), Mixamo depuis le
+    bas."""
+    def families(bones):
+        out = {}
+        for name in bones:
+            out.setdefault(re.sub(r"\d+", "", bone_key(name)), []).append(name)
+        return out
+
+    by_key = {}
+    for name in sorted(target, key=lambda n: (target[n], n)):
+        by_key.setdefault(bone_key(name), name)
+    mapping = {s: by_key[bone_key(s)] for s in source if bone_key(s) in by_key}
+    src_families, dst_families = families(source), families(target)
+    for stem, names in src_families.items():
+        others = dst_families.get(stem, [])
+        if len(names) > 1 and len(names) == len(others):
+            pairs = zip(sorted(names, key=lambda n: source[n]), sorted(others, key=lambda n: target[n]))
+            mapping.update(dict(pairs))
+    return mapping
+
+
+def _rotation(matrix) -> Quaternion:
+    return matrix.to_3x3().normalized().to_quaternion()
+
+
+def _action_curves(action) -> list:
+    return [fc for layer in getattr(action, "layers", []) for strip in layer.strips
+            for bag in strip.channelbags for fc in bag.fcurves]
+
+
+def _same_rest(source, armature, mapping: dict) -> bool:
+    """Repos identiques (à RETARGET_TOLERANCE_DEG près pour chaque os, même échelle d'armature) : les
+    courbes de l'une valent pour l'autre."""
+    scales = source.matrix_world.to_scale(), armature.matrix_world.to_scale()
+    if any(abs(a - b) > 0.01 * max(abs(b), 1e-9) for a, b in zip(*scales)):
+        return False
+    for src, dst in mapping.items():
+        a = _rotation(source.matrix_world @ source.data.bones[src].matrix_local)
+        b = _rotation(armature.matrix_world @ armature.data.bones[dst].matrix_local)
+        if math.degrees(a.rotation_difference(b).angle) > RETARGET_TOLERANCE_DEG:
+            return False
+    return True
+
+
+def _rename_bones(action, mapping: dict) -> None:
+    """Courbes `pose.bones["source"]…` renvoyées sur les os du corps."""
+    for fc in _action_curves(action):
+        m = re.match(r'pose\.bones\["(.+?)"\](.*)', fc.data_path)
+        if m and m.group(1) in mapping and mapping[m.group(1)] != m.group(1):
+            fc.data_path = f'pose.bones["{mapping[m.group(1)]}"]{m.group(2)}'
+
+
+def _object_actions() -> list:
+    """Actions de la scène qui animent un objet (pas les clés de forme)."""
+    return [a for a in bpy.data.actions
+            if not getattr(a, "slots", None) or any(sl.target_id_type == "OBJECT" for sl in a.slots)]
+
+
+def _tightest_fist(armature, actions) -> dict:
+    """Pose (rotation de base par os) des os sous les deux mains, à l'image où les doigts sont le plus
+    repliés parmi `actions` (celles du corps) ; {} sans doigts ou sans action."""
+    hands = []
+    for slot in ("hand_r", "hand_l"):
+        try:
+            hands.append(armature.pose.bones[_hand_bone(armature, slot)])
+        except RigError:
+            continue
+    chains = [c for h in hands for c in _finger_chains(h)]
+    if not chains or not actions:
+        return {}
+    held = [b for h in hands for b in h.children_recursive]
+    ad = armature.animation_data or armature.animation_data_create()
+    saved = (ad.action, getattr(ad, "action_slot", None), bpy.context.scene.frame_current)
+    best = None
+    try:
+        for action in actions:
+            first, last = use_action(armature, action)
+            for i in range(FIST_SAMPLES + 1):
+                frame = first + (last - first) * i / FIST_SAMPLES
+                bpy.context.scene.frame_set(int(frame), subframe=frame - int(frame))
+                curl = sum((c[-1].tail - c[0].parent.head).length for c in chains)
+                if best is None or curl < best[0]:
+                    best = (curl, {b.name: b.matrix_basis.to_quaternion() for b in held},
+                            f"« {action.name} » image {frame:.1f}")
+    finally:
+        ad.action = saved[0]
+        if saved[1] is not None and hasattr(ad, "action_slot"):
+            ad.action_slot = saved[1]
+        bpy.context.scene.frame_set(saved[2])
+    print(f"doigts absents de l'animation source : poing de {best[2]}")
+    return best[1]
+
+
+def _retarget(source, src_action, armature, mapping: dict, held: dict):
+    """Action de `source` rejouée sur `armature` aux repos différents (La Crypte en A, Meshy en T).
+
+    À chaque image (pas d'une image de scène, plus la dernière clé), chaque os du corps prend la
+    rotation monde de son homologue, corrigée de l'écart de direction des os au repos :
+    R = Rsource · Rsource_repos⁻¹ · C · Rcorps_repos, où C est la plus petite rotation qui amène
+    la direction (tête → queue) de l'os du corps au repos sur celle de l'os source au repos. La racine
+    (hanches) se déplace comme celle de la source, mise à l'échelle des hauteurs de hanches. Les os
+    sans homologue sous les mains prennent la pose `held` (poing), les autres restent au repos. Toutes
+    les rotations sont écrites (une action qui en omettrait garderait la pose de la précédente)."""
+    targets = {dst: src for src, dst in mapping.items()}
+    world_t = armature.matrix_world
+    q_world_t = _rotation(world_t)
+    rest_src = {s: source.matrix_world @ source.data.bones[s].matrix_local for s in mapping}
+    correction, offset = {}, {}
+    for dst, src in targets.items():
+        rest_dst = world_t @ armature.data.bones[dst].matrix_local
+        d_src = (rest_src[src].to_3x3().normalized() @ Vector((0.0, 1.0, 0.0))).normalized()
+        d_dst = (rest_dst.to_3x3().normalized() @ Vector((0.0, 1.0, 0.0))).normalized()
+        correction[dst] = d_dst.rotation_difference(d_src)
+        offset[dst] = _rotation(rest_src[src]).inverted() @ correction[dst] @ _rotation(rest_dst)
+    order = sorted(armature.data.bones, key=lambda b: len(b.parent_recursive))
+    root = next((b for b in order if b.parent is None and b.name in targets), None)
+    if root is not None:
+        src_root = targets[root.name]
+        root_rest_src = rest_src[src_root].translation
+        root_rest_dst = world_t @ root.head_local
+        ratio = root_rest_dst.z / root_rest_src.z if abs(root_rest_src.z) > 1e-6 else 1.0
+
+    f0, f1 = src_action.frame_range
+    frames = [f0 + i for i in range(int(math.floor(f1 - f0)) + 1)]
+    if f1 - frames[-1] > 1e-3:
+        frames.append(f1)
+    use_action(source, src_action)
+    keys = {b.name: [] for b in order}
+    root_keys = []
+    for f in frames:
+        bpy.context.scene.frame_set(int(math.floor(f)), subframe=f - math.floor(f))
+        pose = {}
+        for bone in order:
+            rest = bone.matrix_local
+            base = rest if bone.parent is None else \
+                pose[bone.parent.name] @ bone.parent.matrix_local.inverted() @ rest
+            if bone.name in targets:
+                src_pb = source.pose.bones[targets[bone.name]]
+                q = q_world_t.inverted() @ _rotation(source.matrix_world @ src_pb.matrix) @ offset[bone.name]
+                head = base.translation
+                if bone is root:
+                    moved = (source.matrix_world @ src_pb.head) - root_rest_src
+                    head = world_t.inverted() @ (root_rest_dst + moved * ratio)
+                pose[bone.name] = Matrix.Translation(head) @ q.to_matrix().to_4x4()
+            elif bone.name in held:
+                pose[bone.name] = base @ held[bone.name].to_matrix().to_4x4()
+            else:
+                pose[bone.name] = base
+            basis = base.inverted() @ pose[bone.name]
+            q = basis.to_quaternion()
+            if keys[bone.name] and keys[bone.name][-1].dot(q) < 0:
+                q.negate()
+            keys[bone.name].append(q)
+            if bone is root:
+                root_keys.append(basis.translation.copy())
+
+    name = re.sub(r"\.\d{3}$", "", src_action.name)
+    bpy.data.actions.remove(src_action)
+    action = bpy.data.actions.new(name)
+    ad = armature.animation_data or armature.animation_data_create()
+    saved = ad.action
+    ad.action = action
+    try:
+        def write(path, index, group, values):
+            fc = action.fcurve_ensure_for_datablock(armature, path, index=index, group_name=group)
+            fc.keyframe_points.add(len(frames))
+            fc.keyframe_points.foreach_set("co", [x for pair in zip(frames, values) for x in pair])
+            for k in fc.keyframe_points:
+                k.interpolation = "LINEAR"
+            fc.update()
+
+        for bone in order:
+            path = f'pose.bones["{bone.name}"]'
+            armature.pose.bones[bone.name].rotation_mode = "QUATERNION"
+            for i in range(4):
+                write(path + ".rotation_quaternion", i, bone.name, [q[i] for q in keys[bone.name]])
+            if bone is root:
+                for i in range(3):
+                    write(path + ".location", i, bone.name, [v[i] for v in root_keys])
+    finally:
+        ad.action = saved
+    return action
+
+
 def import_actions(armature: bpy.types.Object, glb: Path) -> list:
-    """Ruling R31 : importe les actions d'un autre GLB au même squelette (mêmes noms d'os) pour les
-    jouer sur `armature` ; les courbes visent les os par nom. Les objets du GLB sont retirés. Une action
-    dont le nom existe déjà dans la scène est écartée (celle du corps l'emporte). Renvoie les noms des
-    actions ajoutées."""
+    """Ruling R31 : importe les actions d'un autre GLB pour les jouer sur `armature`. Les os se
+    correspondent par nom sans préfixe ni casse (`bone_key`). Même repos (R31 : heros_corps →
+    heros_torse_nu) : les courbes sont gardées, renvoyées sur les os du corps. Repos différents (La
+    Crypte, en A, sans doigts) : l'action est reciblée image par image (`_retarget`), doigts du corps
+    fermés en poing (`_tightest_fist`). Les objets du GLB sont retirés. Une action dont le nom existe
+    déjà dans la scène est écartée (celle du corps l'emporte). Renvoie les noms des actions ajoutées."""
     glb = Path(glb)
     before_objects = set(bpy.context.scene.objects)
     before_actions = set(bpy.data.actions)
     existing = {a.name for a in before_actions}
+    held = None
     bpy.ops.import_scene.gltf(filepath=str(glb))
     new_objects = [o for o in bpy.context.scene.objects if o not in before_objects]
     sources = [o for o in new_objects if o.type == "ARMATURE"]
-    source_bones = {b.name for o in sources for b in o.data.bones}
-    common = source_bones & {b.name for b in armature.data.bones}
+    source = sources[0] if sources else None
+    source_bones = {b.name for b in source.data.bones} if source else set()
+    mapping = match_bones({b.name: len(b.parent_recursive) for b in source.data.bones} if source else {},
+                          {b.name: len(b.parent_recursive) for b in armature.data.bones})
+    same = bool(mapping) and _same_rest(source, armature, mapping)
     added, skipped = [], []
-    for action in [a for a in bpy.data.actions if a not in before_actions]:
-        base = re.sub(r"\.\d{3}$", "", action.name)
-        if base in existing or not common:
-            skipped.append(base)
-            bpy.data.actions.remove(action)
-        else:
+    try:
+        for action in [a for a in bpy.data.actions if a not in before_actions]:
+            base = re.sub(r"\.\d{3}$", "", action.name)
+            if base in existing or not mapping:
+                skipped.append(base)
+                bpy.data.actions.remove(action)
+                continue
+            if same:
+                _rename_bones(action, mapping)
+            else:
+                if held is None:
+                    held = _tightest_fist(armature, [a for a in _object_actions() if a in before_actions])
+                action = _retarget(source, action, armature, mapping, held)
             action.use_fake_user = True
             added.append(action.name)
-    datas = [o.data for o in new_objects if o.data is not None]
-    for o in new_objects:
-        bpy.data.objects.remove(o, do_unlink=True)
-    for d in datas:
-        if isinstance(d, bpy.types.Mesh) and d.users == 0:
-            bpy.data.meshes.remove(d)
-        elif isinstance(d, bpy.types.Armature) and d.users == 0:
-            bpy.data.armatures.remove(d)
-    if not common:
+    finally:
+        datas = [o.data for o in new_objects if o.data is not None]
+        for o in new_objects:
+            bpy.data.objects.remove(o, do_unlink=True)
+        for d in datas:
+            if isinstance(d, bpy.types.Mesh) and d.users == 0:
+                bpy.data.meshes.remove(d)
+            elif isinstance(d, bpy.types.Armature) and d.users == 0:
+                bpy.data.armatures.remove(d)
+    if not mapping:
         raise RigError(f"{glb.name} : aucun os commun avec le corps (os du fichier : "
                        f"{', '.join(sorted(source_bones)) or 'aucun'})")
-    missing = source_bones - common
+    missing = source_bones - set(mapping)
     if missing:
         print(f"{glb.name} : {len(missing)} os absents du corps, ignorés : {', '.join(sorted(missing))}")
+    if not same:
+        print(f"{glb.name} : repos différent de celui du corps, actions reciblées ({len(mapping)} os)")
+    renamed = [f"{s} → {d}" for s, d in sorted(mapping.items()) if bone_key(s) != bone_key(d)]
+    if renamed:
+        print(f"{glb.name} : os appariés dans l'ordre de la hiérarchie : {', '.join(renamed)}")
     if skipped:
         print(f"{glb.name} : actions déjà présentes sur le corps, gardées telles quelles : {', '.join(skipped)}")
     print(f"{glb.name} : {len(added)} action(s) importée(s) : {', '.join(added) or 'aucune'}")
@@ -692,14 +928,29 @@ def _fit_shield(piece, armature, body_height: float, body_centre, name: str, fit
     return True, scale, destination - center, forearm.name
 
 
-def _shield_bones(armature, forearm: str) -> list:
-    """[(os, poids)] du bouclier : l'avant-bras, et le bras (son parent) s'il en est un du même côté."""
+def _shield_bones(armature, forearm: str) -> tuple:
+    """(bras, avant-bras, torse) du bouclier : le bras est le parent de l'avant-bras s'il s'agit d'un os
+    de bras du même côté (sinon None : tout sur l'avant-bras) ; le torse, le plus proche ancêtre dont
+    le nom contient spine ou chest (None s'il n'y en a pas)."""
     bone = armature.data.bones[forearm]
     side = ANCHORS[SHIELD_SLOT][1]
     upper = bone.parent
-    if upper is not None and "arm" in upper.name.lower() and side in upper.name.lower():
-        return [(upper.name, 1.0 - SHIELD_FOREARM_SHARE), (forearm, SHIELD_FOREARM_SHARE)]
-    return [(forearm, 1.0)]
+    if upper is None or "arm" not in upper.name.lower() or side not in upper.name.lower():
+        upper = None
+    chest = next((b.name for b in bone.parent_recursive if _match(b.name, ("spine", "chest"))), None)
+    return (upper.name if upper else None), forearm, chest
+
+
+def _set_shield_share(shield, share: float) -> None:
+    """Poids du bouclier : `share` sur l'avant-bras, le reste sur le bras (s'il y en a un)."""
+    upper = shield.get("shield_upper")
+    weights = [(upper, 1.0 - share), (shield["shield_forearm"], share)] if upper else \
+        [(shield["shield_forearm"], 1.0)]
+    every = list(range(len(shield.data.vertices)))
+    for name, w in weights:
+        group = shield.vertex_groups.get(name) or shield.vertex_groups.new(name=name)
+        group.add(every, w, "REPLACE")
+    shield["shield_bones"] = dict(weights)
 
 
 def _bone_rotation(armature, name: str):
@@ -722,30 +973,42 @@ def _blended_rotation(armature, weights):
     return Quaternion(total).normalized()
 
 
-def orient_shields(armature, action) -> None:
-    """Task 8e : tourne chaque bouclier lié à `armature` autour de l'axe coude → poignet du repos pour
-    que sa face pointe au mieux, en moyenne sur toutes les images de `action`, vers la face voulue
-    (extérieur incliné vers l'avant). Le score Σ face(φ)·voulue = A cos φ + B sin φ est maximal en
-    φ = atan2(B, A). L'image courante de la scène est rétablie."""
+def orient_shields(armature, action, anim: str | None = None) -> None:
+    """Tenue de chaque bouclier lié à `armature` pour `action` (`SHIELD_POSES[anim]`, nom logique ou, à
+    défaut, nom de l'action ; sinon SHIELD_LOCOMOTION) : poids bras / avant-bras, puis rotation autour
+    de l'axe coude → poignet du repos pour que sa face pointe au mieux, en moyenne sur toutes les images
+    de l'action, vers la face voulue (Task 8e) : l'extérieur incliné vers l'avant, fixe dans le monde,
+    ou l'avant du torse, tourné avec lui à chaque image. Le score Σ face(φ)·voulue = A cos φ + B sin φ
+    est maximal en φ = atan2(B, A). L'image courante de la scène est rétablie."""
     shields = [o for o in armature.children if "shield_face" in o]
     if not shields:
         return
+    name = re.sub(r"\.\d{3}$", "", anim or action.name.rsplit("|", 1)[-1]).lower()
+    pose = SHIELD_POSES.get(name, SHIELD_LOCOMOTION)
+    for o in shields:
+        _set_shield_share(o, pose.forearm_share)
     scene = bpy.context.scene
     current = (scene.frame_current, scene.frame_subframe)
     f0, f1 = (int(math.floor(action.frame_range[0])), int(math.ceil(action.frame_range[1])))
-    rotations = {}
+    rotations, wanted = {}, {}
     for f in range(f0, f1 + 1):
         scene.frame_set(f)
         for o in shields:
-            weights = [(name, float(w)) for name, w in o["shield_bones"].items()]
+            weights = [(n, float(w)) for n, w in o["shield_bones"].items()]
             rotations.setdefault(o.name, []).append(_blended_rotation(armature, weights))
+            if pose.aim == "forward":
+                chest = o.get("shield_chest")
+                turn = _bone_rotation(armature, chest) if chest else Quaternion()
+                wanted.setdefault(o.name, []).append(turn @ FORWARD)
+            else:
+                wanted.setdefault(o.name, []).append(Vector(o["shield_wanted"]))
     scene.frame_set(current[0], subframe=current[1])
     for o in shields:
         elbow, axis = Vector(o["shield_elbow"]), Vector(o["shield_axis"])
-        face, wanted = Vector(o["shield_face"]), Vector(o["shield_wanted"])
+        face = Vector(o["shield_face"])
         side = axis.cross(face)
-        a = sum((q @ face).dot(wanted) for q in rotations[o.name])
-        b = sum((q @ side).dot(wanted) for q in rotations[o.name])
+        a = sum((q @ face).dot(w) for q, w in zip(rotations[o.name], wanted[o.name]))
+        b = sum((q @ side).dot(w) for q, w in zip(rotations[o.name], wanted[o.name]))
         phi = math.atan2(b, a)
         if abs(phi) > 1e-6:
             _apply(o, Matrix.Translation(elbow) @ Matrix.Rotation(phi, 4, axis) @ Matrix.Translation(-elbow))
@@ -791,10 +1054,13 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
         if slot == SHIELD_SLOT:
             moved, scale, move, bone = _fit_shield(piece, armature, body_height, (body_box[0] + body_box[1]) / 2,
                                                    glb.name, fit)
-            weights = _shield_bones(armature, bone)
-            for name, w in weights:
-                piece.vertex_groups.new(name=name).add(list(range(len(piece.data.vertices))), w, "REPLACE")
-            piece["shield_bones"] = dict(weights)
+            upper, forearm, chest = _shield_bones(armature, bone)
+            piece["shield_forearm"] = forearm
+            if upper:
+                piece["shield_upper"] = upper
+            if chest:
+                piece["shield_chest"] = chest
+            _set_shield_share(piece, SHIELD_LOCOMOTION.forearm_share)
         elif slot in HELD_SIZE:
             bone = _hand_bone(armature, slot)
             grip = _fist_grip(armature, slot, grip_action) if slot in GRIP_FROM_POMMEL else None

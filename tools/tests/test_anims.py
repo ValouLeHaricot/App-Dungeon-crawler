@@ -190,7 +190,7 @@ def test_imported_action_with_a_name_already_on_the_body_is_skipped(capsys):
 
 
 def test_actions_from_a_different_skeleton_are_refused():
-    source = make_test_character(prefix="autre:", action="wave")
+    source = make_test_character(prefix="autre_", action="wave")
     body, arm = load_body(make_test_character())
     with pytest.raises(RigError, match="aucun os commun"):
         import_actions(arm, source)

@@ -11,7 +11,7 @@ from tests.fixtures import (
     make_test_character, make_test_helmet, make_test_plastron, make_test_shield, make_test_sword,
     max_distance_to_surface, reset_scene, set_frame,
 )
-from mathutils import Vector  # noqa: E402 - disponible une fois bpy importé
+from mathutils import Matrix, Vector  # noqa: E402 - disponible une fois bpy importé
 
 
 @pytest.fixture(autouse=True)
@@ -472,3 +472,153 @@ def test_sword_handle_sits_in_the_fist_blade_out_of_the_thumb_side():
     assert off_axis < 0.15 * length                       # épée couchée sur l'axe du poing
     assert max(t) > 3 * -min(t)                           # lame côté index, pommeau dépasse peu
     assert -min(t) == pytest.approx(GRIP_FROM_POMMEL["hand_r"] * length, abs=0.01)
+
+
+# --- animations de combat de La Crypte (combat, tâche 2) ---------------------------------------
+
+def _bone_directions(arm, names, frames) -> list:
+    """Direction monde (tête → queue) de chaque os de `names`, à chaque image de `frames`."""
+    import bpy
+    out = []
+    for f in frames:
+        bpy.context.scene.frame_set(int(f), subframe=f - int(f))
+        for n in names:
+            pb = arm.pose.bones[n]
+            out.append((arm.matrix_world @ pb.tail - arm.matrix_world @ pb.head).normalized())
+    return out
+
+
+def test_import_actions_matches_bones_without_prefix():
+    """Le héros de La Crypte nomme ses os `Spine`, `RightArm`… ; le corps Meshy `mixamorig:Spine`…
+    L'action importée fait bouger les os du corps (préfixe et casse ignorés)."""
+    import bpy
+    from factory.rig import import_actions, use_action
+    source = make_test_character(action="wave")
+    body, arm = load_body(make_test_character(prefix="mixamorig:"))
+    assert import_actions(arm, source) == ["wave"]
+    hand = arm.pose.bones["mixamorig:RightHand"]
+    bpy.context.view_layer.update()
+    rest = arm.matrix_world @ hand.tail
+    f0, f1 = use_action(arm, next(a for a in bpy.data.actions if a.name == "wave"))
+    bpy.context.scene.frame_set(int(f1))
+    assert (arm.matrix_world @ hand.tail - rest).length > 0.5
+
+
+def test_import_actions_retargets_a_skeleton_with_another_rest_pose():
+    """Repos différents (La Crypte en A, bras baissés ; Meshy en T) : rejouer les rotations relatives
+    au repos laisserait les bras du corps à l'horizontale. Chaque os du corps prend la direction monde
+    de son homologue dans l'animation source, à chaque image."""
+    import bpy
+    from factory.rig import import_actions, use_action
+    source = make_test_character(action="wave", arm_drop_deg=60)
+    names = ["Spine", "Head", "RightArm", "RightHand", "LeftArm", "LeftHand"]
+    _, src = load_body(source)
+    f0, f1 = use_action(src, next(a for a in bpy.data.actions if a.name == "wave"))
+    frames = (f0, (f0 + f1) / 2, f1)
+    wanted = _bone_directions(src, names, frames)
+    reset_scene()
+    body, arm = load_body(make_test_character(prefix="mixamorig:"))
+    import_actions(arm, source)
+    use_action(arm, next(a for a in bpy.data.actions if a.name == "wave"))
+    got = _bone_directions(arm, ["mixamorig:" + n for n in names], frames)
+    for i, (w, g) in enumerate(zip(wanted, got)):
+        assert math.degrees(w.angle(g)) < 2, f"{names[i % len(names)]}, image {frames[i // len(names)]}"
+    assert wanted[names.index("RightArm")].z < -0.8      # bras baissé (60°) dès la première image
+
+
+def test_retargeted_actions_close_the_fingers_the_source_does_not_have():
+    """La Crypte n'a pas d'os de doigts : sans eux, les mains du corps Meshy resteraient ouvertes et
+    l'épée flotterait. Les doigts du corps prennent la pose de son poing le plus fermé (parmi ses
+    propres actions) pendant les actions importées."""
+    import bpy
+    from factory.rig import import_actions, use_action
+    from tests.fixtures import CURL_DEG
+    body, arm = load_body(make_test_character(prefix="mixamorig:", fist=True))
+    import_actions(arm, make_test_character(action="wave", arm_drop_deg=30))
+    hand, tip = arm.pose.bones["mixamorig:RightHand"], arm.pose.bones["mixamorig:RightHandIndex3"]
+    open_length = (tip.bone.tail_local - hand.bone.head_local).length
+    use_action(arm, next(a for a in bpy.data.actions if a.name == "wave"))
+    for f in (1, 5, 10):
+        bpy.context.scene.frame_set(f)
+        curled = (tip.tail - hand.head).length
+        assert curled < open_length - 0.03, f"image {f} : doigts ouverts"
+        finger = arm.pose.bones["mixamorig:RightHandIndex1"]
+        bend = finger.matrix_basis.to_quaternion().angle
+        assert math.degrees(bend) == pytest.approx(CURL_DEG, abs=1)
+
+
+def _curves(action) -> dict:
+    return {(fc.data_path, fc.array_index): [tuple(k.co) for k in fc.keyframe_points]
+            for layer in action.layers for strip in layer.strips for bag in strip.channelbags for fc in bag.fcurves}
+
+
+def test_actions_of_the_same_skeleton_are_kept_as_they_are():
+    """Même squelette (R31, heros_corps → heros_torse_nu) : les courbes de l'action sont gardées
+    telles quelles (ni rééchantillonnées ni recalculées)."""
+    import bpy
+    from factory.rig import import_actions
+    source = make_test_character(action="wave")
+    load_body(source)
+    original = _curves(next(a for a in bpy.data.actions if a.name == "wave"))
+    reset_scene()
+    body, arm = load_body(make_test_character())
+    import_actions(arm, source)
+    assert _curves(next(a for a in bpy.data.actions if a.name == "wave")) == original
+
+
+def _tip_vertices(glb) -> list:
+    """Indices des sommets du bout de la pointe du bouclier de test (z ≤ -0,4 sur le GLB seul)."""
+    import bpy
+    from factory.rig import _import_piece
+    raw = _import_piece(glb)
+    tip = [v.index for v in raw.data.vertices if v.co.z <= -0.4]
+    bpy.data.objects.remove(raw, do_unlink=True)
+    return tip
+
+
+@pytest.mark.parametrize("anim", ["parry", "block"])
+def test_shield_guards_forward_on_the_forearm_in_parry_and_block(anim):
+    """Revue (combat, tâche 2) : en parade et en blocage, le bouclier à 30 % de l'avant-bras et tourné
+    vers l'extérieur restait derrière (axe à 70° de l'avant-bras, face à 90° de l'avant). Pour ces
+    actions il est tout entier sur l'avant-bras, pointe vers la main, face vers l'avant du torse
+    (qui suit la rotation du torse) ; repasser en marche rend la part et la visée de la locomotion."""
+    import bpy
+    import numpy as np
+    from factory.rig import FORWARD, SHIELD_FOREARM_SHARE, use_action
+    body, arm = load_body(make_test_character(forearm=True, arm_actions=("parade", "marche")))
+    glb = make_test_shield()
+    boss, tip = _boss_vertices(glb), _tip_vertices(glb)
+    shield = attach_equipment(body, arm, glb)
+    parade = next(a for a in bpy.data.actions if a.name.startswith("parade"))
+    f0, f1 = use_action(arm, parade, anim)
+    for f, turn in ((f0, 0.0), (f1, 40.0)):
+        bpy.context.scene.frame_set(int(f))
+        chest_forward = Matrix.Rotation(math.radians(turn), 3, "Z") @ FORWARD
+        face = _shield_face(shield, boss)
+        assert math.degrees(face.angle(chest_forward)) < 8, f"image {f} : face loin de l'avant du torse"
+        pts = np.array(_evaluated_world_vertices(shield)[0])
+        forearm = arm.pose.bones["LeftForeArm"]
+        along = (forearm.tail - forearm.head).normalized()
+        long_axis = Vector(pts[tip].mean(axis=0) - pts.mean(axis=0)).normalized()
+        assert math.degrees(long_axis.angle(along)) < 10, f"image {f} : pointe hors de l'axe de l'avant-bras"
+    weights = {g.name: g.index for g in shield.vertex_groups}
+
+    def forearm_weight():
+        return next(g.weight for g in shield.data.vertices[0].groups if g.group == weights["LeftForeArm"])
+
+    assert forearm_weight() == pytest.approx(1.0)
+    use_action(arm, next(a for a in bpy.data.actions if a.name.startswith("marche")), "walk")
+    assert forearm_weight() == pytest.approx(SHIELD_FOREARM_SHARE)
+
+
+def test_numbered_spine_bones_are_paired_by_depth_not_by_number():
+    """La Crypte numérote sa colonne depuis le haut (Hips → Spine02 → Spine01 → Spine → épaules),
+    Mixamo depuis le bas (Hips → Spine → Spine1 → Spine2 → épaules) : les os d'une même famille sont
+    appariés dans l'ordre de la hiérarchie ; les autres par nom (préfixe, casse, zéros ignorés)."""
+    from factory.rig import match_bones
+    crypte = {"Hips": 0, "Spine02": 1, "Spine01": 2, "Spine": 3, "neck": 4, "LeftArm": 6, "headfront": 6}
+    mixamo = {"mixamorig:Hips": 0, "mixamorig:Spine": 1, "mixamorig:Spine1": 2, "mixamorig:Spine2": 3,
+              "mixamorig:Neck": 4, "mixamorig:LeftArm": 6, "mixamorig:LeftHandIndex1": 8}
+    assert match_bones(crypte, mixamo) == {
+        "Hips": "mixamorig:Hips", "Spine02": "mixamorig:Spine", "Spine01": "mixamorig:Spine1",
+        "Spine": "mixamorig:Spine2", "neck": "mixamorig:Neck", "LeftArm": "mixamorig:LeftArm"}

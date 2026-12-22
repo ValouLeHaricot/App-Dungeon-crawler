@@ -152,6 +152,10 @@ ARM_ACTIONS = {
     "marche": ("LeftArm", ((("Z", 70.0),) + ARM_DOWN, (("Z", 80.0),) + ARM_DOWN)),
     "garde": ("LeftArm", ((("Z", -40.0),) + ARM_DOWN, (("Z", -30.0),) + ARM_DOWN)),
     "coude": ("LeftForeArm", ((), (("Z", 60.0),))),
+    # « parade » (avec `forearm`) : avant-bras levé à la verticale devant l'épaule (Ry 90° amène -X sur
+    # +Z), puis torse tourné de 40° vers la droite de l'écran (Rz), le bras suivant le torse.
+    "parade": (("Spine", ((), (("Z", 40.0),))),
+               ("LeftForeArm", ((("Y", 90.0),), (("Z", 40.0), ("Y", 90.0))))),
 }
 ELBOW_X = -0.375     # coude gauche de l'option `forearm`
 
@@ -165,25 +169,48 @@ def _world_rotation(turns) -> Matrix:
 
 
 def _key_arm_actions(arm, prefix: str, names) -> None:
-    """Une action par nom de ARM_ACTIONS, rangées en pistes NLA (exportées toutes)."""
+    """Une action par nom de ARM_ACTIONS, rangées en pistes NLA (exportées toutes). Une action peut
+    animer plusieurs os (parents d'abord) : la rotation monde d'un os s'entend alors avec celle de son
+    plus proche ancêtre animé."""
     ad = arm.animation_data
     for name in names:
-        bone, keys = ARM_ACTIONS[name]
+        entries = ARM_ACTIONS[name]
+        if isinstance(entries[0], str):
+            entries = (entries,)
         ad.action = bpy.data.actions.new(name)
-        pb = arm.pose.bones[prefix + bone]
-        rest = pb.bone.matrix_local.to_3x3()
-        pb.rotation_mode = "QUATERNION"
-        for frame, turns in zip((1, 10), keys):
-            pb.rotation_quaternion = (rest.inverted() @ _world_rotation(turns) @ rest).to_quaternion()
-            pb.keyframe_insert("rotation_quaternion", frame=frame)
-        pb.rotation_quaternion = (1, 0, 0, 0)
+        turned = {}
+        for bone, keys in entries:
+            pb = arm.pose.bones[prefix + bone]
+            rest = pb.bone.matrix_local.to_3x3()
+            ancestor = next((p.name for p in pb.parent_recursive if p.name in turned), None)
+            pb.rotation_mode = "QUATERNION"
+            turned[pb.name] = [_world_rotation(turns) for turns in keys]
+            for i, (frame, world) in enumerate(zip((1, 10), turned[pb.name])):
+                parent = turned[ancestor][i] if ancestor else Matrix.Identity(3)
+                pb.rotation_quaternion = (rest.inverted() @ parent.inverted() @ world @ rest).to_quaternion()
+                pb.keyframe_insert("rotation_quaternion", frame=frame)
+            pb.rotation_quaternion = (1, 0, 0, 0)
         track = ad.nla_tracks.new()
         track.strips.new(name, 1, ad.action)
     ad.action = None
 
 
+def _drop_arm(bone, prefix: str, degrees: float):
+    """Os de bras ou de main (doigts compris) tourné vers le bas de `degrees` autour de son épaule."""
+    name, head, tail, parent, connected = bone
+    short = name[len(prefix):]
+    side = next((s for s in ("Right", "Left") if short.startswith(s)), None)
+    if side is None:
+        return bone
+    sx = 1 if side == "Right" else -1
+    shoulder = Vector((sx * 0.2, 0, ARM_Z))
+    turn = Matrix.Rotation(math.radians(sx * degrees), 3, "Y")
+    head, tail = (tuple(shoulder + turn @ (Vector(p) - shoulder)) for p in (head, tail))
+    return name, head, tail, parent, connected
+
+
 def make_test_character(prefix: str = "", fingers: bool = False, action: str = "bend",
-                        fist: bool = False, forearm: bool = False, arm_actions=()) -> Path:
+                        fist: bool = False, forearm: bool = False, arm_actions=(), arm_drop_deg: float = 0.0) -> Path:
     """GLB : corps cylindrique de 1,8 m, armature LegRoot/Spine/Head, action `bend` (torse plié de 60°).
 
     `action` : nom de l'action exportée ; « wave » lève le bras droit de 90° (seul l'os RightArm tourne),
@@ -195,7 +222,9 @@ def make_test_character(prefix: str = "", fingers: bool = False, action: str = "
     au repos, et action supplémentaire « grip » qui les replie de CURL_DEG par phalange (poing fermé).
     `forearm` : bras gauche en deux os, LeftArm (épaule → coude ELBOW_X) puis LeftForeArm (coude →
     main), comme un squelette Mixamo ; les sommets du bras restent sur LeftArm. `arm_actions` : noms
-    d'actions supplémentaires de ARM_ACTIONS.
+    d'actions supplémentaires de ARM_ACTIONS. `arm_drop_deg` : pose de repos en A (bras et mains, doigts
+    compris, baissés de cet angle autour de l'épaule ; le maillage reste en T), comme le héros de La
+    Crypte face au héros Meshy en T.
     """
     base = BONES
     if forearm:
@@ -218,6 +247,8 @@ def make_test_character(prefix: str = "", fingers: bool = False, action: str = "
                     x0 = sx * (ARM_END + n * PHALANX)
                     bones.append((f"{prefix}{side}Hand{finger}{n + 1}", (x0, dy, ARM_Z),
                                   (x0 + sx * PHALANX, dy, ARM_Z), parent, n > 0))
+    if arm_drop_deg:
+        bones = [_drop_arm(b, prefix, arm_drop_deg) for b in bones]
     body = bpy.data.objects.new("Body", _body_mesh())
     _link(body)
     for bone in bones:
