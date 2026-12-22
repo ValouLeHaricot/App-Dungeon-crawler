@@ -201,6 +201,8 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
         layer.removeEventListener('pointerdown', listening.onDown);
         layer.removeEventListener('pointerup', listening.onUp);
         document.removeEventListener('visibilitychange', listening.onVisibility);
+        removeEventListener('pagehide', listening.onPageHide);
+        removeEventListener('pageshow', listening.onPageShow);
       }
       effects?.dispose();
       ui?.clear();
@@ -411,11 +413,17 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       layer.addEventListener('pointerup', onUp);
       listening = { onDown, onUp };
       // Appli en arrière-plan (appel, verrouillage) : le combat se met en pause, sans « raté » au retour.
-      const onVisibility = () => {
-        if (document.hidden) { combat.pause(); sfx.suspend(true); } else { combat.resume(); sfx.suspend(false); }
+      // pagehide / pageshow aussi (Safari : changement d'onglet, retour arrière depuis le cache).
+      const background = hidden => {
+        if (hidden) { combat.pause(); sfx.suspend(true); } else { combat.resume(); sfx.suspend(false); }
       };
+      const onVisibility = () => background(document.hidden);
+      const onPageHide = () => background(true);
+      const onPageShow = () => background(false);
       document.addEventListener('visibilitychange', onVisibility);
-      listening.onVisibility = onVisibility;
+      addEventListener('pagehide', onPageHide);
+      addEventListener('pageshow', onPageShow);
+      Object.assign(listening, { onVisibility, onPageHide, onPageShow });
 
       let time = 0, flickerStep = -1, flicker = [], endT = 0, closing = false;
       const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;

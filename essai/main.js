@@ -180,6 +180,11 @@ async function main() {
   const ui = document.getElementById('ui');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'low-power' });
   if (!renderer.capabilities.isWebGL2) throw new Error('WebGL 2 indisponible sur cet appareil');
+  // Contexte WebGL perdu (iPhone : mémoire reprise par le système, appli longtemps en arrière-plan) : les
+  // planches ont quitté le GPU, on ne les renvoie pas une à une ; un toucher recharge la page.
+  const reload = document.getElementById('recharger');
+  reload.addEventListener('click', () => location.reload());
+  canvas.addEventListener('webglcontextlost', () => { reload.hidden = false; });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // couleurs de la palette telles quelles
   renderer.setClearColor(0x000000, 1);
   // Test (`#fond=test`) : fond magenta au lieu du noir, pour vérifier qu'aucune bande hors de la fenêtre

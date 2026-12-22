@@ -633,6 +633,10 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     paused = page.evaluate("window.__essai.combat.paused")
     page.evaluate("Object.defineProperty(document, 'hidden', {value: false, configurable: true}); document.dispatchEvent(new Event('visibilitychange'))")
     check(paused and not page.evaluate("window.__essai.combat.paused"), "page en arrière-plan : le combat se met en pause, puis reprend", failures)
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))")
+    paused = page.evaluate("window.__essai.combat.paused")
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
+    check(paused and not page.evaluate("window.__essai.combat.paused"), "pagehide : le combat se met en pause ; pageshow : il reprend", failures)
     # « Frapper » tenu 1,2 s : une seule action (le click du relâcher est ignoré), et ce n'est pas un geste.
     page.evaluate("""(() => { const c = window.__essai.combat, act = c.act.bind(c);
         window.__acts = []; c.act = id => { window.__acts.push(id); return act(id); }; })()""")
@@ -729,6 +733,15 @@ def check_battle(pw, base: str, args, failures: list) -> None:
         seen.append(page.evaluate("[window.__essai.gpuGeometries, window.__essai.gpuTextures]"))
     check(all(m == base_mem for m in seen),
           f"2 combats de plus : géométries et textures GPU stables ({base_mem} → {seen}, [géométries, textures])", failures)
+    # Contexte WebGL perdu : bandeau « Toucher pour recharger » ; le toucher recharge la page.
+    page.evaluate("document.getElementById('jeu').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()")
+    page.wait_for_function("!document.getElementById('recharger').hidden", timeout=5000)
+    banner = page.evaluate("(() => { const b = document.getElementById('recharger'); return !b.hidden && getComputedStyle(b).display !== 'none' && b.textContent; })()")
+    check(bool(banner) and "Toucher pour recharger" in banner, f"contexte WebGL perdu : bandeau affiché ({banner!r})", failures)
+    page.evaluate("window.__avant = true")
+    page.click("#recharger")
+    page.wait_for_function("!window.__avant && window.__essai && window.__essai.ready", timeout=30000)
+    check(page.evaluate("document.getElementById('recharger').hidden"), "toucher le bandeau recharge la page (bandeau caché, salle prête)", failures)
     browser.close()
     check(not errors, f"combat : aucune erreur console ({errors})", failures)
 
