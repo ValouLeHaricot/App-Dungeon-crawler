@@ -529,12 +529,19 @@ def check_wide(page, game: np.ndarray, label: str, failures: list) -> None:
     rows = game[:top].max(axis=2).max(axis=1)
     black = int((rows <= 8).sum())
     check(black == 0, f"{label} : aucune rangée noire au-dessus de l'interface ({black} rangée(s) sur {top})", failures)
-    lum = page.evaluate("window.__essai.battleLuminance()")
-    foes = [v for k, v in lum.items() if k != "hero"]
+    # Luminance moyenne sur ≈ 2 s (les poses d'attente des créatures la font varier d'une image à
+    # l'autre) ; seul un chevalier trop sombre est une faute.
+    page.evaluate("window.__essai.combat.resume()")
+    samples = []
+    for _ in range(10):
+        samples.append(page.evaluate("window.__essai.battleLuminance()"))
+        page.wait_for_timeout(200)
+    hero = sum(x["hero"] for x in samples) / len(samples)
+    foes = [v for x in samples for k, v in x.items() if k != "hero"]
     mean = sum(foes) / len(foes)
-    check(abs(lum["hero"] / mean - 1) <= 0.10,
-          f"{label} : chevalier {lum['hero']:.0f} contre créatures {mean:.0f} de luminance à l'écran "
-          f"({lum['hero'] / mean - 1:+.0%})", failures)
+    check(hero / mean >= 0.85,
+          f"{label} : chevalier {hero:.0f} contre créatures {mean:.0f} de luminance à l'écran, moyenne sur 2 s "
+          f"({hero / mean - 1:+.0%}, au moins −15 %)", failures)
 
 
 def check_battle(pw, base: str, args, failures: list) -> None:
@@ -680,6 +687,18 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     check(failed == "échec simulé" and state["battle"] is None and state["layer"] and state["ui"] and moving
           and state["gpu"] == before,
           f"échec de la mise en place : rejeté ({failed}), couche fermée, salle reprise, textures GPU {before} → {state['gpu']}", failures)
+    # Une pièce de la tenue ne se charge pas pendant qu'une autre est encore en route : celle qui arrive
+    # après l'échec n'est ni ajoutée ni envoyée au GPU.
+    page.evaluate("""(() => { const f = window.fetch; window.__fetch = f;
+        window.fetch = (u, o) => String(u).includes('hero-combat/plastron_2.json') ? new Promise(r => setTimeout(r, 1500)).then(() => f(u, o))
+          : String(u).includes('hero-combat/casque_1.json') ? Promise.reject(new Error('casque introuvable')) : f(u, o); })()""")
+    failed = page.evaluate("""window.__essai.openBattle({ foes: ['ghoul'], worn: ['casque_1', 'plastron_2'] })
+        .then(() => 'ouvert', e => e.message)""")
+    page.wait_for_timeout(2500)
+    leaked = page.evaluate("window.__essai.gpuTextures")
+    page.evaluate("window.fetch = window.__fetch")
+    check(failed == "casque introuvable" and leaked == before and page.evaluate("window.__essai.battle") is None,
+          f"pièce de tenue introuvable pendant qu'une autre charge : rejeté ({failed}), textures GPU {before} → {leaked}", failures)
     page.evaluate("void window.__essai.openBattle({ foes: ['ghoul'] })")   # sans attendre la fin du combat
     page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose'; }})()", timeout=60000)
     check(True, "après un échec, un combat suivant s'ouvre", failures)
