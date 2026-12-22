@@ -25,12 +25,13 @@ def _floor(path):
     im.save(path)
 
 
-def _wall(path, height, thickness=4, run=TILE / 2 + 3, slope=0.5, top_slope=None, cap=0):
+def _wall(path, height, thickness=4, run=TILE / 2 + 3, slope=0.5, top_slope=None, cap=0, grille=0):
     """Tronçon de mur d'arête arrière droite : face (base qui descend de `slope` par pixel vers la
     droite, 1 pour 2 en isométrie juste, `run` px de long), dessus et chant droit d'épaisseur
     `thickness`, hauteur de face `height` à gauche ; dessus de pente `top_slope` (par défaut celle de la
     base : un dessus moins pentu fait une dent de scie bout à bout) ; `cap` : bout gauche dessiné
-    (pilastre plus clair et plus haut, comme les tronçons ChatGPT)."""
+    (pilastre plus clair et plus haut, comme les tronçons ChatGPT) ; `grille` : hauteur d'une grille
+    sombre posée sur la base au milieu de la face (l'arche)."""
     t = thickness
     top_slope = slope if top_slope is None else top_slope
     im = Image.new("RGB", (int((run + t + 4) * CELL), int((height + t / 2 + run * slope + 4 + cap) * CELL)), MAGENTA)
@@ -48,6 +49,10 @@ def _wall(path, height, thickness=4, run=TILE / 2 + 3, slope=0.5, top_slope=None
                fill=pal[4], width=CELL)
     if cap:
         _poly(d, [(2, 2), (2 + cap, 2 + cap / 2), (2 + cap, bl[1] + cap / 2), (2, bl[1])], pal[25])
+    if grille:
+        x0, x1 = 2 + run * 0.3, 2 + run * 0.7
+        b0, b1 = bl[1] + (x0 - 2) * slope - 1, bl[1] + (x1 - 2) * slope - 1
+        _poly(d, [(x0, b0 - grille), (x1, b1 - grille), (x1, b1), (x0, b0)], pal[3])
     im.save(path)
 
 
@@ -78,7 +83,7 @@ def walls_built(tmp_path):
     _floor(incoming / "sol_dalles_a.png")
     _wall(incoming / "mur_arriere_droit_c.png", height=24, top_slope=0.35, cap=3)   # dessus trop peu pentu
     _wall(incoming / "mur_arriere_droit.png", height=30, run=TILE / 2 + 9)        # plus haut, plus long
-    _wall(incoming / "arche_grille.png", height=24, run=TILE * 0.75, slope=0.33)   # base trop peu pentue
+    _wall(incoming / "arche_grille.png", height=24, run=TILE * 0.75, slope=0.33, grille=14)   # base trop peu pentue
     _wall(incoming / "mur_avant_ruine.png", height=12, run=TILE * 0.6)
     _corner(incoming / "mur_arriere_coin.png", height=24)
     index = decor_essai.build(incoming, out, tile_w=TILE, flames=(), wall_height=WALL_H)
@@ -123,7 +128,9 @@ def test_wall_segments_join_without_steps_or_gaps(walls_built):
         i = int(np.searchsorted(xs, x_top + j * TILE // 2))
         jump = rise[i + 1] - rise[i - 2]
         assert abs(jump) <= 1.5, f"marche de {jump} px au raccord {j}"
-    assert rise.max() - rise.min() <= 3, f"dessus pas parallèle à l'arête ({rise.min()}..{rise.max()})"
+    # Case de test de 36 px : la base des tronçons synthétiques, tramée à cette échelle, garde ±1 px
+    # d'escalier ; la dent de scie corrigée en faisait 2 de plus par case (vrais murs : vérifieur).
+    assert rise.max() - rise.min() <= 4, f"dessus pas parallèle à l'arête ({rise.min()}..{rise.max()})"
     assert (bottom >= edge - 0.5).all(), "fente entre le sol et la base des murs"   # escalier 2:1 : ½ px
     assert np.abs(bottom - edge).max() <= 3
 
@@ -179,3 +186,21 @@ def test_shear_moves_baked_flames_with_their_column(tmp_path):
     x, y = entry["lights"][0]
     out = np.array(Image.open(path))
     assert tuple(out[y, x]) == flame
+
+
+def test_arch_keeps_its_drawn_height_at_the_foot_of_a_tall_wall(walls_built):
+    """Fix 1 (I1) : l'arche n'est pas allongée (la grille resterait une fente haute et étroite) : elle
+    garde sa hauteur dessinée, au pied d'un mur nu de WALL_H."""
+    index, out = walls_built
+    rgba = np.array(Image.open(out / "arche_grille.png").convert("RGBA"))
+    alpha = rgba[..., 3] > 0
+    assert decor_essai.wall_face(alpha)["height"] == pytest.approx(WALL_H, abs=1.5)
+    grille = (rgba[..., :3] == tuple(int(v) for v in load_palette()[3])).all(-1) & alpha
+    heights = [np.ptp(np.nonzero(grille[:, x])[0]) + 1 for x in range(grille.shape[1]) if grille[:, x].sum() > 2]
+    face_h = WALL_H
+    # Dessinée à 14 / 24 de la face d'origine (≈ 0,58) ; allongée elle en ferait autant de WALL_H.
+    assert max(heights) < 0.35 * face_h, f"grille allongée ({max(heights)} px pour un mur de {face_h})"
+    bottom = decor_essai._profiles(alpha)[0]
+    cols = [x for x in range(grille.shape[1]) if grille[:, x].sum() > 2]
+    gap = np.median([bottom[x] - np.nonzero(grille[:, x])[0].max() for x in cols])
+    assert gap <= 4, f"grille décollée de la base ({gap} px)"

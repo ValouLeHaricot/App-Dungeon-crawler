@@ -72,3 +72,25 @@ def test_top_becomes_parallel_to_the_base():
 def test_undecorated_face_too_low_for_a_band_is_refused():
     with pytest.raises(ValueError):
         wall_stretch.stretch(_face(h=12, banner=False), np.zeros(40, int), 80, (0, 40))
+
+
+PLINTH, GLOW, CORE, IRON = (0x80, 0x67, 0x5F), (0xF2, 0x99, 0x36), (0xFA, 0xF4, 0xDE), (0x15, 0x14, 0x1F)
+
+
+def test_torch_with_a_tall_glow_leaves_the_plinth_at_the_base_and_its_glow_out_of_the_copies():
+    """Fix 1 (C1) : une torche dont la lueur cuite descend loin sur la face ne fait remonter ni la
+    plinthe ni des gravats au-dessus de la bande, et sa lueur n'est pas recopiée jusqu'au sol."""
+    img = _face(banner=False)
+    img[52:, :, :3] = PLINTH                          # plinthe (8 dernières rangées)
+    img[6:50, 0:22, :3] = GLOW                        # lueur cuite très haute, jusqu'à la plinthe
+    img[10:15, 6:9, :3] = CORE                        # cœur de flamme
+    img[15:26, 7, :3] = IRON                          # support
+    out, moved, info = wall_stretch.stretch(img, np.zeros(40, int), 132, (0, 40), flames=[[7, 12]])
+    plinth_rows = np.nonzero((out[..., :3] == PLINTH).all(-1).any(axis=1))[0]
+    assert plinth_rows.min() >= 132 - 8, f"plinthe recollée en hauteur (rangée {plinth_rows.min()})"
+    r0, r1 = info["band"]
+    inserted = out[r1:132 - (60 - r1)]
+    assert not (inserted[..., :3] == GLOW).all(-1).any(), "lueur recopiée dans les assises"
+    assert (out[..., :3] == IRON).all(-1).sum() == 11, "support recopié ou coupé"
+    x, y = moved[0]
+    assert tuple(out[y, x, :3]) == CORE

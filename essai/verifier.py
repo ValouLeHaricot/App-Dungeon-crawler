@@ -399,7 +399,7 @@ def check_walls(page, failures: list) -> None:
         joins = [int(np.searchsorted(xs, j * tile["w"] // 2)) for j in range(1, 6)]
         steps = [abs(int((top - edge)[i + 1] - (top - edge)[i - 2])) for i in joins]
         gap = (bottom - edge)
-        check(max(steps) <= 6, f"mur du fond {side} : dessus continu aux raccords (sauts {steps} px ; "
+        check(max(steps) <= 3, f"mur du fond {side} : dessus continu aux raccords (sauts {steps} px ; "
               f"le dessin du chaperon est irrégulier)", failures)
         check(gap.min() >= -0.5 and gap.max() <= 8, f"mur du fond {side} : base sur l'arête de la case "
               f"({gap.min():.1f}..{gap.max():.1f} px sous l'arête)", failures)

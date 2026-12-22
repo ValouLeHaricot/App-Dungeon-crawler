@@ -58,6 +58,12 @@ FLAMES = ("mur_arriere_droit", "mur_arriere_droit_b", "torche_murale")
 BACK_WALLS = ("mur_arriere_droit", "mur_arriere_droit_b", "mur_arriere_droit_c", "arche_grille", "torche_murale")
 # Murs droits : une case de long, hauteur WALL_HEIGHT, bouts gauches coupés (raccord sans couture).
 STRAIGHT_WALLS = ("mur_arriere_droit", "mur_arriere_droit_b", "mur_arriere_droit_c", "arche_grille")
+# L'arche n'est pas allongée (la grille deviendrait une fente haute et étroite) : elle garde sa hauteur
+# dessinée et elle est posée, sans son chaperon, au pied d'un mur nu de WALL_HEIGHT (le mur de
+# référence sans sa bannière). La couture est prise sur le joint le plus sombre sous le chaperon, dans
+# ARCH_CUT (fractions de la hauteur de face depuis le dessus).
+ARCH = "arche_grille"
+ARCH_CUT = (0.15, 0.24)
 CORNER = "mur_arriere_coin"
 # Part de la largeur du coin gardée autour de sa colonne centrale (voir `crop_corner`).
 CORNER_KEEP = 0.3
@@ -247,12 +253,39 @@ def face_height(alpha: np.ndarray, shift: np.ndarray, cols: tuple) -> float:
     return float(np.median([a.shape[0] - np.argmax(a[::-1, x]) - np.argmax(a[:, x]) for x in xs]))
 
 
-def crop_start(path: Path, entry: dict, tile_w: int) -> None:
+def arch_on_wall(arch: np.ndarray, wall: np.ndarray) -> np.ndarray:
+    """Arche (sans son chaperon ni son chant) collée sur un mur nu, les deux redressés à 2:1 et alignés
+    par le bas droit de leur face, sans sortir de la silhouette du mur (sa base reste exactement sur la
+    ligne des autres tronçons). Renvoie l'image du mur, arche comprise."""
+    fa, fw = wall_face(arch[..., 3] > 0), wall_face(wall[..., 3] > 0)
+    dx = fw["end"] - fa["end"]
+    dy = round(fw["intercept"] + fw["slope"] * fw["end"]) - round(fa["intercept"] + fa["slope"] * fa["end"])
+    shift = wall_shift(arch[..., 3] > 0)
+    face, lift = wall_stretch.unshear(arch, shift)
+    alpha = face[..., 3] > 0
+    start = int(np.argmax(alpha.any(axis=0)))
+    cols = [x for x in range(start + (fa["end"] - start) // 10, fa["end"]) if alpha[:, x].any()]
+    top = float(np.median([np.argmax(alpha[:, x]) for x in cols]))
+    rows = range(round(top + ARCH_CUT[0] * fa["height"]), round(top + ARCH_CUT[1] * fa["height"]) + 1)
+    lum = face[..., :3].astype(float).sum(-1)
+    cut = min(rows, key=lambda r: lum[r, cols][alpha[r, cols]].mean() if alpha[r, cols].any() else 1e9)
+    out = wall.copy()
+    for x in range(min(arch.shape[1], fa["end"] + 1)):
+        for y in range(arch.shape[0]):
+            if arch[y, x, 3] and y + shift[x] + lift >= cut:
+                X, Y = x + dx, y + dy
+                if 0 <= X < out.shape[1] and 0 <= Y < out.shape[0] and wall[Y, X, 3]:
+                    out[Y, X] = arch[y, x]   # dans la silhouette du mur : base et chant restent les siens
+    return out
+
+
+def crop_start(path: Path, entry: dict, tile_w: int, end: int | None = None) -> None:
     """Ne garde que la dernière demi-largeur de case de la face (et le chant à droite) : les tronçons
     posés bout à bout se touchent exactement, sans montrer le bout gauche dessiné de chacun."""
     with Image.open(path) as im:
         rgba = np.array(im.convert("RGBA"))
-    x0 = max(0, wall_face(rgba[..., 3] > 0)["end"] - tile_w // 2)
+    # `end` : bas droit de la face s'il est connu (arche : celui du mur nu sous elle).
+    x0 = max(0, (wall_face(rgba[..., 3] > 0)["end"] if end is None else end) - tile_w // 2)
     out = rgba[:, x0:]
     rows = np.nonzero(out[..., 3].any(axis=1))[0]
     out = out[rows.min():rows.max() + 1]
@@ -308,7 +341,28 @@ def build(incoming: Path, out: Path, tile_w: int = TILE_W, flames=FLAMES, wall_h
             shear_to_iso(Path(out) / f"{name}.png", index[name])
     reference = WALL_REFERENCE if WALL_REFERENCE in index else next((n for n in STRAIGHT_WALLS if n in index), None)
     insert = wall_height - wall_face(_alpha(Path(out) / f"{reference}.png"))["height"] if reference else 0
+    plain = None
+    if ARCH in index and reference:
+        # Mur nu de la hauteur visée : le mur de référence allongé sans sa bannière.
+        ref_path = Path(out) / f"{reference}.png"
+        with Image.open(ref_path) as im:
+            ref = np.array(im.convert("RGBA"))
+        alpha = ref[..., 3] > 0
+        face = wall_face(alpha)
+        start = int(np.argmax(alpha.any(axis=0)))
+        plain, moved, _ = wall_stretch.stretch(
+            ref, wall_shift(alpha), wall_height, (round(start + (face["end"] - start) * 0.1), face["end"] - 1),
+            points=[[index[reference]["anchor_x"], index[reference]["anchor_y"]]], decorations=False)
+        with Image.open(Path(out) / f"{ARCH}.png") as im:
+            arch = np.array(im.convert("RGBA"))
+        Image.fromarray(arch_on_wall(arch, plain)).save(Path(out) / f"{ARCH}.png")
+        index[ARCH].update(width=plain.shape[1], height=plain.shape[0], anchor_x=index[reference]["anchor_x"],
+                           anchor_y=int(moved[0][1]))
+        print(f"{ARCH} : arche gardée à sa hauteur, posée au pied d'un mur nu de {wall_height} px")
     for name in STRAIGHT_WALLS:
+        if name == ARCH and plain is not None:
+            crop_start(Path(out) / f"{name}.png", index[name], tile_w, wall_face(plain[..., 3] > 0)["end"])
+            continue
         if name in index:
             info = stretch_wall(Path(out) / f"{name}.png", index[name], wall_height)
             print(f"{name} : face allongée de {info['inserted']:.0f} px (bande {info.get('band')}, "

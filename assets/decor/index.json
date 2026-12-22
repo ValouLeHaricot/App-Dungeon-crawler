@@ -1,15 +1,15 @@
 {
   "arche_grille": {
-    "width": 100,
-    "height": 287,
-    "anchor_x": 81,
-    "anchor_y": 287,
+    "width": 113,
+    "height": 284,
+    "anchor_x": 82,
+    "anchor_y": 284,
     "pixel_size": 7.338,
     "scale": 1.2857,
     "cell": 7.3375,
     "place": [
-      81,
-      5
+      82,
+      4
     ]
   },
   "banniere_rouge": {
