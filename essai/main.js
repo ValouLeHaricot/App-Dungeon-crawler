@@ -23,6 +23,7 @@ import { heroStats } from './regles/regles.js';
 import { profileFor } from './regles/equipement.js';
 import { makeRng } from './regles/util.js';
 import { textureBytes, megabytes, MAX_TEXTURE_SIDE } from './memoire.js';
+import { unlockOn } from './sons/audio.js';
 
 const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
 const UI_TOP = 2 / 3;                               // bandeau de commandes : tiers bas de la zone sûre
@@ -345,6 +346,10 @@ async function main() {
     stickEl.style.display = 'none';
   };
   safe.addEventListener('pointerup', release);
+  // Son débloqué dès le premier toucher de la salle (joystick compris), avant la première rencontre :
+  // au pointerup / click (iPhone), et repris au toucher suivant après un passage en arrière-plan. La
+  // couche de combat (#combat) est dans #safe : ses touchers remontent ici aussi.
+  unlockOn(safe);
   safe.addEventListener('pointercancel', release);
   safe.addEventListener('lostpointercapture', release);
 

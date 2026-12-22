@@ -749,6 +749,20 @@ window.__mem = { live: 0, peak: 0 };
   };
 })();
 """
+# Son : contextes audio créés (et par quel évènement), reprises, oscillateurs (tambours de combat).
+AUDIO_PROBE = """
+window.__audio = { made: 0, by: [], resumes: 0, osc: 0 };
+(() => {
+  const A = window.AudioContext || window.webkitAudioContext;
+  if (!A) return;
+  const P = A.prototype;
+  const r = P.resume; P.resume = function () { __audio.resumes++; return r.call(this); };
+  const o = P.createOscillator; P.createOscillator = function () { __audio.osc++; return o.call(this); };
+  window.AudioContext = class extends A {
+    constructor(...a) { super(...a); __audio.made++; __audio.by.push(window.event?.type ?? null); }
+  };
+})();
+"""
 DARK = (3, 3, 11)        # volet : couleur la plus sombre de la palette
 WHITE = (250, 244, 222)  # flash : la plus claire
 
@@ -765,6 +779,7 @@ def open_page(pw, base: str, args, hash_: str, errors: list):
     page.on("console", lambda m: m.type == "error" and errors.append(m.text))
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.add_init_script(MEM_PROBE)
+    page.add_init_script(AUDIO_PROBE)
     page.add_init_script(f"""document.addEventListener('DOMContentLoaded', () => {{
         document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
         document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
@@ -838,7 +853,11 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     gpu = page.evaluate(f"{E}.gpu")
     check(gpu["bytes"] / MB < GPU_BUDGET_MB, f"salle avec la goule : {gpu['bytes'] / MB:.1f} Mo < {GPU_BUDGET_MB}", failures)
     page.evaluate("__mem.peak = __mem.live")
+    check(page.evaluate("__audio.made") == 0, "son : aucun contexte audio avant le premier toucher", failures)
     walk_into_monster(page, touch, failures, "rencontre")
+    au = page.evaluate("__audio")
+    check(au["made"] == 1 and au["by"][0] in ("pointerup", "click"),
+          f"son débloqué par le joystick, au lever du doigt (iPhone : pointerup / click), avant le combat ({au})", failures)
 
     # Flash blanc, puis volet en damier (transition figée le temps de la capture).
     page.wait_for_function(f"{E}.transition.kind === 'enter' && {E}.transition.flash >= 1", timeout=5000)
@@ -1008,6 +1027,14 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     # 5. `#combat=1` : le combat n° 1 de la descente (squelette, étage 0) s'ouvre directement.
     browser, page, touch = open_page(pw, base, args, "combat=1&graine=2", errors)
     page.wait_for_function(f"{E}.battle && {E}.battle.mode === 'choose'", timeout=60000)
+    # Son : aucun toucher avant le combat, donc les tambours du premier bars() sont demandés sans contexte
+    # audio ; ils démarrent au premier toucher de la couche de combat.
+    a0 = page.evaluate("__audio")
+    tap_at(page, touch, W / 2, H * 0.3)
+    page.wait_for_timeout(2600)       # 8 battements de 300 ms : 3 coups graves (oscillateurs)
+    a1 = page.evaluate("__audio")
+    check(a0["made"] == 0 and a1["made"] == 1 and a1["by"][0] in ("pointerup", "click") and a1["osc"] >= 3,
+          f"son débloqué au premier toucher du combat, tambours démarrés ensuite ({a0} → {a1})", failures)
     b = page.evaluate(f"{E}.battle")
     name = page.inner_text("#combat .c-nom")
     check(page.evaluate(f"{E}.run.index") == 1 and sorted(b["clips"]) == ["0", "hero"] and "quelette" in name,

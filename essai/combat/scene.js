@@ -398,7 +398,7 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       });
       gestures.enable();
       const down = new Map();
-      const onDown = e => { sfx.init(); down.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
+      const onDown = e => { down.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
       const onUp = e => {
         const d = down.get(e.pointerId);
         down.delete(e.pointerId);

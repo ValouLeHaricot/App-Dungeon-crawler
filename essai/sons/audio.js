@@ -1,5 +1,6 @@
 // Repris de La Crypte (ValouLeHaricot/app-test-Iphone), src/core/audio.js
-// Seul changement : les fichiers sont à côté de ce module (essai/sons/) au lieu de public/sfx/.
+// Changements : les fichiers sont à côté de ce module (essai/sons/) au lieu de public/sfx/ ; sans les
+// boucles d'ambiance (voir loadBank) ; tambours et déblocage au geste pour iPhone (combatDrums, unlockOn).
 // Bruitages : vrais enregistrements (public/sfx, voir CREDITS.md) joués avec
 // de petites variations de hauteur, plus quelques sons synthétisés (cœur,
 // tambours, crépitement du feu) et en secours tant que les fichiers chargent.
@@ -13,11 +14,13 @@ let noise = null;
 let ambience = [];
 let timers = [];
 let drums = null;
+// Tambours demandés avant que le son soit débloqué (premier bars() du moteur, avant tout geste) :
+// appliqués par init().
+let wantDrums = null;
 let muted = false;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const bank = {};
 let bankReady = false;
-let wantAmb = null;
 let lastPick = {};
 const BASE = new URL('./', import.meta.url).href;
 function decode(buf) {
@@ -29,9 +32,8 @@ function decode(buf) {
 async function loadBank() {
   try {
     const idx = await (await fetch(`${BASE}index.json`)).json();
-    // Les sons courts d'abord, les boucles d'ambiance ensuite.
-    const loops = new Set(['drone', 'water', 'night', 'organ']);
-    const names = Object.keys(idx).sort((a, b) => loops.has(a) - loops.has(b));
+    // Essai : pas de boucles d'ambiance (drone, water, night, organ de La Crypte) — jamais jouées ici,
+    // ≈ 28 Mo de PCM une fois décodées ; `sfx.drone` retombe sur son secours (vent synthétisé).
     const one = (name) =>
       Promise.all(
         Array.from({ length: idx[name] }, (_, i) =>
@@ -42,10 +44,8 @@ async function loadBank() {
         ),
       ).then((list) => {
         bank[name] = list.filter(Boolean);
-        if (loops.has(name) && wantAmb) sfx.drone(wantAmb);
       });
-    await Promise.all(names.filter((n) => !loops.has(n)).map(one));
-    for (const n of names.filter((n) => loops.has(n))) await one(n);
+    await Promise.all(Object.keys(idx).map(one));
     bankReady = true;
   } catch {}
 }
@@ -68,6 +68,22 @@ function makeImpulse(seconds, decay, dark) {
   return buf;
 }
 
+
+/**
+ * Débloque (ou reprend) le son au geste de l'utilisateur sur `el`. Sur iPhone (WebKit), un pointerdown
+ * tactile n'est pas une « activation » : seuls touchend / pointerup / click le sont (La Crypte débloquait
+ * dans un click). Chaque geste reprend aussi un contexte suspendu par iOS (état « interrupted » après un
+ * appel ou un verrouillage). Renvoie la fonction qui retire les écouteurs.
+ */
+export function unlockOn(el) {
+  const on = () => sfx.init();
+  el.addEventListener('pointerup', on);
+  el.addEventListener('click', on);
+  return () => {
+    el.removeEventListener('pointerup', on);
+    el.removeEventListener('click', on);
+  };
+}
 
 export const sfx = {
   bank,
@@ -95,6 +111,7 @@ export const sfx = {
       const d = noise.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       loadBank();
+      if (wantDrums) this.combatDrums(true, wantDrums.fast);
     } catch {
       ctx = null;
     }
@@ -175,7 +192,6 @@ export const sfx = {
   /** Ambiance d’un lieu : camp, crypt, prison, throne (ou boss). */
   drone(kind) {
     if (!ctx) return;
-    wantAmb = kind;
     const now = ctx.currentTime;
     for (const n of ambience) {
       n.g.gain.setTargetAtTime(0, now, 0.6);
@@ -222,6 +238,7 @@ export const sfx = {
 
   /** Tambours de combat (battement lent, plus rapide quand la vie est basse). */
   combatDrums(on, fast = false) {
+    wantDrums = on ? { fast } : null;
     if (!ctx) return;
     if (drums) clearInterval(drums);
     drums = null;
