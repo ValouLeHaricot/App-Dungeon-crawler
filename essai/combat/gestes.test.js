@@ -8,16 +8,16 @@ test('classification : toucher court et presque immobile', () => {
   assert.equal(classifyGesture({ dx: 12, dy: 12, dtMs: 299 }), 'tap'); // 17 px
 });
 
-test('classification : glisser dans les 4 directions dominantes, dès 30 px', () => {
-  assert.equal(classifyGesture({ dx: -30, dy: 0, dtMs: 100 }), 'left');
+test('classification : glisser dans les 4 directions dominantes, dès 24 px', () => {
+  assert.equal(classifyGesture({ dx: -24, dy: 0, dtMs: 100 }), 'left');
   assert.equal(classifyGesture({ dx: 45, dy: -20, dtMs: 100 }), 'right');
   assert.equal(classifyGesture({ dx: 10, dy: -60, dtMs: 100 }), 'up');
-  assert.equal(classifyGesture({ dx: -10, dy: 31, dtMs: 900 }), 'down');
+  assert.equal(classifyGesture({ dx: -10, dy: 25, dtMs: 900 }), 'down');
 });
 
 test('classification : ni toucher ni glisser', () => {
   assert.equal(classifyGesture({ dx: 18, dy: 0, dtMs: 80 }), null);
-  assert.equal(classifyGesture({ dx: 29, dy: 0, dtMs: 80 }), null);
+  assert.equal(classifyGesture({ dx: 23, dy: 0, dtMs: 80 }), null);
   assert.equal(classifyGesture({ dx: 0, dy: 0, dtMs: 300 }), null);
 });
 
@@ -35,17 +35,22 @@ function fakeElement() {
 const plain = { closest: () => null };
 const button = { closest: (sel) => (sel.includes('button') ? button : null) };
 
-function setup(expected = null) {
+function setup(expected = null, accept = () => true) {
   const el = fakeElement();
   const got = [];
+  const lags = [];
   const state = { expected };
   const gestures = new Gestures(el, {
-    onGesture: (g, t) => got.push([g, t]),
+    onGesture: (g, t, lag) => {
+      got.push([g, t]);
+      lags.push(lag);
+      return accept(g);
+    },
     isBlocked: (target) => !!target.closest('button'),
     expected: () => state.expected,
   });
   gestures.enable();
-  return { el, got, state, gestures };
+  return { el, got, lags, state, gestures };
 }
 
 test('un toucher attendu est rendu dès pointerdown, une seule fois', () => {
@@ -60,9 +65,9 @@ test('un toucher attendu est rendu dès pointerdown, une seule fois', () => {
 test('un glisser attendu ne donne pas de toucher parasite : un seul geste, au seuil', () => {
   const { el, got } = setup('left');
   el.send('pointerdown', 1, 100, 100, 1000);
-  el.send('pointermove', 1, 80, 100, 1020);
+  el.send('pointermove', 1, 77, 100, 1020); // 23 px
   assert.deepEqual(got, []);
-  el.send('pointermove', 1, 68, 102, 1040);
+  el.send('pointermove', 1, 76, 100, 1040); // 24 px
   assert.deepEqual(got, [['left', 1.04]]);
   el.send('pointermove', 1, 20, 100, 1060);
   el.send('pointerup', 1, 20, 100, 1080);
@@ -82,6 +87,48 @@ test('glisser sans pointermove intermédiaire : jugé au relâcher', () => {
   el.send('pointerdown', 1, 100, 100, 1000);
   el.send('pointerup', 1, 100, 150, 1070);
   assert.deepEqual(got, [['down', 1.07]]);
+});
+
+test('décalage transmis : 25 ms pour un glisser, 0 pour un toucher, instant non retouché', () => {
+  const { el, got, lags, state } = setup('right');
+  el.send('pointerdown', 1, 0, 0, 1000);
+  el.send('pointermove', 1, 40, 0, 1040);
+  el.send('pointerdown', 2, 0, 0, 2000);
+  el.send('pointerup', 2, 0, 0, 2050);
+  state.expected = 'tap';
+  el.send('pointerdown', 3, 0, 0, 3000);
+  assert.deepEqual(got, [['right', 1.04], ['tap', 2.05], ['tap', 3]]);
+  assert.deepEqual(lags, [0.025, 0, 0]);
+});
+
+test('glisser refusé (trop tôt) : le même doigt peut encore glisser, sans toucher parasite', () => {
+  let open = false;
+  const { el, got } = setup('right', () => open);
+  el.send('pointerdown', 1, 0, 0, 1000);
+  el.send('pointermove', 1, 30, 0, 1030); // refusé
+  open = true;
+  el.send('pointermove', 1, 40, 0, 1040); // 10 px depuis le refus : rien
+  assert.equal(got.length, 1);
+  el.send('pointermove', 1, 54, 0, 1060);
+  assert.deepEqual(got, [['right', 1.03], ['right', 1.06]]);
+  open = false;
+  el.send('pointerdown', 2, 0, 0, 2000);
+  el.send('pointermove', 2, 30, 0, 2030);
+  open = true;
+  el.send('pointerup', 2, 31, 0, 2040);
+  assert.equal(got.length, 3);
+});
+
+test('toucher refusé à pointerdown : pas de second toucher, le doigt reste utilisable', () => {
+  const { el, got, state } = setup('tap', () => false);
+  el.send('pointerdown', 1, 0, 0, 1000);
+  el.send('pointermove', 1, 30, 0, 1030); // toucher attendu : le glisser ne compte pas
+  el.send('pointerup', 1, 30, 0, 1050);
+  assert.deepEqual(got, [['tap', 1]]);
+  el.send('pointerdown', 2, 0, 0, 2000);
+  state.expected = 'up';
+  el.send('pointermove', 2, 0, -30, 2030);
+  assert.deepEqual(got.slice(1), [['tap', 2], ['up', 2.03]]);
 });
 
 test('un toucher sur un bouton ne donne aucun geste', () => {
