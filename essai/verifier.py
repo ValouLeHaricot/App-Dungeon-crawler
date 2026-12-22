@@ -1048,8 +1048,19 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     st = page.evaluate(f"""({{ monster: {E}.monster, ui: !document.getElementById('ui').hidden, run: {E}.run.index,
         erreur: getComputedStyle(document.getElementById('erreur')).display !== 'none' && document.getElementById('erreur').textContent,
         frames: {E}.frames }})""")
-    check(st["monster"] is None and st["ui"] and st["run"] == 1 and st["frames"] > f0 + 3 and "introuvable" in (st["erreur"] or ""),
-          f"planche du monstre suivant en 404 : salle reprise sans monstre, erreur affichée ({st['erreur']!r})", failures)
+    check(st["monster"] is None and st["ui"] and st["run"] == 1 and st["frames"] > f0 + 3 and "introuvable" in (st["erreur"] or "")
+          and "pas pu être chargé" in st["erreur"] and "Impossible de lancer" not in st["erreur"],
+          f"planche du monstre suivant en 404 : salle reprise sans monstre, message affiché ({st['erreur']!r})", failures)
+    # Le réseau revient : un toucher de la salle recharge le monstre, le message s'efface, la descente continue.
+    page.unroute("**/monstres/skeleton/exploration/corps.json")
+    tap_at(page, touch, W / 2, H * 0.25)
+    page.wait_for_function(f"{E}.monster && {E}.monster.id === 'skeleton'", timeout=15000)
+    gone = page.evaluate("getComputedStyle(document.getElementById('erreur')).display === 'none'")
+    check(gone and page.evaluate(f"{E}.monster.mode") == "patrol",
+          f"404 puis réseau revenu : toucher la salle recharge le squelette, message effacé ({page.evaluate(f'{E}.monster')['mode']})", failures)
+    walk_into_monster(page, touch, failures, "rencontre après le nouvel essai")
+    page.wait_for_function(f"{E}.battle && {E}.run.index === 1", timeout=60000)
+    check(sorted(page.evaluate(f"{E}.battle.clips")) == ["0", "hero"], "404 : la descente continue (combat contre le squelette)", failures)
     check(not [e for e in errs404 if "404" not in e and "monstre" not in e and "skeleton" not in e],
           f"404 : aucune autre erreur ({errs404})", failures)
     browser.close()

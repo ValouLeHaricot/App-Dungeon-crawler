@@ -49,6 +49,7 @@ const HERO_BOX = { half: 26, h: 112 };
 const PATROL = [{ gx: 5, gy: 3.5 }, { gx: 5, gy: 5 }];
 const START = { gx: 2, gy: 2 };
 const SPAWN_CALM = 2.5;           // s
+const RETRY_MS = 4000;            // planche du monstre suivant pas chargée : nouvel essai (ms)
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels émissifs autour de chaque point (comme en combat)
 
 // Pièces de décor utilisées par la salle. Leur placement (`place`), leur ancre et leurs flammes
@@ -169,9 +170,19 @@ function layout(canvas, ui, renderer) {
 }
 
 function showError(message) {
+  showNotice(`Impossible de lancer l'essai : ${message}`);
+}
+
+// Message sans le préfixe d'échec (problème passager : on réessaie) ; `hideNotice(text)` ne l'efface que
+// s'il est encore affiché (pas une erreur arrivée depuis).
+function showNotice(text) {
   const el = document.getElementById('erreur');
-  el.textContent = `Impossible de lancer l'essai : ${message}`;
+  el.textContent = text;
   el.style.display = 'block';
+}
+function hideNotice(text) {
+  const el = document.getElementById('erreur');
+  if (el.textContent === text) el.style.display = 'none';
 }
 
 // --- programme -------------------------------------------------------------------------------
@@ -330,6 +341,7 @@ async function main() {
   };
   const safe = ui.parentElement;
   safe.addEventListener('pointerdown', e => {
+    retryMonster();
     if (stick.id !== null || e.target.closest('button') || battle.active) return;
     const r = safe.getBoundingClientRect();
     if (e.clientY - r.top < r.height * (1 - STICK.zone)) return;
@@ -527,6 +539,29 @@ async function main() {
     monster = { sheet, ai: spawnFarFrom(PATROL, player, calm) };
   }
 
+  // Planche du monstre suivant pas chargée (réseau coupé…) : la salle reprend sans lui, et on réessaie
+  // au prochain toucher de la salle ou dans RETRY_MS — sans lui, la descente ne pourrait pas continuer.
+  let monsterRetry = null;    // { enc, calm, timer, notice }
+  async function placeMonster(enc, calm = 0) {
+    try {
+      await showMonster(enc, calm);
+      if (monsterRetry) hideNotice(monsterRetry.notice);
+      monsterRetry = null;
+    } catch (err) {
+      console.error(err);
+      clearTimeout(monsterRetry?.timer);
+      const notice = `Le monstre suivant n'a pas pu être chargé (${err.message}). Touchez l'écran pour réessayer.`;
+      showNotice(notice);
+      monsterRetry = { enc, calm, notice, timer: setTimeout(retryMonster, RETRY_MS) };
+    }
+  }
+  function retryMonster() {
+    if (!monsterRetry || monsterRetry.busy || paused) return;
+    clearTimeout(monsterRetry.timer);
+    monsterRetry.busy = true;
+    void placeMonster(monsterRetry.enc, monsterRetry.calm);
+  }
+
   function drawMonster() {
     const { sheet, ai } = monster, { layers, sprite } = sheet;
     layers.draw();
@@ -592,10 +627,7 @@ async function main() {
     // derrière le pilier, et on a le temps de changer d'équipement.
     Object.assign(player, START, { dir: 0, action: 'idle' });
     try {
-      await showMonster(nextEncounter(run), SPAWN_CALM);
-    } catch (err) {
-      console.error(err);
-      showError(`monstre : ${err.message}`);
+      await placeMonster(nextEncounter(run), SPAWN_CALM);
     } finally {
       await transition.play('uncover');
       // La salle reprend une fois découverte (le calme du monstre suivant ne court qu'à partir d'ici).
@@ -638,7 +670,7 @@ async function main() {
     ui.hidden = true;
     void fight();
   } else {
-    await showMonster(nextEncounter(run));
+    await placeMonster(nextEncounter(run));
   }
   // Accès pour la vérification automatique (capture headless) : pose figée, test casque/corps.
   window.__essai = {
