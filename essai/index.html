@@ -65,6 +65,75 @@
     position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
     border-radius: 50%; background: rgba(200, 107, 43, .75); border: 3px solid #f9e3a4; box-sizing: border-box;
   }
+  /* Combat (tâche 6) : couche sur toute la zone sûre ; les gestes s'y font partout hors boutons. */
+  #combat {
+    position: absolute; inset: 0; display: flex; flex-direction: column; z-index: 3;
+    color: #d6bba6; font-weight: 700; touch-action: none;
+  }
+  #combat[hidden], #combat [hidden], #ui[hidden] { display: none !important; }
+  #combat .c-haut { margin: 8px 10px 0; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+  #combat .c-nom { font-size: 14px; color: #f9e3a4; text-shadow: 0 2px 0 #03030b; }
+  #combat .c-etat { font-size: 11px; color: #c86b2b; min-height: 12px; }
+  #combat .c-barre {
+    width: 190px; height: 8px; background: #15141f; border: 2px solid #03030b;
+    box-shadow: inset 0 -2px 0 #0d080a; position: relative;
+  }
+  #combat .c-barre > i { position: absolute; inset: 0 auto 0 0; background: #95291e; box-shadow: inset 0 2px 0 #c86b2b; }
+  #combat .c-vie > i { background: #c86b2b; box-shadow: inset 0 2px 0 #f29936; }
+  #combat.bas-vie .c-vie > i { background: #95291e; box-shadow: inset 0 2px 0 #72201a; }
+  #combat .c-msg {
+    position: absolute; left: 0; right: 0; top: 54%; margin: 0; text-align: center; pointer-events: none;
+    font-size: 26px; letter-spacing: .04em; color: #faf4de;
+    text-shadow: 2px 0 0 #03030b, -2px 0 0 #03030b, 0 2px 0 #03030b, 0 -2px 0 #03030b, 0 4px 0 #2e1a19;
+    animation: c-pop .25s steps(3) both;
+  }
+  #combat .c-msg.perfect { color: #f9e3a4; }
+  #combat .c-msg.good { color: #d6bba6; }
+  #combat .c-msg.miss { color: #a48f8e; }
+  #combat .c-msg.foe { color: #f29936; font-size: 18px; }
+  @keyframes c-pop { from { transform: scale(1.4); } to { transform: scale(1); } }
+  #combat .c-toast {
+    position: absolute; left: 0; right: 0; top: 64px; margin: 0; text-align: center; pointer-events: none;
+    font-size: 13px; color: #d6bba6; text-shadow: 0 2px 0 #03030b;
+  }
+  /* Tiers bas : suite de gestes, vie et souffle, actions. */
+  #combat .c-bas {
+    margin-top: auto; min-height: calc(100% / 3); box-sizing: border-box; padding: 0 6px 10px;
+    display: flex; flex-direction: column; justify-content: flex-end; gap: 8px;
+  }
+  #combat .c-seq { display: flex; justify-content: center; gap: 8px; }
+  #combat .c-seq > span {
+    width: 40px; height: 40px; display: grid; place-items: center; background: #15141f;
+    border: 3px solid #453635; box-shadow: inset 0 -3px 0 #03030b; opacity: .55;
+  }
+  #combat .c-seq > span svg { width: 26px; height: 26px; fill: #d6bba6; }
+  #combat .c-seq > span.cur { opacity: 1; border-color: #c86b2b; }
+  #combat .c-seq.foe > span.cur { border-color: #f29936; }
+  #combat .c-seq > span.perfect { opacity: 1; border-color: #f9e3a4; }
+  #combat .c-seq > span.perfect svg { fill: #f9e3a4; }
+  #combat .c-seq > span.good { opacity: 1; border-color: #d6bba6; }
+  #combat .c-seq > span.miss { opacity: 1; border-color: #95291e; }
+  #combat .c-seq > span.miss svg { fill: #95291e; }
+  #combat .c-heros { display: flex; align-items: center; gap: 8px; justify-content: center; font-size: 12px; }
+  #combat .c-heros .c-barre { width: 150px; }
+  #combat .c-souffle, #combat .cout { display: inline-flex; gap: 3px; }
+  #combat .c-souffle > i, #combat .cout > i {
+    width: 9px; height: 9px; background: #15141f; border: 2px solid #453635; transform: rotate(45deg); display: inline-block;
+  }
+  #combat .c-souffle > i.on, #combat .cout > i { background: #f29936; border-color: #c86b2b; }
+  #combat .cout { margin-left: 6px; vertical-align: middle; }
+  #combat .c-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  #combat .c-actions.many { grid-template-columns: 1fr 1fr 1fr; }
+  #combat .c-actions button {
+    min-height: 56px; padding: 4px 4px; font-family: inherit; font-weight: 700; font-size: 15px; line-height: 1.1;
+    color: #faf4de; background: #15141f; border: 3px solid #453635; border-radius: 0;
+    box-shadow: inset 0 -4px 0 #03030b, inset 0 4px 0 #382927; cursor: pointer; touch-action: manipulation;
+  }
+  #combat .c-actions button.main { background: #5a1915; border-color: #95291e; box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e; }
+  #combat .c-actions button.skill { border-color: #c86b2b; }
+  #combat .c-actions button small { display: block; margin-top: 3px; font-size: 10.5px; font-weight: 600; color: #a48f8e; }
+  #combat .c-actions button:disabled { opacity: .4; }
+  #combat .c-actions button:active { transform: translateY(2px); }
   #debug { margin: 0; text-align: center; color: #5b4a48; font-size: 10px; line-height: 1; }
   #erreur {
     position: fixed; inset: auto 16px 40% 16px; color: #f29936; text-align: center;
@@ -86,6 +155,7 @@
     <p id="debug" aria-hidden="true"></p>
   </div>
   <div id="joystick" aria-hidden="true"><div></div></div>
+  <div id="combat" hidden aria-label="Combat"></div>
 </div>
 <p id="erreur" role="alert"></p>
 <script type="module" src="./main.js"></script>

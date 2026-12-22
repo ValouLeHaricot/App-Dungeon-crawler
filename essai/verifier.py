@@ -14,6 +14,10 @@ Mémoire (R32) : la page tourne sur un appareil simulé à MAX_TEXTURE_SIZE = 40
 chaque envoi de texture au GPU est relevé : aucun côté au-delà de 4096, aucun redimensionnement par
 Three.js, tenue la plus lourde sous le budget, pièce retirée libérée, pièce choisie envoyée au GPU
 avant d'être affichée (pas d'envoi au premier affichage), l'animation continue pendant le changement.
+Combat (tâche 6, `#combat=…`) : un combat goule en jeu automatique jusqu'à la victoire, captures des
+plans poussée, coup final et parade parfaite ; un groupe de 3 en plan large (marque de cible, boutons
+d'action ≥ 44 px dans le tiers bas, toucher un monstre le vise, bouton touché ≠ geste, pause quand la
+page passe en arrière-plan) ; rendu net au zoom entier ; mémoire du combat < 120 Mo, côtés ≤ 4096.
 `--three` sert Three.js depuis un fichier local quand le CDN n'est pas joignable.
 """
 from __future__ import annotations
@@ -93,11 +97,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--three", type=Path)
     ap.add_argument("--captures", type=Path, default=Path("/tmp/essai-captures"))
+    ap.add_argument("--combat-only", action="store_true", help="seulement les vérifications du combat")
     args = ap.parse_args()
     args.captures.mkdir(parents=True, exist_ok=True)
     failures = []
     with serve(ROOT) as base, sync_playwright() as pw:
-        check_page(pw, base, args, failures)
+        if not args.combat_only:
+            check_page(pw, base, args, failures)
+        check_battle(pw, base, args, failures)
     print("\n" + ("TOUT EST BON" if not failures else f"{len(failures)} échec(s)"))
     return 1 if failures else 0
 
@@ -470,6 +477,144 @@ def check_memory(page, layers: list, failures: list) -> None:
               f"({len(new)} envoi(s), pendant une image : {[e['inFrame'] for e in new]})", failures)
         print(f"     image la plus longue pendant le changement : {max(dts):.0f} ms")
     page.evaluate("window.__essai.setWorn(window.__essai.hero.items.filter((n, i, a) => a.findIndex(m => m.split('_')[0] === n.split('_')[0]) === i))")
+
+
+BATTLE = "window.__essai.battle"
+
+
+def open_battle(pw, base: str, args, hash_: str, errors: list):
+    browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome",
+                                 args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                                       "--disable-background-networking", "--no-first-run"])
+    ctx = browser.new_context(viewport={"width": W, "height": H}, device_scale_factor=DPR,
+                              is_mobile=True, has_touch=True)
+    page = ctx.new_page()
+    if args.three:
+        page.route(CDN, lambda r: r.fulfill(path=str(args.three), content_type="text/javascript"))
+    page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.add_init_script(f"""document.addEventListener('DOMContentLoaded', () => {{
+        document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
+        document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
+    }});""")
+    page.goto(f"{base}/essai/index.html#{hash_}")
+    page.wait_for_function(f"window.__essai && window.__essai.ready && {BATTLE}", timeout=30000)
+    return browser, page
+
+
+def battle_shot(page, args, name: str) -> np.ndarray:
+    """Capture (avec l'interface) ; renvoie l'image de jeu seule (couche de combat masquée un instant)."""
+    path = args.captures / f"{name}.png"
+    page.evaluate("window.__essai.combat.pause()")      # combat figé le temps des deux captures
+    page.screenshot(path=str(path))
+    print(f"     capture : {path}")
+    page.evaluate("document.getElementById('combat').style.visibility = 'hidden'")
+    raw = args.captures / f"{name}-jeu.png"
+    page.screenshot(path=str(raw))
+    page.evaluate("document.getElementById('combat').style.visibility = ''; window.__essai.combat.resume()")
+    with Image.open(raw) as im:
+        return np.array(im.convert("RGB"))
+
+
+def check_battle(pw, base: str, args, failures: list) -> None:
+    """Écran de combat (tâche 6)."""
+    errors: list = []
+    # 1. Goule seule, jeu automatique (gestes parfaits) jusqu'à la victoire.
+    browser, page = open_battle(pw, base, args, "combat=ghoul&auto", errors)
+    wait = lambda cond, t=60000: page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && ({cond}); }})()", timeout=t)
+    wait("b.shot === 'push' && !b.moving && b.clips.hero !== 'run'")
+    page.evaluate("window.__essai.combat.pause()")
+    b = page.evaluate(BATTLE)
+    game = battle_shot(page, args, "c1-poussee")
+    sharp = blocks_uniform(game[: game.shape[0] * 2 // 3 // SCALE * SCALE], SCALE)
+    check(b["zoom"] == 2 and sharp == 1.0, f"poussée : zoom entier {b['zoom']}, rendu net ({sharp:.4%} en blocs {SCALE}×{SCALE})", failures)
+    hero, foe = b["screen"]["hero"], b["screen"]["0"]
+    check(0 < hero["x"] < 393 and 0 < foe["x"] < 393, f"poussée : chevalier et goule à l'écran ({hero['x']:.0f}, {foe['x']:.0f})", failures)
+    wait("b.shot === 'final' && b.zoom === 3")
+    page.wait_for_timeout(250)
+    battle_shot(page, args, "c2-coup-final")
+    check(page.evaluate(f"{BATTLE}.zoom") == 3, "coup final : gros plan au zoom 3", failures)
+    wait("b.clips.hero === 'parry' && b.effects.particles > 20", 90000)
+    page.evaluate("window.__essai.combat.pause()")
+    b = page.evaluate(BATTLE)
+    battle_shot(page, args, "c3-parade-parfaite")
+    check(b["effects"]["particles"] > 20, f"parade parfaite : étincelles ({b['effects']['particles']} pixels)", failures)
+    page.wait_for_function("window.__essai.battleResult", timeout=120000)
+    r = page.evaluate("window.__essai.battleResult")
+    check(r["won"] and r["perfects"] > 0 and r["xp"] > 0, f"combat goule en jeu automatique gagné ({r})", failures)
+    page.wait_for_timeout(300)
+    check(page.evaluate("document.getElementById('combat').hidden && !document.getElementById('ui').hidden"),
+          "fin du combat : la couche de combat se ferme, l'interface de la salle revient", failures)
+    browser.close()
+
+    # 2. Groupe de 3, joué à la main : plan large, marque de cible, boutons, visée au toucher, pause.
+    browser, page = open_battle(pw, base, args, "combat=ghoul,skeleton,ghoul", errors)
+    wait = lambda cond, t=60000: page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && ({cond}); }})()", timeout=t)
+    wait("b.mode === 'choose' && b.shot === 'wide' && !b.moving")
+    page.wait_for_timeout(200)
+    page.evaluate("window.__essai.combat.pause()")
+    full = battle_shot(page, args, "c0-large-groupe-de-3")   # image de jeu seule
+    b = page.evaluate(BATTLE)
+    view = page.evaluate("window.__essai.view")
+    game = full[:full.shape[0] * 2 // 3 // SCALE * SCALE]
+    sharp = blocks_uniform(game, SCALE)
+    check(b["zoom"] == 1 and sharp == 1.0, f"plan large : zoom {b['zoom']}, rendu net ({sharp:.4%})", failures)
+    stage = [b["screen"][k] for k in ("hero", "0", "1", "2")]
+    check(all(0 <= p["x"] <= 393 and 0 <= p["y"] <= 852 * 0.66 for p in stage),
+          f"plan large : chevalier et 3 monstres à l'écran, au-dessus de l'interface ({[(round(p['x']), round(p['y'])) for p in stage]})", failures)
+    check(b["effects"]["marker"], "groupe : la créature visée est marquée", failures)
+    gpu = b["gpu"]
+    check(gpu["bytes"] / 2 ** 20 < GPU_BUDGET_MB and gpu["maxSide"] <= MAX_TEXTURE,
+          f"mémoire du combat (tenue + 3 monstres + arène) : {gpu['bytes'] / 2 ** 20:.1f} Mo < {GPU_BUDGET_MB}, côté max {gpu['maxSide']}", failures)
+    buttons = page.evaluate("""[...document.querySelectorAll('#combat .c-actions button')].map(b => {
+        const r = b.getBoundingClientRect(); return {t: b.dataset.act, w: r.width, h: r.height, y: r.y, x: r.x}; })""")
+    third = SAFE["top"] + (H - SAFE["top"] - SAFE["bottom"]) * 2 / 3
+    check(len(buttons) >= 3 and all(x["w"] >= 44 and x["h"] >= 44 and x["y"] >= third - 0.5 for x in buttons),
+          f"boutons d'action ≥ 44 px dans le tiers bas ({[(x['t'], round(x['w']), round(x['h']), round(x['y'])) for x in buttons]})", failures)
+    cost = page.evaluate("document.querySelector('#combat [data-act=heavy] .cout')?.children.length")
+    check(cost == 2, f"Coup lourd : coût de 2 souffles affiché ({cost})", failures)
+    cdp = page.context.new_cdp_session(page)
+    touch = lambda kind, pts: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": pts})
+
+    def tap(x, y):
+        touch("touchStart", [{"x": x, "y": y, "id": 1}])
+        page.wait_for_timeout(40)
+        touch("touchEnd", [])
+        page.wait_for_timeout(120)
+    # Toucher le monstre 1 le vise (position du sprite, en pixels CSS : un peu au-dessus des pieds).
+    p1 = b["screen"]["1"]
+    to_css = lambda gx, gy: ((gx * view["scale"] + view["ox"]) / DPR, (gy * view["scale"] + view["oy"]) / DPR)
+    tap(*to_css(p1["x"], p1["y"] - 40))
+    cur = page.evaluate(f"{BATTLE}.cur")
+    check(cur == 1, f"toucher un monstre le vise (cible {cur})", failures)
+    battle_shot(page, args, "c0b-cible-squelette")
+    # Arrière-plan : pause, puis reprise.
+    page.evaluate("Object.defineProperty(document, 'hidden', {value: true, configurable: true}); document.dispatchEvent(new Event('visibilitychange'))")
+    paused = page.evaluate("window.__essai.combat.paused")
+    page.evaluate("Object.defineProperty(document, 'hidden', {value: false, configurable: true}); document.dispatchEvent(new Event('visibilitychange'))")
+    check(paused and not page.evaluate("window.__essai.combat.paused"), "page en arrière-plan : le combat se met en pause, puis reprend", failures)
+    # Un toucher sur « Frapper » lance l'attaque et ne compte pas comme geste.
+    fr = next(x for x in buttons if x["t"] == "light")
+    tap(fr["x"] + fr["w"] / 2, fr["y"] + fr["h"] / 2)
+    after = page.evaluate(BATTLE)
+    check(after["mode"] == "battle" and (after["cue"] is None or after["cue"]["res"] is None),
+          f"toucher « Frapper » : attaque lancée, aucun geste jugé ({after['mode']}, {after['cue'] and after['cue']['res']})", failures)
+    # Le premier geste au bon moment (un toucher au centre de l'écran) est jugé parfait ou bien.
+    wait("b.cue && !b.cue.res && b.cue.t >= b.cue.T - 0.02", 30000)
+    g = page.evaluate(f"{BATTLE}.cue.g")
+    if g == "tap":
+        tap(W / 2, H * 0.45)
+    else:
+        dx, dy = {"left": (-60, 0), "right": (60, 0), "up": (0, -60), "down": (0, 60)}[g]
+        touch("touchStart", [{"x": W / 2, "y": H * 0.5, "id": 1}])
+        for i in range(1, 4):
+            touch("touchMove", [{"x": W / 2 + dx * i / 3, "y": H * 0.5 + dy * i / 3, "id": 1}])
+        touch("touchEnd", [])
+    page.wait_for_function("document.querySelector('#combat .c-seq > span')?.className !== 'cur'", timeout=10000)
+    res = page.evaluate("document.querySelector('#combat .c-seq > span').className")
+    check(res in ("perfect", "good"), f"premier geste au doigt, au bon moment ({g}) : jugé {res}", failures)
+    browser.close()
+    check(not errors, f"combat : aucune erreur console ({errors})", failures)
 
 
 if __name__ == "__main__":

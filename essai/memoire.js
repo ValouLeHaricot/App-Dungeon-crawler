@@ -30,3 +30,28 @@ export function heaviestOutfit(sizes) {
 
 // Mo affichés (1 Mo = 2^20 octets), une décimale.
 export const megabytes = bytes => (bytes / 2 ** 20).toFixed(1);
+
+// Groupes de 1 à 3 monstres (espèces `ids`, répétitions permises) qu'un combat peut opposer au
+// chevalier : le roi avec au plus une autre créature (ruling C9).
+export function allowedGroups(ids) {
+  const out = [];
+  const rec = (start, group) => {
+    if (group.length) out.push(group);
+    if (group.length === 3) return;
+    for (let i = start; i < ids.length; i++) rec(i, [...group, ids[i]]);
+  };
+  rec(0, []);
+  return out.filter(g => !(g.includes('king') && g.length > 2));
+}
+
+// Mémoire GPU d'un combat (octets) : tenue la plus lourde (`hero` : { calque: octets }), un atlas par
+// espèce du groupe (partagé entre créatures de même espèce), le décor de l'arène, et les cibles de
+// composition (une cellule par acteur) plus l'image de jeu.
+export function battleBytes({ hero, heroCell, monsters, group, decor, game }) {
+  const outfit = heaviestOutfit(hero);
+  const species = [...new Set(group)];
+  const atlases = species.reduce((s, id) => s + monsters[id].bytes, 0);
+  const targets = textureBytes(...heroCell) + group.reduce((s, id) => s + textureBytes(...monsters[id].cell), 0)
+    + textureBytes(game.w, game.h);
+  return { bytes: outfit.bytes + atlases + decor + targets, outfit: outfit.names };
+}

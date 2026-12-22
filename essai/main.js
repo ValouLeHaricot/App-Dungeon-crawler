@@ -5,16 +5,18 @@
 // le héros (R28) ; il marche au joystick virtuel, au pouce (R29).
 import * as THREE from 'three';
 import {
-  TILE, GAME, gridToScreen, gameViewport, drawOrder, topLeftFor, decorPlace, placePoint, litFlames,
+  TILE, GAME, gridToScreen, gameViewport, drawOrder, topLeftFor, litFlames,
   flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
 import { HeroLayers } from './hero.js';
+import {
+  DK, MAX_LIGHTS, loadJSON, loadTexture, Sprite, placeDecor, makeLightUniforms, makePost, torchFlicker, lightFlames,
+} from './rendu.js';
+import { makeBattleScreen } from './combat/scene.js';
 import { textureBytes, megabytes, MAX_TEXTURE_SIDE } from './memoire.js';
 
 const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
-const DK = TILE.w / 36;                             // idem pour le décor (case de 36 px « gros » × DK)
 const UI_TOP = 2 / 3;                               // bandeau de commandes : tiers bas de la zone sûre
-const ASSETS = new URL('../assets/', import.meta.url); // chemins relatifs : la page reste publiable telle quelle
 const CONF = { decor: 'decor/', hero: 'hero/' };
 
 // Centre de la case (0, 0) en coordonnées du monde (pixels de jeu) ; la caméra fait le reste.
@@ -40,120 +42,8 @@ const DECOR_NAMES = [
   'mur_arriere_droit_c', 'mur_arriere_droit', 'mur_arriere_droit_b',
   'pilier', 'coffre', 'tonneau', 'squelette_sol',
 ];
-// Rayon (pixels de jeu) autour d'une flamme déclarée dans lequel les pixels couleur de flamme sont
-// émissifs (ni assombris ni éclairés) ; ailleurs, la même couleur est éclairée normalement.
-const FLAME_RADIUS = 3 * DK;
-const MAX_SPOTS = 2;
-
-// --- lumière ---------------------------------------------------------------------------------
-const AMBIENT = new THREE.Color(0.38, 0.32, 0.33);   // recalé (tâche 8) : héros Meshy aux textures sombres
-const TORCH = new THREE.Color(1.0, 0.56, 0.24);
-const MAX_LIGHTS = 6, MAX_SPARKS = 24;
-
-const SPRITE_VERTEX = /* glsl */`
-varying vec2 vUv;
-varying vec2 vPos;
-void main() {
-  vUv = uv;
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vPos = vec2(world.x, -world.y);   // pixels de jeu, y vers le bas
-  gl_Position = projectionMatrix * viewMatrix * world;
-}`;
-
-// Bayer 4 × 4 sur la grille des pixels de jeu : paliers de lumière tramés, à la main du pixel art.
-const BAYER = /* glsl */`
-float bayer4(vec2 p) {
-  ivec2 q = ivec2(mod(floor(p), 4.0));
-  int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
-  return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
-}`;
-
-const SPRITE_FRAGMENT = /* glsl */`
-uniform sampler2D map;
-uniform float flip;
-uniform vec2 texSize;                    // taille de l'image (pixels de jeu)
-uniform vec3 spots[${MAX_SPOTS}];        // flammes cuites : x, y (pixels de l'image), rayon (0 = aucune)
-uniform vec3 ambient;
-uniform vec4 lights[${MAX_LIGHTS}];      // x, y, rayon, intensité
-uniform vec3 lightColors[${MAX_LIGHTS}];
-uniform float opacity;                   // < 1 : décor devant le héros (R35)
-varying vec2 vUv;
-varying vec2 vPos;
-out vec4 fragColor;
-${BAYER}
-void main() {
-  vec4 c = texture(map, vec2(flip > 0.5 ? 1.0 - vUv.x : vUv.x, vUv.y));
-  if (c.a < 0.5) discard;
-  // Flamme cuite (orange/jaune très clairs, près d'une flamme déclarée) : elle éclaire, rien ne
-  // l'assombrit. Ailleurs, les mêmes couleurs (reflets d'armure, crème, pierre éclairée) sont
-  // éclairées normalement.
-  if (c.r > 0.9 && c.g > 0.55) {
-    vec2 t = vec2(flip > 0.5 ? 1.0 - vUv.x : vUv.x, 1.0 - vUv.y) * texSize;
-    for (int i = 0; i < ${MAX_SPOTS}; i++) {
-      if (spots[i].z > 0.0 && length(t - spots[i].xy) <= spots[i].z) { fragColor = vec4(c.rgb, opacity); return; }
-    }
-  }
-  vec3 light = ambient;
-  for (int i = 0; i < ${MAX_LIGHTS}; i++) {
-    vec2 d = (vPos - lights[i].xy) * vec2(1.0, 1.6);
-    float f = clamp(1.0 - length(d) / max(lights[i].z, 1.0), 0.0, 1.0);
-    light += lightColors[i] * lights[i].w * f * f;
-  }
-  light = floor(light * 9.0 + 0.5) / 9.0;   // paliers nets, sans dégradé
-  fragColor = vec4(min(c.rgb * light, vec3(1.0)), opacity);
-}`;
-
-const POST_VERTEX = /* glsl */`
-varying vec2 vUv;
-void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
-
-const POST_FRAGMENT = /* glsl */`
-uniform sampler2D game;
-uniform vec2 size;
-uniform vec4 glows[${MAX_LIGHTS}];     // halo dans l'air autour des flammes : x, y, rayon, intensité
-uniform vec3 glowColor;
-uniform vec3 sparks[${MAX_SPARKS}];    // x, y, éclat (0 = éteinte)
-varying vec2 vUv;
-out vec4 fragColor;
-${BAYER}
-void main() {
-  vec2 g = floor(vUv * size);                       // pixel de jeu (y vers le haut)
-  vec2 p = vec2(g.x, size.y - 1.0 - g.y) + 0.5;     // y vers le bas, comme la scène
-  vec3 c = texture(game, (g + 0.5) / size).rgb;
-  float halo = 0.0;
-  for (int i = 0; i < ${MAX_LIGHTS}; i++) {
-    vec2 d = (p - glows[i].xy) * vec2(1.0, 1.25);
-    float f = clamp(1.0 - length(d) / max(glows[i].z, 1.0), 0.0, 1.0);
-    halo += glows[i].w * f * f * f;
-  }
-  c += glowColor * floor(halo * 5.0 + bayer4(p)) / 5.0;
-  for (int i = 0; i < ${MAX_SPARKS}; i++) {
-    if (sparks[i].z > 0.0 && floor(sparks[i].xy) == floor(p)) c = mix(c, vec3(0.98, 0.89, 0.64), sparks[i].z);
-  }
-  // Coins assombris, par paliers.
-  vec2 v = (p / size - 0.5) * vec2(1.3, 1.0);
-  c *= 1.0 - floor(clamp(dot(v, v) * 2.2 - 0.25, 0.0, 0.75) * 4.0 + bayer4(p)) / 4.0 * 0.6;
-  fragColor = vec4(min(c, vec3(1.0)), 1.0);
-}`;
 
 // --- chargement ------------------------------------------------------------------------------
-const loader = new THREE.TextureLoader();
-
-async function loadJSON(path) {
-  const res = await fetch(new URL(path, ASSETS));
-  if (!res.ok) throw new Error(`${path} introuvable (${res.status})`);
-  return res.json();
-}
-
-async function loadTexture(path, flipY = true) {
-  const t = await loader.loadAsync(new URL(path, ASSETS).href);
-  t.flipY = flipY;
-  t.magFilter = t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
-  t.needsUpdate = true;
-  return t;
-}
-
 async function loadAssets() {
   const [decorIndex, heroIndex] = await Promise.all([loadJSON(`${CONF.decor}index.json`), loadJSON(`${CONF.hero}index.json`)]);
   const decor = {};
@@ -181,46 +71,6 @@ function tileCenter(gx, gy) {
   return { x: ORIGIN.x + s.x, y: ORIGIN.y + s.y };
 }
 
-// `flames` : flammes cuites de l'image [[x, y], …] (pixel central de chaque flamme : colonne, rangée de
-// l'image non mirrorée).
-function makeSpriteMaterial(texture, w, h, lightUniforms, flip = false, flames = []) {
-  const spots = Array.from({ length: MAX_SPOTS }, (_, i) =>
-    flames[i] ? new THREE.Vector3(flames[i][0] + 0.5, flames[i][1] + 0.5, FLAME_RADIUS) : new THREE.Vector3());
-  return new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3, vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
-    // Tous transparents : une seule liste triée par renderOrder (ordre du peintre), translucides compris.
-    depthTest: false, depthWrite: false, transparent: true,
-    uniforms: {
-      map: { value: texture }, flip: { value: flip ? 1 : 0 }, opacity: { value: 1 },
-      texSize: { value: new THREE.Vector2(w, h) }, spots: { value: spots }, ...lightUniforms,
-    },
-  });
-}
-
-const QUAD = new THREE.PlaneGeometry(1, 1);
-
-class Sprite {
-  constructor(texture, w, h, lightUniforms, flip = false, flames = []) {
-    this.mesh = new THREE.Mesh(QUAD, makeSpriteMaterial(texture, w, h, lightUniforms, flip, flames));
-    this.mesh.frustumCulled = false;
-    this.mesh.scale.set(w, h, 1);
-    this.w = w; this.h = h;
-  }
-  // Coin haut-gauche en pixels de jeu (entiers : un texel = un pixel).
-  moveTo(x, y) {
-    this.x = Math.round(x); this.y = Math.round(y);
-    this.mesh.position.set(this.x + this.w / 2, -(this.y + this.h / 2), 0);
-  }
-  set opacity(v) { this.mesh.material.uniforms.opacity.value = v; }
-  get opacity() { return this.mesh.material.uniforms.opacity.value; }
-}
-
-// Pose une pièce : son ancre (coin de pixel) tombe en `point` (miroir horizontal possible).
-function placeAt(sprite, meta, point, flip) {
-  const p = topLeftFor(point, { x: meta.anchor_x, y: meta.anchor_y }, meta.width, flip);
-  sprite.moveTo(p.x, p.y);
-}
-
 // Salle 6 × 6 : murs arrière droit (cases (g, 0)) et gauche (miroir, cases (0, g)) sur toute la
 // longueur, case du coin comprise (sinon un vide entre le coin et le premier mur, R30), le coin par-dessus
 // leur raccord ; l'arche dans le mur droit, une torche par mur (variantes à torche cuite, ruling R20 ; le
@@ -236,26 +86,11 @@ function buildRoom(decor, scene, lightUniforms) {
   const blocked = new Map();
   const flames = [];
   const add = (group, name, gx, gy, layer = 0, flip = false) => {
-    const { meta, texture } = decor[name];
-    const lights = meta.lights ?? [];
-    if (lights.length > MAX_SPOTS) {
-      console.warn(`${name} : ${lights.length} flammes déclarées, seules les ${MAX_SPOTS} premières sont émissives`);
-    }
-    const s = new Sprite(texture, meta.width, meta.height, lightUniforms, flip, lights);
-    const p = topLeftFor(placePoint(tileCenter(gx, gy), decorPlace(name, meta), flip),
-      { x: meta.anchor_x, y: meta.anchor_y }, meta.width, flip);
-    s.moveTo(p.x, p.y);
-    scene.add(s.mesh);
-    groups[group].push({ gx, gy, layer, sprite: s, name, flip });
-    // Flamme cuite → lumière de la salle (centre du pixel de flamme, en pixels de jeu) ; `ground` : le sol
-    // au pied du mur sous la flamme (base de la face, pente 1 pour 2 depuis le point d'ancre au coin de
-    // la case), d'où la lumière éclaire la salle même quand la torche est haut sur un mur haut (R35).
-    const anchor = placePoint(tileCenter(gx, gy), decorPlace(name, meta), flip);
-    for (const [x, y] of lights) {
-      const fx = Math.round(p.x) + (flip ? meta.width - 1 - x : x) + 0.5;
-      flames.push({ x: fx, y: Math.round(p.y) + y + 0.5, ground: anchor.y - Math.abs(anchor.x - fx) / 2 });
-    }
-    return s;
+    const { sprite, flames: lit } = placeDecor(decor[name], name, tileCenter(gx, gy), lightUniforms, flip);
+    scene.add(sprite.mesh);
+    groups[group].push({ gx, gy, layer, sprite, name, flip });
+    flames.push(...lit);   // flamme cuite → lumière de la salle (centre du pixel de flamme, en pixels de jeu)
+    return sprite;
   };
 
   for (let gx = 0; gx < ROOM; gx++) {
@@ -337,11 +172,7 @@ async function main() {
 
   const { decor, corps, calques } = await loadAssets();
 
-  const lightUniforms = {
-    ambient: { value: AMBIENT },
-    lights: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4()) },
-    lightColors: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Color(0, 0, 0)) },
-  };
+  const lightUniforms = makeLightUniforms();
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(0, GAME.w, 0, -GAME.h, -10, 10);
   const gameTarget = new THREE.WebGLRenderTarget(GAME.w, GAME.h, {
@@ -375,19 +206,7 @@ async function main() {
   let cam = { ...camTarget(), px: 0, py: 0 };
   cam = followCamera(cam, camTarget(), 1);
 
-  const post = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3, vertexShader: POST_VERTEX, fragmentShader: POST_FRAGMENT,
-    depthTest: false, depthWrite: false,
-    uniforms: {
-      game: { value: gameTarget.texture },
-      size: { value: new THREE.Vector2(GAME.w, GAME.h) },
-      glows: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4()) },
-      glowColor: { value: new THREE.Color(0.55, 0.26, 0.08) },
-      sparks: { value: Array.from({ length: MAX_SPARKS }, () => new THREE.Vector3()) },
-    },
-  }));
-  post.frustumCulled = false;
-  const postScene = new THREE.Scene().add(post);
+  const { mesh: post, scene: postScene } = makePost(gameTarget, GAME);
 
   // Équipement : un bouton par pièce, groupés par emplacement ; une seule pièce par emplacement
   // (casque_1 / casque_2…), toucher la pièce portée l'enlève. Tenue de départ : celle du fragment
@@ -485,7 +304,7 @@ async function main() {
   };
   const safe = ui.parentElement;
   safe.addEventListener('pointerdown', e => {
-    if (stick.id !== null || e.target.closest('button')) return;
+    if (stick.id !== null || e.target.closest('button') || battle.active) return;
     const r = safe.getBoundingClientRect();
     if (e.clientY - r.top < r.height * (1 - STICK.zone)) return;
     stick.id = e.pointerId;
@@ -537,15 +356,10 @@ async function main() {
     const s = Math.floor(time * 12);
     if (s !== flickerStep) {
       flickerStep = s;
-      flicker = flames.map((_, i) => 0.82 + 0.18 * Math.abs(Math.sin(s * 1.7 + i * 2.3) * Math.sin(s * 0.63 + i)));
+      flicker = torchFlicker(s, flames.length);
     }
     const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
-    const glows = post.material.uniforms.glows.value;
-    flames.forEach((f, i) => {
-      lights[i].set(f.x, f.ground !== undefined ? f.ground - 6 * DK : f.y + 14 * DK, 92 * DK * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
-      colors[i].copy(TORCH);
-      glows[i].set(f.x - cam.px, f.y - cam.py, (16 + 3 * flicker[i]) * DK, 0.9 * flicker[i]);   // écran
-    });
+    lightFlames(flames, flicker, lightUniforms, post.material.uniforms.glows.value, (x, y) => ({ x: x - cam.px, y: y - cam.py }));
     const feet = tileCenter(player.gx, player.gy);
     const k = flames.length;
     lights[k].set(feet.x, feet.y - 16 * K, 60 * K, 1.5 * (0.9 + 0.1 * (flicker[0] ?? 1)));   // lumière qui suit le héros
@@ -594,10 +408,32 @@ async function main() {
     renderer.clear();
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
+    present(postScene);
+  }
+
+  // Image de jeu → écran, au facteur entier (passe finale de la salle ou du combat).
+  function present(post) {
     renderer.setViewport(0, 0, view.bw, view.bh);
     renderer.clear();
     renderer.setViewport(view.ox, view.bh - view.oy - view.ph, view.pw, view.ph);
-    renderer.render(postScene, camera);
+    renderer.render(post, camera);
+  }
+
+  // Écran de combat (tâche 6). Pendant un combat, la salle n'est ni animée ni dessinée, le joystick est
+  // coupé, et les planches d'exploration du héros quittent le GPU (budget R32 : seules la tenue de
+  // combat et les créatures y sont) ; elles y reviennent à la sortie.
+  const battleLayer = document.getElementById('combat');
+  const battle = makeBattleScreen({ renderer, gameTarget, decor, layer: battleLayer, view: () => view, present });
+  async function openBattle(opts) {
+    ui.hidden = true;
+    release({ pointerId: stick.id });
+    for (const l of Object.values(hero.layers)) l.texture.dispose();
+    try {
+      return await battle.openBattle({ worn, ...opts });
+    } finally {
+      for (const l of Object.values(hero.layers)) renderer.initTexture(l.texture);
+      ui.hidden = false;
+    }
   }
 
   let frames = 0;   // images affichées (la vérification s'assure que la page s'anime)
@@ -606,8 +442,11 @@ async function main() {
     // juste avant) ; un dt négatif ferait reculer l'animation avant sa première image.
     const dt = Math.min(0.1, Math.max(0, (now - clock) / 1000));
     clock = now;
-    step(dt);
-    render();
+    if (battle.active) battle.frame(dt);
+    else {
+      step(dt);
+      render();
+    }
     frames++;
     requestAnimationFrame(frame);
   }
@@ -697,8 +536,22 @@ async function main() {
       s.mesh.material.dispose(); tex.dispose();
       return this.gamePixel(x, y);
     },
+    /** Combat : ouvre (tâche 7 : depuis la salle) ; état courant pour la vérification. */
+    openBattle,
+    get battle() { return battle.debug; },
+    get combat() { return battle.combat; },
     ready: true,
   };
+
+  // Entrée de test (spec 6.8) : `#combat=goule` ouvre directement un combat (ids de monstres séparés par
+  // des virgules, `elite`/`boss` déduits des règles) ; `&auto` : gestes parfaits joués par le moteur.
+  const direct = /(?:^#|&)combat=([^&]*)/.exec(location.hash);
+  if (direct) {
+    const foes = decodeURIComponent(direct[1]).split(',').filter(Boolean);
+    const seed = /(?:^#|&)graine=(\d+)/.exec(location.hash);
+    openBattle({ foes, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: seed ? +seed[1] : 7 })
+      .then(r => { window.__essai.battleResult = r; }, err => { console.error(err); showError(`combat : ${err.message}`); });
+  }
 }
 
 main().catch(err => { console.error(err); showError(err.message); });

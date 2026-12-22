@@ -33,3 +33,37 @@ test('R32 : planches du héros ≤ 4096 px de côté, tenue complète la plus lo
   assert.equal(worst.names.length, 5);               // corps + casque, plastron, épée, bouclier
   assert.ok(worst.bytes < GPU_BUDGET, `tenue ${worst.names} : ${(worst.bytes / 2 ** 20).toFixed(1)} Mo`);
 });
+
+// Combat (Review Focus 5) : tenue de combat la plus lourde (assets/hero-combat) + tous les groupes de
+// 1 à 3 monstres permis (ruling C9 : le roi avec au plus un autre), atlas partagés entre monstres de
+// même espèce, décor de l'arène et cibles de composition (une par acteur, plus l'image de jeu).
+test('combat : tenue complète + 3 monstres < 120 Mo de GPU, côtés ≤ 4096', async () => {
+  const { battleBytes, allowedGroups } = await import('./memoire.js');
+  const { ARENA_DECOR_NAMES } = await import('./combat/arene.js');
+  const root = new URL('../assets/', import.meta.url);
+  const size = path => {
+    const b = readFileSync(new URL(path, root));
+    const w = b.readUInt32BE(16), h = b.readUInt32BE(20);
+    assert.ok(Math.max(w, h) <= MAX_TEXTURE_SIDE, `${path} : ${w} × ${h}`);
+    return { w, h };
+  };
+  const cellOf = path => JSON.parse(readFileSync(new URL(path, root), 'utf8')).cell;
+  const { calques } = JSON.parse(readFileSync(new URL('hero-combat/index.json', root), 'utf8'));
+  const hero = {};
+  for (const n of calques) { const { w, h } = size(`hero-combat/${n}.png`); hero[n] = textureBytes(w, h); }
+  const ids = Object.keys(JSON.parse(readFileSync(new URL('monstres/index.json', root), 'utf8')));
+  const monsters = Object.fromEntries(ids.map(id => {
+    const { w, h } = size(`monstres/${id}/corps.png`);
+    return [id, { bytes: textureBytes(w, h), cell: cellOf(`monstres/${id}/corps.json`) }];
+  }));
+  const decor = ARENA_DECOR_NAMES.reduce((s, n) => { const { w, h } = size(`decor/${n}.png`); return s + textureBytes(w, h); }, 0);
+  const groups = allowedGroups(ids);
+  assert.ok(groups.some(g => g.length === 3) && groups.some(g => g.includes('king')));
+  assert.ok(!groups.some(g => g.includes('king') && g.length === 3), 'C9 : jamais le roi et deux autres');
+  let worst = { bytes: 0 };
+  for (const g of groups) {
+    const r = battleBytes({ hero, heroCell: cellOf('hero-combat/corps.json'), monsters, group: g, decor, game: { w: 393, h: 852 } });
+    if (r.bytes > worst.bytes) worst = { ...r, group: g };
+  }
+  assert.ok(worst.bytes < GPU_BUDGET, `${worst.group} : ${(worst.bytes / 2 ** 20).toFixed(1)} Mo`);
+});
