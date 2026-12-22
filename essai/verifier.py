@@ -516,6 +516,27 @@ def battle_shot(page, args, name: str) -> np.ndarray:
         return np.array(im.convert("RGB"))
 
 
+def interface_top(page) -> float:
+    """Haut de l'interface de combat (pixels CSS) : le plus haut des éléments visibles du tiers bas."""
+    return page.evaluate("""Math.min(...[...document.querySelectorAll('#combat .c-bas > *')]
+        .filter(e => !e.hidden && e.offsetParent !== null).map(e => e.getBoundingClientRect().top))""")
+
+
+def check_wide(page, game: np.ndarray, label: str, failures: list) -> None:
+    """Plan large : aucune rangée entièrement noire au-dessus de l'interface, et le chevalier aussi
+    lumineux à l'écran que les créatures (à 10 % près de leur moyenne)."""
+    top = round(interface_top(page) * DPR)
+    rows = game[:top].max(axis=2).max(axis=1)
+    black = int((rows <= 8).sum())
+    check(black == 0, f"{label} : aucune rangée noire au-dessus de l'interface ({black} rangée(s) sur {top})", failures)
+    lum = page.evaluate("window.__essai.battleLuminance()")
+    foes = [v for k, v in lum.items() if k != "hero"]
+    mean = sum(foes) / len(foes)
+    check(abs(lum["hero"] / mean - 1) <= 0.10,
+          f"{label} : chevalier {lum['hero']:.0f} contre créatures {mean:.0f} de luminance à l'écran "
+          f"({lum['hero'] / mean - 1:+.0%})", failures)
+
+
 def check_battle(pw, base: str, args, failures: list) -> None:
     """Écran de combat (tâche 6)."""
     errors: list = []
@@ -554,6 +575,7 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     page.wait_for_timeout(200)
     page.evaluate("window.__essai.combat.pause()")
     full = battle_shot(page, args, "c0-large-groupe-de-3")   # image de jeu seule
+    check_wide(page, full, "plan large, groupe de 3", failures)
     b = page.evaluate(BATTLE)
     view = page.evaluate("window.__essai.view")
     game = full[:full.shape[0] * 2 // 3 // SCALE * SCALE]
@@ -593,9 +615,16 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     paused = page.evaluate("window.__essai.combat.paused")
     page.evaluate("Object.defineProperty(document, 'hidden', {value: false, configurable: true}); document.dispatchEvent(new Event('visibilitychange'))")
     check(paused and not page.evaluate("window.__essai.combat.paused"), "page en arrière-plan : le combat se met en pause, puis reprend", failures)
-    # Un toucher sur « Frapper » lance l'attaque et ne compte pas comme geste.
+    # « Frapper » tenu 1,2 s : une seule action (le click du relâcher est ignoré), et ce n'est pas un geste.
+    page.evaluate("""(() => { const c = window.__essai.combat, act = c.act.bind(c);
+        window.__acts = []; c.act = id => { window.__acts.push(id); return act(id); }; })()""")
     fr = next(x for x in buttons if x["t"] == "light")
-    tap(fr["x"] + fr["w"] / 2, fr["y"] + fr["h"] / 2)
+    touch("touchStart", [{"x": fr["x"] + fr["w"] / 2, "y": fr["y"] + fr["h"] / 2, "id": 1}])
+    page.wait_for_timeout(1200)
+    touch("touchEnd", [])
+    page.wait_for_timeout(200)
+    acts = page.evaluate("window.__acts")
+    check(acts == ["light"], f"« Frapper » tenu 1,2 s : une seule action ({acts})", failures)
     after = page.evaluate(BATTLE)
     check(after["mode"] == "battle" and (after["cue"] is None or after["cue"]["res"] is None),
           f"toucher « Frapper » : attaque lancée, aucun geste jugé ({after['mode']}, {after['cue'] and after['cue']['res']})", failures)
@@ -613,6 +642,47 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     page.wait_for_function("document.querySelector('#combat .c-seq > span')?.className !== 'cur'", timeout=10000)
     res = page.evaluate("document.querySelector('#combat .c-seq > span').className")
     check(res in ("perfect", "good"), f"premier geste au doigt, au bon moment ({g}) : jugé {res}", failures)
+    browser.close()
+
+    # 3. Goule seule, plan large.
+    browser, page = open_battle(pw, base, args, "combat=ghoul", errors)
+    page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose' && b.shot === 'wide' && !b.moving; }})()", timeout=60000)
+    page.wait_for_timeout(200)
+    page.evaluate("window.__essai.combat.pause()")
+    zoom = page.evaluate(f"{BATTLE}.zoom")
+    full = battle_shot(page, args, "c0c-large-goule")
+    check(zoom in (1, 2) and blocks_uniform(full[:full.shape[0] * 2 // 3 // SCALE * SCALE], SCALE) == 1.0,
+          f"plan large, goule seule : zoom entier {zoom} (au plus 2), rendu net", failures)
+    check_wide(page, full, "plan large, goule seule", failures)
+    browser.close()
+
+    # 4. Échec de la mise en place d'un combat (ici : statistiques illisibles, après les chargements) :
+    # rien ne reste sur le GPU, la couche se referme, la salle reprend, un combat suivant s'ouvre.
+    browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome",
+                                 args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--no-first-run"])
+    page = browser.new_context(viewport={"width": W, "height": H}, device_scale_factor=DPR, is_mobile=True,
+                               has_touch=True).new_page()
+    if args.three:
+        page.route(CDN, lambda r: r.fulfill(path=str(args.three), content_type="text/javascript"))
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{base}/essai/index.html")
+    page.wait_for_function("window.__essai && window.__essai.ready", timeout=30000)
+    page.wait_for_timeout(500)
+    before = page.evaluate("window.__essai.gpuTextures")
+    failed = page.evaluate("""window.__essai.openBattle({ foes: ['ghoul'],
+        hero: { get stats() { throw new Error('échec simulé'); } } }).then(() => 'ouvert', e => e.message)""")
+    page.wait_for_timeout(300)
+    state = page.evaluate("""({ battle: window.__essai.battle, gpu: window.__essai.gpuTextures,
+        layer: document.getElementById('combat').hidden, ui: !document.getElementById('ui').hidden,
+        frames: window.__essai.frames })""")
+    page.wait_for_timeout(400)
+    moving = page.evaluate("window.__essai.frames") > state["frames"] + 3
+    check(failed == "échec simulé" and state["battle"] is None and state["layer"] and state["ui"] and moving
+          and state["gpu"] == before,
+          f"échec de la mise en place : rejeté ({failed}), couche fermée, salle reprise, textures GPU {before} → {state['gpu']}", failures)
+    page.evaluate("void window.__essai.openBattle({ foes: ['ghoul'] })")   # sans attendre la fin du combat
+    page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose'; }})()", timeout=60000)
+    check(True, "après un échec, un combat suivant s'ouvre", failures)
     browser.close()
     check(not errors, f"combat : aucune erreur console ({errors})", failures)
 

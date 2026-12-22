@@ -12,6 +12,10 @@
 // (3, 1) → (2, 1), (4, 2) → (3, 1), (2, 0) → (1, 1) — des cases entières du sol 5 × 5.
 
 export const ARENA = 5;
+// Sol et murs décoratifs autour de l'arène (hors des cases de placement) : en plan large, le sol 5 × 5
+// s'arrêtait 1,5 case devant le chevalier et laissait du noir entre le sol et l'interface ; il continue
+// jusqu'à 8 × 8 (les torches ne l'éclairent plus, il se perd dans l'ombre et le vignettage).
+export const FLOOR = 8;
 export const HERO_CELL = [1, 3];
 export const FOE_CELLS = [[3, 1], [4, 2], [2, 0]];
 export const HERO_DIR = 5;              // vers le haut à droite (R3)
@@ -46,20 +50,25 @@ export function frontOf(target, from, size = 1) {
 
 // Murs du fond : droit (cases (g, 0)) et gauche (miroir, cases (0, g)). L'arche derrière le monstre
 // principal, une torche de chaque côté (les deux variantes à torche cuite, ruling R20).
-const BACK_RIGHT = ['mur_arriere_droit_c', 'mur_arriere_droit', 'arche_grille', 'mur_arriere_droit_b', 'mur_arriere_droit_c'];
-const BACK_LEFT = ['mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_c'];
+const BACK_RIGHT = ['mur_arriere_droit_c', 'mur_arriere_droit', 'arche_grille', 'mur_arriere_droit_b'];
+const wallAt = (row, g) => row[g] ?? 'mur_arriere_droit_c';
 
-/** Pièces de décor de l'arène : { group: 'floor' | 'back', name, gx, gy, layer, flip }. */
+/**
+ * Pièces de décor de l'arène : { group: 'floor' | 'back', name, gx, gy, layer, flip, deco }. `deco` : sol
+ * ou mur décoratif, hors des 5 × 5 cases de l'arène.
+ */
 export function arenaDecor() {
   const out = [];
-  for (let gx = 0; gx < ARENA; gx++) {
-    for (let gy = 0; gy < ARENA; gy++) {
-      out.push({ group: 'floor', name: (gx * 7 + gy * 13) % 3 === 0 ? 'sol_dalles_b' : 'sol_dalles_a', gx, gy, layer: 0, flip: false });
+  for (let gx = 0; gx < FLOOR; gx++) {
+    for (let gy = 0; gy < FLOOR; gy++) {
+      const deco = gx >= ARENA || gy >= ARENA;
+      out.push({ group: 'floor', name: (gx * 7 + gy * 13) % 3 === 0 ? 'sol_dalles_b' : 'sol_dalles_a', gx, gy, layer: 0, flip: false, deco });
     }
   }
-  for (let g = 0; g < ARENA; g++) {
-    out.push({ group: 'back', name: BACK_RIGHT[g], gx: g, gy: 0, layer: 0, flip: false });
-    out.push({ group: 'back', name: BACK_LEFT[g], gx: 0, gy: g, layer: 0, flip: true });
+  for (let g = 0; g < FLOOR; g++) {
+    const deco = g >= ARENA;
+    out.push({ group: 'back', name: wallAt(BACK_RIGHT, g), gx: g, gy: 0, layer: 0, flip: false, deco });
+    out.push({ group: 'back', name: wallAt([], g), gx: 0, gy: g, layer: 0, flip: true, deco });
   }
   out.push({ group: 'back', name: 'mur_arriere_coin', gx: 0, gy: 0, layer: 1, flip: false });
   return out;

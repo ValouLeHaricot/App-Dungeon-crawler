@@ -5,7 +5,7 @@ import { directionIndex, gridToScreen } from '../iso.js';
 
 test('arène : sol de 5 × 5 cases, murs du fond, arche et 2 torches', () => {
   const pieces = arenaDecor();
-  const floor = pieces.filter(p => p.group === 'floor');
+  const floor = pieces.filter(p => p.group === 'floor' && !p.deco);
   assert.equal(ARENA, 5);
   assert.equal(floor.length, 25);
   assert.deepEqual(new Set(floor.map(p => `${p.gx},${p.gy}`)).size, 25);
@@ -66,4 +66,20 @@ test('place d\'attaque : devant la cible, sur l\'axe qui la relie à l\'attaquan
   const f = homeOf(0, 1);
   const near = frontOf(h, f, 1), far = frontOf(h, f, 1.3);
   assert.ok(Math.hypot(far.gx - h.gx, far.gy - h.gy) > Math.hypot(near.gx - h.gx, near.gy - h.gy));
+});
+
+test('sol décoratif devant l\'arène : il comble le plan large jusqu\'à l\'interface, sans toucher aux 5 × 5 cases', () => {
+  const pieces = arenaDecor();
+  const deco = pieces.filter(p => p.group === 'floor' && p.deco);
+  assert.ok(deco.length > 0);
+  assert.ok(deco.every(p => p.gx >= ARENA || p.gy >= ARENA), 'décor hors des cases de placement');
+  // Au moins 2 rangées devant le chevalier (case (2, 3)) dans les deux axes avant.
+  const h = homeOf('hero', 1);
+  assert.ok(deco.some(p => p.gx === h.gx && p.gy >= h.gy + 3));
+  assert.ok(deco.some(p => p.gy === h.gy && p.gx >= h.gx + 3));
+  // Les murs du fond suivent le sol (pas de sol qui dépasse le bout d'un mur).
+  const back = pieces.filter(p => p.group === 'back' && p.name !== 'mur_arriere_coin');
+  const maxFloor = Math.max(...pieces.filter(p => p.group === 'floor').map(p => p.gx));
+  assert.equal(Math.max(...back.map(p => p.gx)), maxFloor);
+  assert.equal(Math.max(...back.map(p => p.gy)), maxFloor);
 });

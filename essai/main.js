@@ -540,6 +540,9 @@ async function main() {
     openBattle,
     get battle() { return battle.debug; },
     get combat() { return battle.combat; },
+    battleLuminance: () => battle.luminance,
+    /** Textures vivantes sur le GPU (Three.js). */
+    get gpuTextures() { return renderer.info.memory.textures; },
     ready: true,
   };
 

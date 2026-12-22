@@ -12,6 +12,19 @@ export const gestureIcon = g =>
 const GESTURE_NAME = { tap: 'toucher', left: 'glisser à gauche', right: 'glisser à droite', up: 'glisser vers le haut', down: 'glisser vers le bas' };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+/**
+ * Un bouton déclenché au premier contact (`down`, pointerdown) ; le `click` qui suit ce même contact
+ * est ignoré, quelle que soit la durée de l'appui. Un `click` sans contact (clavier, lecteur d'écran)
+ * déclenche.
+ */
+export function pressOnce(fire) {
+  let pressed = false;
+  return {
+    down() { pressed = true; fire(); },
+    click() { if (pressed) pressed = false; else fire(); },
+  };
+}
+
 export class CombatUI {
   /**
    * @param {HTMLElement} root  couche de combat (#combat), vide.
@@ -94,9 +107,9 @@ export class CombatUI {
       b.innerHTML = `${esc(x.name)}${cost}<small>${esc(x.sub)}</small>`;
       b.disabled = (x.cost ?? 0) > data.breath;
       // Au premier contact (pointerdown) : un `click` peut ne pas venir quand un autre doigt est posé.
-      let downAt = -Infinity;
-      b.addEventListener('pointerdown', () => { if (!b.disabled) { downAt = performance.now(); this.onAct(x.id); } });
-      b.addEventListener('click', () => { if (performance.now() - downAt > 1000) this.onAct(x.id); });
+      const press = pressOnce(() => this.onAct(x.id));
+      b.addEventListener('pointerdown', () => { if (!b.disabled) press.down(); });
+      b.addEventListener('click', press.click);
       a.append(b);
     });
     a.hidden = false;

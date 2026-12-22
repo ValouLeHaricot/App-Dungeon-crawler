@@ -26,6 +26,9 @@ import { ENEMIES } from '../regles/data.js';
 const METER = 60;                 // pixels du monde par mètre de La Crypte (chevalier ≈ 1,85 m, 112 px)
 const SHAKE_PX = 40;              // tremblement : pixels de jeu par unité de La Crypte
 const LOOPS = new Set(['idle', 'walk', 'run']);
+// Lumière d'appoint sur le chevalier : il montre son dos à la lumière cuite de face et se tient le plus
+// loin des torches ; sans elle il paraît plus sombre que les créatures (rayon, intensité).
+const FILL = { r: 150, k: 1.5 };
 const TORCH_DIM = 0.6;            // les torches de l'arène sont près de l'affrontement : moins fortes que dans la salle
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels de flamme émissifs autour de chaque point
 // Ruling C17 : la garde du chevalier (« En garde », armé des créatures). Vu en mouvement, 'block' lève
@@ -161,6 +164,7 @@ class Actor {
  */
 export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, present }) {
   let battle = null;
+  let opening = false;   // mise en place en cours (chargements)
 
   async function load(base, name) {
     const [meta, texture] = await Promise.all([loadJSON(`${base}${name}.json`), loadTexture(`${base}${name}.png`, false)]);
@@ -176,297 +180,346 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
    * Résout { won, hp, perfects, xp, gold } une fois l'écran de fin passé (onEnd aussi appelé).
    */
   async function openBattle({ foes, hero = {}, worn = [], onEnd = () => {}, auto = null, seed = Date.now() % 1e9, floorIndex = 0 }) {
-    if (battle) throw new Error('un combat est déjà ouvert');
+    if (battle || opening) throw new Error('un combat est déjà ouvert');
+    opening = true;
     const list = foes.slice(0, 3).map(f => (typeof f === 'string' ? { id: f } : f));
     const lightUniforms = makeLightUniforms();
     const scene = new THREE.Scene();
     const camera3 = new THREE.OrthographicCamera(0, 1, 0, -1, -10, 10);
     const post = makePost(gameTarget, GAME);
-
-    // Décor : sol, murs du fond, arche, 2 torches.
+    // Tout ce que le combat crée, libéré à la fin — ou dès un échec de la mise en place (planche
+    // introuvable, erreur du moteur…) : rien ne reste sur le GPU, la couche de combat se referme.
     const groups = { floor: [], back: [] };
-    const flames = [];
-    for (const p of arenaDecor()) {
-      const { sprite, flames: lit } = placeDecor(decor[p.name], p.name, gridToScreen(p.gx, p.gy), lightUniforms, p.flip);
-      scene.add(sprite.mesh);
-      groups[p.group].push({ ...p, sprite });
-      flames.push(...lit);
-    }
-
-    // Planches : tenue de combat du chevalier, une planche par espèce de créature (partagée).
-    const heroIndex = await loadJSON('hero-combat/index.json');
-    const heroCorps = await load('hero-combat/', 'corps');
-    const heroLayers = new HeroLayers(renderer, heroCorps, { names: heroIndex.calques, load: n => load('hero-combat/', n) });
-    await heroLayers.setWorn(worn);
     const species = new Map();
-    await Promise.all([...new Set(list.map(f => f.id))].map(async id => species.set(id, await load(`monstres/${id}/`, 'corps'))));
-    const actors = { hero: new Actor('hero', 'hero', heroLayers, lightUniforms, homeOf('hero', list.length)) };
-    const foeActors = list.map((f, i) => {
-      const layers = new HeroLayers(renderer, species.get(f.id), { names: ['corps'], load: () => Promise.reject(new Error('une seule planche')) });
-      return new Actor(i, f.id, layers, lightUniforms, homeOf(i, list.length));
-    });
-    foeActors.forEach((a, i) => (actors[i] = a));
-    for (const a of Object.values(actors)) scene.add(a.sprite.mesh);
-    // Le chevalier entre en courant (le moteur le fait courir jusqu'à sa place).
-    actors.hero.pos = { gx: actors.hero.home.gx + 1.2, gy: actors.hero.home.gy + 1.2 };
-
-    const floorOrder = groups.floor.length + 1;
-    const effects = new Effects(scene, { floorOrder, topOrder: 1000 });
-    const ui = new CombatUI(layer, { onAct: id => combat?.act(id) });
-    layer.hidden = false;
-
-    let combat = null;
-    const actor = k => actors[k];
-    const alive = () => (combat ? combat.alive() : list.map((_, i) => i));
-    const box = a => ({ x: a.feet.x, y: a.feet.y, w: a.w, h: a.h });
-    const camera = new Camera({
-      view: GAME,
-      plan: name => {
-        const cur = combat ? combat.cur : 0;
-        const foesBoxes = alive().map(i => box(actors[i]));
-        const target = box(actors[cur]);
-        const attacker = name === 'foe' ? target : box(actors.hero);
-        return shotTarget(name, { view: GAME, hero: box(actors.hero), foes: foesBoxes.length ? foesBoxes : [target], attacker, target });
-      },
-    });
-    let flash = 0;
-    const blade = () => {
-      const h = actors.hero, b = h.bone('Spine02');
-      return { x: b.x + h.face.x * 16, y: b.y + h.face.y * 16 - 4 };
-    };
-    const at = (a, opts = {}) => (opts.at === 'blade' ? blade() : a.bone(opts.bone ?? 'Spine02'));
-
-    /** Place d'un `Spot` du moteur pour l'acteur `who`. */
-    const spot = (who, s) => {
-      if (s === 'home') return actor(who).home;
-      const target = actor(s.front), me = actor(who);
-      return frontOf(target.pos, me.home, Math.max(me.size, target.size));
-    };
-
-    const scenery = {
-      play(a, clip, opts = {}) {
-        if (a === 'hero' && clip === 'block') clip = HERO_GUARD;
-        actor(a).play(clip, opts);
-      },
-      has: (a, clip) => actor(a).has(clip),
-      moveTo: (a, s, dur) => actor(a).moveTo(spot(a, s), dur),
-      hop: (a, s, dur, height) => actor(a).moveTo(spot(a, s), dur, height * METER),
-      shot: (name, speed) => camera.shot(name, speed),
-      slow: () => {},
-      shake: (k, opts) => camera.shake(k * SHAKE_PX, opts),
-      flash: k => { flash = Math.max(flash, k); },
-      fx(kind, a, o = {}) {
-        const who = actor(a);
-        const feet = who.feet;
-        switch (kind) {
-          case 'dust':
-            effects.burst(feet.x, feet.y - 2, { n: 10, colors: [C.dust, C.dustLit], speed: 30, up: 0.6, gravity: 40, life: 0.6 });
-            break;
-          case 'hit': {
-            const p = who.bone(o.bone);
-            const k = o.k ?? 1;
-            if (o.mat === 'flesh') effects.burst(p.x, p.y, { n: Math.round(14 * k), colors: [C.blood, C.bloodLit, C.bloodDark], speed: 90, up: 0.7, gravity: 320, life: 0.8, floor: feet.y, size: 2, stain: 0.6 });
-            else if (o.mat === 'bone') effects.burst(p.x, p.y, { n: Math.round(12 * k), colors: [C.bone, C.boneDim], speed: 80, up: 0.6, gravity: 300, life: 0.7, floor: feet.y });
-            else effects.burst(p.x, p.y, { n: Math.round(16 * k), colors: [C.sparkHot, C.spark, C.ember], speed: 120, up: 0.4, gravity: 220, life: 0.4 });
-            if (k >= 1.4) effects.impact(p.x, p.y, k / 1.4);
-            who.flashTint(a === 'hero' ? C.bloodLit : C.sparkHot, a === 'hero' ? 0.6 : 0.75);
-            break;
-          }
-          case 'emit': {
-            const p = who.bone(o.bone);
-            if (o.kind === 'holy') effects.burst(p.x, p.y, { n: o.n ?? 20, colors: [C.holy, C.sparkHot], speed: 30, up: 1.5, gravity: -40, life: 1 });
-            else effects.burst(p.x, p.y, { n: o.n ?? 14, colors: [C.blood, C.bloodLit, C.bloodDark], speed: 70, up: 0.6, gravity: 300, life: 0.8, floor: feet.y, stain: 0.5 });
-            break;
-          }
-          case 'spark': {
-            const p = at(who, o);
-            effects.burst(p.x, p.y, { n: Math.round((o.n ?? 20) * 0.6), colors: [C.sparkHot, C.spark, C.ember], speed: 130 * (o.k ?? 1), up: 0.3, gravity: 260, life: 0.45 });
-            break;
-          }
-          case 'flare': { const p = at(who, o); effects.flare(p.x, p.y, Math.min(2, (o.k ?? 1) / 1.2)); break; }
-          case 'ring': {
-            const blade = o.at === 'blade';
-            const p = blade ? at(who, o) : feet;
-            effects.wave(p.x, p.y, { r: Math.round((o.r ?? 1) * (blade ? 14 : 26)), color: blade ? C.spark : C.dustLit, flat: !blade });
-            break;
-          }
-          case 'embers': { const p = at(who, o); effects.burst(p.x, p.y, { n: o.n ?? 10, colors: [C.ember, C.orange], speed: 40, up: 0.8, gravity: 60, life: 1.1 }); break; }
-          case 'impact': { const p = at(who, o); effects.impact(p.x, p.y, o.k ?? 1); break; }
-          case 'splat': effects.splat(feet.x, feet.y, o.k ?? 1); break;
-          case 'trail':
-            effects.setTrail(!!o.on, () => { const b = actors.hero.bone('Spine02'); return { x: b.x + 6, y: b.y, face: 1 }; });
-            break;
-          case 'imp': who.impulse(o.v ?? [0, 0, 0]); break;
-          case 'push': {
-            // Recul de La Crypte (k / taille, en mètres), sur l'axe chevalier → créature.
-            const h = actors.hero.pos, d = Math.hypot(who.pos.gx - h.gx, who.pos.gy - h.gy) || 1;
-            const m = ((o.k ?? 0.1) / (o.size ?? 1)) * 0.55;   // cases (≈ 1,8 m)
-            who.moveTo({ gx: who.pos.gx + (who.pos.gx - h.gx) / d * m, gy: who.pos.gy + (who.pos.gy - h.gy) / d * m }, 0.12);
-            break;
-          }
-          case 'hurt': who.flashTint(C.bloodLit, 0.55 * Math.min(1, o.k ?? 1)); break;
-          case 'dodge': {
-            const f = who.face, d = 22;
-            who.side.to = o.g === 'down' ? { x: -f.x * d, y: -f.y * d } : o.g === 'left' ? { x: f.y * d, y: -f.x * d } : { x: -f.y * d, y: f.x * d };
-            break;
-          }
-          case 'dodgeBack': who.side.to = { x: 0, y: 0 }; break;
-          case 'vibrate': navigator.vibrate?.(o.ms ?? 30); break;
-          default: break;
-        }
-      },
-      ui(event, data) {
-        if (event === 'ring') effects.setRing(data, data ? () => actor(data.who).bone(data.bone) : null);
-        else if (event === 'ringResult') effects.ringResult(data);
-        else if (event === 'num') {
-          const p = actor(data.actor).bone('Head');   // au-dessus de la tête, lisible
-          const hurtHero = data.actor === 'hero' && String(data.text).startsWith('-');
-          effects.text(p.x, p.y - 4, data.text, hurtHero && data.kind === 'miss' ? C.bloodLit : NUM_COLOR[data.kind] ?? C.bone);
-        } else {
-          if (event === 'bars') {
-            // Marque de cible : seulement quand plusieurs créatures restent.
-            effects.setMarker(data.alive.length > 1 ? () => {
-              const b = actors[combat.cur].bone('Head');
-              return { x: b.x, y: b.y - 16 };
-            } : null);
-          }
-          ui.handle(event, data);
-        }
-      },
-      sfx(name, ...args) {
-        if (name === 'voice') { sfx.voice = args[0]; sfx.mat = args[1]; return; }
-        sfx[name]?.(...args);
-      },
-    };
-
-    const stats = hero.stats ?? heroStats(profileFor(worn), hero.skills ?? {});
-    let resolve;
-    const done = new Promise(r => (resolve = r));
-    let result = null;
-    combat = new Combat({
-      scene: scenery,
-      foes: list,
-      hero: { stats, hp: hero.hp ?? stats.maxHp, skills: hero.skills ?? {} },
-      rng: makeRng(seed),
-      floorIndex,
-      auto,
-      onEnd: r => { result = r; },
-    });
-
-    // Entrées : gestes au pouce (un toucher sur un bouton n'en est jamais un), cible au toucher.
-    const gestures = new Gestures(layer, {
-      onGesture: (g, t, lag) => combat.gesture(g, t, lag),
-      isBlocked: el => !!el.closest?.('button'),
-      expected: () => (combat.cue && !combat.cue.res ? combat.cue.g : null),
-    });
-    gestures.enable();
-    const down = new Map();
-    const onDown = e => { sfx.init(); down.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
-    const onUp = e => {
-      const d = down.get(e.pointerId);
-      down.delete(e.pointerId);
-      if (!d || e.target.closest?.('button') || combat.state.mode !== 'choose') return;
-      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12) return;
-      const v = view();
-      const gx = (e.clientX * v.dpr - v.ox) / v.scale, gy = (e.clientY * v.dpr - v.oy) / v.scale;
-      const w = camera.toWorld(gx, gy);
-      const hit = combat.alive().find(i => actors[i].contains(w.x, w.y));
-      if (hit !== undefined) combat.setTarget(hit);
-    };
-    layer.addEventListener('pointerdown', onDown);
-    layer.addEventListener('pointerup', onUp);
-    // Appli en arrière-plan (appel, verrouillage) : le combat se met en pause, sans « raté » au retour.
-    const onVisibility = () => {
-      if (document.hidden) { combat.pause(); sfx.suspend(true); } else { combat.resume(); sfx.suspend(false); }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    let time = 0, flickerStep = -1, flicker = [], endT = 0;
-    const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
-
-    function step(dt) {
-      time += dt;
-      const sdt = combat.update(dt);
-      for (const a of Object.values(actors)) a.update(sdt);
-      effects.update(sdt);
-      camera.update(dt);
-      ui.update(dt);
-      flash *= Math.exp(-dt * 9);
-      if (flash < 0.02) flash = 0;
-      const s = Math.floor(time * 12);
-      if (s !== flickerStep) { flickerStep = s; flicker = torchFlicker(s, flames.length); }
-      lightFlames(flames, flicker, lightUniforms, post.uniforms.glows.value, (x, y) => camera.toScreen(x, y), camera.zoom);
-      for (let i = 0; i < flames.length; i++) lights[i].w *= TORCH_DIM;
-      for (let i = flames.length; i < MAX_LIGHTS; i++) lights[i].set(0, 0, 0, 0);
-      // Lumière d'appoint sur le chevalier (comme la lumière qui le suit en exploration).
-      const hf = actors.hero.feet;
-      lights[flames.length].set(hf.x, hf.y - 32, 130, 1.5 * (0.9 + 0.1 * (flicker[0] ?? 1)));
-      colors[flames.length].setRGB(1.0, 0.68, 0.38);
-      post.uniforms.flash.value.set(0.5, 0.06, 0.04).multiplyScalar(0.2 * Math.min(1.5, flash));   // La Crypte : flash × (0,5 ; 0,06 ; 0,04), adouci (sans le bloom)
-      if (result && (endT += dt) > 0.6) close();
-    }
-
-    function render() {
-      const list = Object.values(actors);
-      for (const a of list) a.draw();
-      let order = 0;
-      for (const it of drawOrder(groups.floor)) it.sprite.mesh.renderOrder = order++;
-      order = floorOrder + 1;
-      for (const it of drawOrder(groups.back)) it.sprite.mesh.renderOrder = order++;
-      for (const a of [...list].sort((p, q) => p.pos.gx + p.pos.gy - (q.pos.gx + q.pos.gy))) a.sprite.mesh.renderOrder = order++;
-      const tl = camera.topLeft, z = camera.zoom;
-      camera3.left = tl.x; camera3.right = tl.x + GAME.w / z;
-      camera3.top = -tl.y; camera3.bottom = -(tl.y + GAME.h / z);
-      camera3.updateProjectionMatrix();
-      post.uniforms.size.value.set(GAME.w, GAME.h);
-      renderer.setRenderTarget(gameTarget);
-      renderer.clear();
-      renderer.render(scene, camera3);
-      renderer.setRenderTarget(null);
-      present(post.scene);
-    }
-
-    function close() {
-      gestures.disable();
-      layer.removeEventListener('pointerdown', onDown);
-      layer.removeEventListener('pointerup', onUp);
-      document.removeEventListener('visibilitychange', onVisibility);
-      effects.dispose();
-      ui.clear();
+    const actors = {};
+    let heroLayers = null, effects = null, ui = null, gestures = null, listening = null;
+    function dispose() {
+      gestures?.disable();
+      if (listening) {
+        layer.removeEventListener('pointerdown', listening.onDown);
+        layer.removeEventListener('pointerup', listening.onUp);
+        document.removeEventListener('visibilitychange', listening.onVisibility);
+      }
+      effects?.dispose();
+      ui?.clear();
       layer.hidden = true;
       for (const a of Object.values(actors)) {
         a.sprite.mesh.material.dispose();
         a.layers.target.dispose();
         for (const l of Object.values(a.layers.layers)) l.mesh.material.dispose();
       }
-      for (const l of Object.values(heroLayers.layers)) l.texture.dispose();
-      for (const s of species.values()) s.texture.dispose();
+      if (heroLayers) for (const l of Object.values(heroLayers.layers)) l.texture.dispose();
+      for (const sp of species.values()) sp.texture.dispose();
       for (const g of Object.values(groups)) for (const it of g) it.sprite.mesh.material.dispose();
       post.mesh.material.dispose();
-      const r = result;
-      battle = null;
-      onEnd(r);
-      resolve(r);
     }
+    try {
 
-    const gpu = () => {
-      const sizes = [
-        ...Object.values(heroLayers.layers).map(l => l.texture.image),
-        ...[...species.values()].map(s => s.texture.image),
-        ...Object.values(actors).map(a => a.layers.cell),
-        ...[...new Set(arenaDecor().map(p => p.name))].map(n => decor[n].texture.image),
-        { w: GAME.w, h: GAME.h },
-      ].map(s => ({ w: s.width ?? s.w, h: s.height ?? s.h }));
-      return { bytes: sizes.reduce((s, t) => s + textureBytes(t.w, t.h), 0), maxSide: Math.max(...sizes.map(t => Math.max(t.w, t.h))) };
-    };
+      // Décor : sol (5 × 5, plus le sol décoratif devant), murs du fond, arche, 2 torches.
+      const flames = [];
+      for (const p of arenaDecor()) {
+        const { sprite, flames: lit } = placeDecor(decor[p.name], p.name, gridToScreen(p.gx, p.gy), lightUniforms, p.flip);
+        scene.add(sprite.mesh);
+        groups[p.group].push({ ...p, sprite });
+        flames.push(...lit);
+      }
 
-    battle = {
-      step, render, combat, camera, actors, effects, ui, gpu,
-      get result() { return result; },
-    };
-    camera.snap();
-    combat.start();
-    return done;
+      // Planches : tenue de combat du chevalier, une planche par espèce de créature (partagée).
+      const heroIndex = await loadJSON('hero-combat/index.json');
+      const heroCorps = await load('hero-combat/', 'corps');
+      heroLayers = new HeroLayers(renderer, heroCorps, { names: heroIndex.calques, load: n => load('hero-combat/', n) });
+      await heroLayers.setWorn(worn);
+      await Promise.all([...new Set(list.map(f => f.id))].map(async id => species.set(id, await load(`monstres/${id}/`, 'corps'))));
+      actors.hero = new Actor('hero', 'hero', heroLayers, lightUniforms, homeOf('hero', list.length));
+      const foeActors = list.map((f, i) => {
+        const layers = new HeroLayers(renderer, species.get(f.id), { names: ['corps'], load: () => Promise.reject(new Error('une seule planche')) });
+        return new Actor(i, f.id, layers, lightUniforms, homeOf(i, list.length));
+      });
+      foeActors.forEach((a, i) => (actors[i] = a));
+      for (const a of Object.values(actors)) scene.add(a.sprite.mesh);
+      // Le chevalier entre en courant (le moteur le fait courir jusqu'à sa place).
+      actors.hero.pos = { gx: actors.hero.home.gx + 1.2, gy: actors.hero.home.gy + 1.2 };
+
+      const floorOrder = groups.floor.length + 1;
+      effects = new Effects(scene, { floorOrder, topOrder: 1000 });
+      ui = new CombatUI(layer, { onAct: id => combat?.act(id) });
+      layer.hidden = false;
+
+      let combat = null;
+      const actor = k => actors[k];
+      const alive = () => (combat ? combat.alive() : list.map((_, i) => i));
+      const box = a => ({ x: a.feet.x, y: a.feet.y, w: a.w, h: a.h });
+      const camera = new Camera({
+        view: GAME,
+        plan: name => {
+          const cur = combat ? combat.cur : 0;
+          const foesBoxes = alive().map(i => box(actors[i]));
+          const target = box(actors[cur]);
+          const attacker = name === 'foe' ? target : box(actors.hero);
+          return shotTarget(name, { view: GAME, hero: box(actors.hero), foes: foesBoxes.length ? foesBoxes : [target], attacker, target });
+        },
+      });
+      let flash = 0;
+      const blade = () => {
+        const h = actors.hero, b = h.bone('Spine02');
+        return { x: b.x + h.face.x * 16, y: b.y + h.face.y * 16 - 4 };
+      };
+      const at = (a, opts = {}) => (opts.at === 'blade' ? blade() : a.bone(opts.bone ?? 'Spine02'));
+
+      /** Place d'un `Spot` du moteur pour l'acteur `who`. */
+      const spot = (who, s) => {
+        if (s === 'home') return actor(who).home;
+        const target = actor(s.front), me = actor(who);
+        return frontOf(target.pos, me.home, Math.max(me.size, target.size));
+      };
+
+      const scenery = {
+        play(a, clip, opts = {}) {
+          if (a === 'hero' && clip === 'block') clip = HERO_GUARD;
+          actor(a).play(clip, opts);
+        },
+        has: (a, clip) => actor(a).has(clip),
+        moveTo: (a, s, dur) => actor(a).moveTo(spot(a, s), dur),
+        hop: (a, s, dur, height) => actor(a).moveTo(spot(a, s), dur, height * METER),
+        shot: (name, speed) => camera.shot(name, speed),
+        slow: () => {},
+        shake: (k, opts) => camera.shake(k * SHAKE_PX, opts),
+        flash: k => { flash = Math.max(flash, k); },
+        fx(kind, a, o = {}) {
+          const who = actor(a);
+          const feet = who.feet;
+          switch (kind) {
+            case 'dust':
+              effects.burst(feet.x, feet.y - 2, { n: 10, colors: [C.dust, C.dustLit], speed: 30, up: 0.6, gravity: 40, life: 0.6 });
+              break;
+            case 'hit': {
+              const p = who.bone(o.bone);
+              const k = o.k ?? 1;
+              if (o.mat === 'flesh') effects.burst(p.x, p.y, { n: Math.round(14 * k), colors: [C.blood, C.bloodLit, C.bloodDark], speed: 90, up: 0.7, gravity: 320, life: 0.8, floor: feet.y, size: 2, stain: 0.6 });
+              else if (o.mat === 'bone') effects.burst(p.x, p.y, { n: Math.round(12 * k), colors: [C.bone, C.boneDim], speed: 80, up: 0.6, gravity: 300, life: 0.7, floor: feet.y });
+              else effects.burst(p.x, p.y, { n: Math.round(16 * k), colors: [C.sparkHot, C.spark, C.ember], speed: 120, up: 0.4, gravity: 220, life: 0.4 });
+              if (k >= 1.4) effects.impact(p.x, p.y, k / 1.4);
+              who.flashTint(a === 'hero' ? C.bloodLit : C.sparkHot, a === 'hero' ? 0.6 : 0.75);
+              break;
+            }
+            case 'emit': {
+              const p = who.bone(o.bone);
+              if (o.kind === 'holy') effects.burst(p.x, p.y, { n: o.n ?? 20, colors: [C.holy, C.sparkHot], speed: 30, up: 1.5, gravity: -40, life: 1 });
+              else effects.burst(p.x, p.y, { n: o.n ?? 14, colors: [C.blood, C.bloodLit, C.bloodDark], speed: 70, up: 0.6, gravity: 300, life: 0.8, floor: feet.y, stain: 0.5 });
+              break;
+            }
+            case 'spark': {
+              const p = at(who, o);
+              effects.burst(p.x, p.y, { n: Math.round((o.n ?? 20) * 0.6), colors: [C.sparkHot, C.spark, C.ember], speed: 130 * (o.k ?? 1), up: 0.3, gravity: 260, life: 0.45 });
+              break;
+            }
+            case 'flare': { const p = at(who, o); effects.flare(p.x, p.y, Math.min(2, (o.k ?? 1) / 1.2)); break; }
+            case 'ring': {
+              const blade = o.at === 'blade';
+              const p = blade ? at(who, o) : feet;
+              effects.wave(p.x, p.y, { r: Math.round((o.r ?? 1) * (blade ? 14 : 26)), color: blade ? C.spark : C.dustLit, flat: !blade });
+              break;
+            }
+            case 'embers': { const p = at(who, o); effects.burst(p.x, p.y, { n: o.n ?? 10, colors: [C.ember, C.orange], speed: 40, up: 0.8, gravity: 60, life: 1.1 }); break; }
+            case 'impact': { const p = at(who, o); effects.impact(p.x, p.y, o.k ?? 1); break; }
+            case 'splat': effects.splat(feet.x, feet.y, o.k ?? 1); break;
+            case 'trail':
+              effects.setTrail(!!o.on, () => { const b = actors.hero.bone('Spine02'); return { x: b.x + 6, y: b.y, face: 1 }; });
+              break;
+            case 'imp': who.impulse(o.v ?? [0, 0, 0]); break;
+            case 'push': {
+              // Recul de La Crypte (k / taille, en mètres), sur l'axe chevalier → créature.
+              const h = actors.hero.pos, d = Math.hypot(who.pos.gx - h.gx, who.pos.gy - h.gy) || 1;
+              const m = ((o.k ?? 0.1) / (o.size ?? 1)) * 0.55;   // cases (≈ 1,8 m)
+              who.moveTo({ gx: who.pos.gx + (who.pos.gx - h.gx) / d * m, gy: who.pos.gy + (who.pos.gy - h.gy) / d * m }, 0.12);
+              break;
+            }
+            case 'hurt': who.flashTint(C.bloodLit, 0.55 * Math.min(1, o.k ?? 1)); break;
+            case 'dodge': {
+              const f = who.face, d = 22;
+              who.side.to = o.g === 'down' ? { x: -f.x * d, y: -f.y * d } : o.g === 'left' ? { x: f.y * d, y: -f.x * d } : { x: -f.y * d, y: f.x * d };
+              break;
+            }
+            case 'dodgeBack': who.side.to = { x: 0, y: 0 }; break;
+            case 'vibrate': navigator.vibrate?.(o.ms ?? 30); break;
+            default: break;
+          }
+        },
+        ui(event, data) {
+          if (event === 'ring') effects.setRing(data, data ? () => actor(data.who).bone(data.bone) : null);
+          else if (event === 'ringResult') effects.ringResult(data);
+          else if (event === 'num') {
+            const p = actor(data.actor).bone('Head');   // au-dessus de la tête, lisible
+            const hurtHero = data.actor === 'hero' && String(data.text).startsWith('-');
+            effects.text(p.x, p.y - 4, data.text, hurtHero && data.kind === 'miss' ? C.bloodLit : NUM_COLOR[data.kind] ?? C.bone);
+          } else {
+            if (event === 'bars') {
+              // Marque de cible : seulement quand plusieurs créatures restent.
+              effects.setMarker(data.alive.length > 1 ? () => {
+                const b = actors[combat.cur].bone('Head');
+                return { x: b.x, y: b.y - 16 };
+              } : null);
+            }
+            ui.handle(event, data);
+          }
+        },
+        sfx(name, ...args) {
+          if (name === 'voice') { sfx.voice = args[0]; sfx.mat = args[1]; return; }
+          sfx[name]?.(...args);
+        },
+      };
+
+      const stats = hero.stats ?? heroStats(profileFor(worn), hero.skills ?? {});
+      let resolve;
+      const done = new Promise(r => (resolve = r));
+      let result = null;
+      combat = new Combat({
+        scene: scenery,
+        foes: list,
+        hero: { stats, hp: hero.hp ?? stats.maxHp, skills: hero.skills ?? {} },
+        rng: makeRng(seed),
+        floorIndex,
+        auto,
+        onEnd: r => { result = r; },
+      });
+
+      // Entrées : gestes au pouce (un toucher sur un bouton n'en est jamais un), cible au toucher.
+      gestures = new Gestures(layer, {
+        onGesture: (g, t, lag) => combat.gesture(g, t, lag),
+        isBlocked: el => !!el.closest?.('button'),
+        expected: () => (combat.cue && !combat.cue.res ? combat.cue.g : null),
+      });
+      gestures.enable();
+      const down = new Map();
+      const onDown = e => { sfx.init(); down.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
+      const onUp = e => {
+        const d = down.get(e.pointerId);
+        down.delete(e.pointerId);
+        if (!d || e.target.closest?.('button') || combat.state.mode !== 'choose') return;
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12) return;
+        const v = view();
+        const gx = (e.clientX * v.dpr - v.ox) / v.scale, gy = (e.clientY * v.dpr - v.oy) / v.scale;
+        const w = camera.toWorld(gx, gy);
+        const hit = combat.alive().find(i => actors[i].contains(w.x, w.y));
+        if (hit !== undefined) combat.setTarget(hit);
+      };
+      layer.addEventListener('pointerdown', onDown);
+      layer.addEventListener('pointerup', onUp);
+      listening = { onDown, onUp };
+      // Appli en arrière-plan (appel, verrouillage) : le combat se met en pause, sans « raté » au retour.
+      const onVisibility = () => {
+        if (document.hidden) { combat.pause(); sfx.suspend(true); } else { combat.resume(); sfx.suspend(false); }
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      listening.onVisibility = onVisibility;
+
+      let time = 0, flickerStep = -1, flicker = [], endT = 0;
+      const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
+
+      function step(dt) {
+        time += dt;
+        const sdt = combat.update(dt);
+        for (const a of Object.values(actors)) a.update(sdt);
+        effects.update(sdt);
+        camera.update(dt);
+        ui.update(dt);
+        flash *= Math.exp(-dt * 9);
+        if (flash < 0.02) flash = 0;
+        const s = Math.floor(time * 12);
+        if (s !== flickerStep) { flickerStep = s; flicker = torchFlicker(s, flames.length); }
+        lightFlames(flames, flicker, lightUniforms, post.uniforms.glows.value, (x, y) => camera.toScreen(x, y), camera.zoom);
+        for (let i = 0; i < flames.length; i++) lights[i].w *= TORCH_DIM;
+        for (let i = flames.length; i < MAX_LIGHTS; i++) lights[i].set(0, 0, 0, 0);
+        // Lumière d'appoint sur le chevalier (comme la lumière qui le suit en exploration).
+        const hf = actors.hero.feet;
+        lights[flames.length].set(hf.x, hf.y - 32, FILL.r, FILL.k * (0.9 + 0.1 * (flicker[0] ?? 1)));
+        colors[flames.length].setRGB(1.0, 0.68, 0.38);
+        post.uniforms.flash.value.set(0.5, 0.06, 0.04).multiplyScalar(0.2 * Math.min(1.5, flash));   // La Crypte : flash × (0,5 ; 0,06 ; 0,04), adouci (sans le bloom)
+        if (result && (endT += dt) > 0.6) close();
+      }
+
+      function render() {
+        const list = Object.values(actors);
+        for (const a of list) a.draw();
+        let order = 0;
+        for (const it of drawOrder(groups.floor)) it.sprite.mesh.renderOrder = order++;
+        order = floorOrder + 1;
+        for (const it of drawOrder(groups.back)) it.sprite.mesh.renderOrder = order++;
+        for (const a of [...list].sort((p, q) => p.pos.gx + p.pos.gy - (q.pos.gx + q.pos.gy))) a.sprite.mesh.renderOrder = order++;
+        const tl = camera.topLeft, z = camera.zoom;
+        camera3.left = tl.x; camera3.right = tl.x + GAME.w / z;
+        camera3.top = -tl.y; camera3.bottom = -(tl.y + GAME.h / z);
+        camera3.updateProjectionMatrix();
+        post.uniforms.size.value.set(GAME.w, GAME.h);
+        renderer.setRenderTarget(gameTarget);
+        renderer.clear();
+        renderer.render(scene, camera3);
+        renderer.setRenderTarget(null);
+        present(post.scene);
+      }
+
+      function close() {
+        dispose();
+        const r = result;
+        battle = null;
+        onEnd(r);
+        resolve(r);
+      }
+
+      const gpu = () => {
+        const sizes = [
+          ...Object.values(heroLayers.layers).map(l => l.texture.image),
+          ...[...species.values()].map(s => s.texture.image),
+          ...Object.values(actors).map(a => a.layers.cell),
+          ...[...new Set(arenaDecor().map(p => p.name))].map(n => decor[n].texture.image),
+          { w: GAME.w, h: GAME.h },
+        ].map(s => ({ w: s.width ?? s.w, h: s.height ?? s.h }));
+        return { bytes: sizes.reduce((s, t) => s + textureBytes(t.w, t.h), 0), maxSide: Math.max(...sizes.map(t => Math.max(t.w, t.h))) };
+      };
+
+      // Luminance moyenne (0–255) de chaque acteur vivant tel qu'il est à l'écran : ses pixels opaques
+      // (cible de composition), lus dans l'image de jeu (vérification de l'éclairage).
+      const luminance = () => {
+        const W = GAME.w, H = GAME.h;
+        const game = new Uint8Array(W * H * 4);
+        renderer.readRenderTargetPixels(gameTarget, 0, 0, W, H, game);
+        const out = {};
+        for (const [k, a] of Object.entries(actors)) {
+          if (k !== 'hero' && !combat.alive().includes(+k)) continue;
+          const { w, h } = a.layers.cell;
+          const px = new Uint8Array(w * h * 4);
+          renderer.readRenderTargetPixels(a.layers.target, 0, 0, w, h, px);
+          let sum = 0, n = 0;
+          for (let cy = 0; cy < h; cy++) {
+            for (let cx = 0; cx < w; cx++) {
+              if (px[((h - 1 - cy) * w + cx) * 4 + 3] < 128) continue;
+              const sc = camera.toScreen(a.sprite.x + cx + 0.5, a.sprite.y + cy + 0.5);
+              const sx = Math.floor(sc.x), sy = Math.floor(sc.y);
+              if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
+              const j = ((H - 1 - sy) * W + sx) * 4;
+              sum += 0.299 * game[j] + 0.587 * game[j + 1] + 0.114 * game[j + 2];
+              n++;
+            }
+          }
+          out[k] = n ? sum / n : null;
+        }
+        return out;
+      };
+
+      battle = {
+        step, render, combat, camera, actors, effects, ui, gpu, luminance,
+        get result() { return result; },
+      };
+      camera.snap();
+      combat.start();
+      opening = false;
+      return done;
+    } catch (err) {
+      dispose();
+      battle = null;
+      opening = false;
+      throw err;
+    }
   }
 
   return {
@@ -486,5 +539,7 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       };
     },
     get combat() { return battle?.combat ?? null; },
+    /** Luminance à l'écran du chevalier et des créatures vivantes (vérification). */
+    get luminance() { return battle?.luminance() ?? null; },
   };
 }
