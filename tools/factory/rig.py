@@ -4,7 +4,8 @@ Tout est calculé en espace monde, scène en pose de repos. Les armures (casque,
 de déformation du corps (Data Transfer, face la plus proche interpolée) puis un modificateur Armature :
 elles suivent donc la déformation du corps au lieu d'être attachées à un seul os. Les pièces tenues
 (épée, bouclier) sont au contraire rigides (ruling R14) : l'épée à 100 % sur l'os de la main, le
-bouclier, sanglé sur l'avant-bras, à 100 % sur l'os de l'avant-bras (parent de l'os de la main).
+bouclier, sanglé sur l'avant-bras, rigide entre le bras et l'avant-bras (voir SHIELD_FOREARM_SHARE),
+et réorienté à chaque action pour garder sa face vers l'extérieur (`orient_shields`, Task 8e).
 """
 import math
 import re
@@ -14,7 +15,7 @@ from pathlib import Path
 import bpy
 import bmesh  # noqa: E402 - module fourni par bpy, importable après lui
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
 # Mots-clés (minuscules) de reconnaissance des os du héros.
@@ -43,8 +44,18 @@ GRIP_FROM_POMMEL = {"hand_r": 0.17}
 # pointe vers la main, face tournée vers le haut en T-pose (donc vers l'extérieur bras baissé) inclinée
 # de SHIELD_TILT_DEG vers l'avant ; centre à SHIELD_ALONG du coude au poignet, décollé de l'avant-bras
 # de FOREARM_RADIUS (fraction de la hauteur du corps) plus la demi-épaisseur du bouclier.
+# Task 8e : le bras baissé du héros Meshy n'a pas la même torsion d'une action à l'autre (≈ 60°
+# d'écart entre Walking et Idle_11) ; un calage fixe en T-pose laissait la face du bouclier vers
+# l'avant en marche, et le bouclier traversait la cuisse (15 % de ses sommets dans le corps en
+# moyenne). À chaque action (`use_action`), le bouclier tourne donc autour de l'axe coude → poignet
+# du repos pour que sa face pointe, en moyenne sur les images de l'action, vers l'extérieur inclinée
+# de SHIELD_TILT_DEG vers l'avant. Il est rigide entre le bras (os parent de l'avant-bras, s'il s'agit
+# d'un os de bras du même côté) et l'avant-bras : SHIELD_FOREARM_SHARE de la rotation de
+# l'avant-bras (mélange par quaternions duaux, donc sans déformation) ; tout sur l'avant-bras, le
+# coude qui plie en marche (jusqu'à ≈ 60°) le couchait vers l'avant comme une planche.
 SHIELD_SLOT = "hand_l"
 SHIELD_TILT_DEG = 45.0
+SHIELD_FOREARM_SHARE = 0.3
 SHIELD_ALONG = 0.6
 FOREARM_RADIUS = 0.03
 # Casque : englobe la région de la tête avec une marge HEAD_FIT sur chaque axe.
@@ -178,6 +189,7 @@ def use_action(armature, action) -> list:
     if slots:
         named = [sl for sl in slots if sl.name_display == armature.name]
         ad.action_slot = (named or slots)[0]
+    orient_shields(armature, action)
     return list(action.frame_range)
 
 
@@ -640,8 +652,10 @@ def _fit_held(piece, region, body_height: float, slot: str, name: str, fit) -> t
     return True, scale, destination - grip
 
 
-def _fit_shield(piece, armature, body_height: float, name: str, fit) -> tuple:
-    """Bouclier sanglé sur l'avant-bras (voir SHIELD_*) ; renvoie (recalé, échelle, translation, os)."""
+def _fit_shield(piece, armature, body_height: float, body_centre, name: str, fit) -> tuple:
+    """Bouclier sanglé sur l'avant-bras (voir SHIELD_*), calé en T-pose ; renvoie (recalé, échelle,
+    translation, os de l'avant-bras). Garde sur la pièce ce qu'il faut pour le réorienter à chaque
+    action (`orient_shields`) : coude, axe coude → poignet, face actuelle, face voulue."""
     hand = armature.data.bones[_hand_bone(armature, SHIELD_SLOT)]
     forearm = hand.parent or hand
     elbow = armature.matrix_world @ forearm.head_local
@@ -665,7 +679,77 @@ def _fit_shield(piece, armature, body_height: float, name: str, fit) -> tuple:
     gap = FOREARM_RADIUS * body_height + dims.y * scale / 2
     destination = elbow + (wrist - elbow) * SHIELD_ALONG + face * gap + Vector(fit.offset if fit else (0, 0, 0))
     _apply(piece, Matrix.Translation(destination) @ rotation @ Matrix.Scale(scale, 4) @ Matrix.Translation(-center))
+    outward = elbow - Vector(body_centre)
+    outward.z = 0.0
+    outward -= FORWARD * outward.dot(FORWARD)
+    if outward.length <= 1e-9:
+        raise RigError(f"{name} : avant-bras sur l'axe du corps, côté extérieur indéterminé")
+    wanted = outward.normalized() * math.cos(tilt) + FORWARD * math.sin(tilt)
+    piece["shield_elbow"] = list(elbow)
+    piece["shield_axis"] = list(along)
+    piece["shield_face"] = list(rotation.to_3x3() @ Vector((0.0, -1.0, 0.0)))
+    piece["shield_wanted"] = list(wanted.normalized())
     return True, scale, destination - center, forearm.name
+
+
+def _shield_bones(armature, forearm: str) -> list:
+    """[(os, poids)] du bouclier : l'avant-bras, et le bras (son parent) s'il en est un du même côté."""
+    bone = armature.data.bones[forearm]
+    side = ANCHORS[SHIELD_SLOT][1]
+    upper = bone.parent
+    if upper is not None and "arm" in upper.name.lower() and side in upper.name.lower():
+        return [(upper.name, 1.0 - SHIELD_FOREARM_SHARE), (forearm, SHIELD_FOREARM_SHARE)]
+    return [(forearm, 1.0)]
+
+
+def _bone_rotation(armature, name: str):
+    """Rotation monde (quaternion) qui mène l'os `name` du repos à sa pose actuelle."""
+    rest = armature.matrix_world @ armature.data.bones[name].matrix_local
+    pose = armature.matrix_world @ armature.pose.bones[name].matrix
+    return (pose @ rest.inverted()).to_quaternion()
+
+
+def _blended_rotation(armature, weights):
+    """Rotation mélangée comme le fait le modificateur Armature en quaternions duaux : somme pondérée
+    des quaternions (ramenés dans le même hémisphère), normalisée."""
+    total = None
+    for name, w in weights:
+        q = _bone_rotation(armature, name)
+        if total is None:
+            total = Vector(q) * w
+        else:
+            total += Vector(q) * (w if Vector(q).dot(total) >= 0 else -w)
+    return Quaternion(total).normalized()
+
+
+def orient_shields(armature, action) -> None:
+    """Task 8e : tourne chaque bouclier lié à `armature` autour de l'axe coude → poignet du repos pour
+    que sa face pointe au mieux, en moyenne sur toutes les images de `action`, vers la face voulue
+    (extérieur incliné vers l'avant). Le score Σ face(φ)·voulue = A cos φ + B sin φ est maximal en
+    φ = atan2(B, A). L'image courante de la scène est rétablie."""
+    shields = [o for o in armature.children if "shield_face" in o]
+    if not shields:
+        return
+    scene = bpy.context.scene
+    current = (scene.frame_current, scene.frame_subframe)
+    f0, f1 = (int(math.floor(action.frame_range[0])), int(math.ceil(action.frame_range[1])))
+    rotations = {}
+    for f in range(f0, f1 + 1):
+        scene.frame_set(f)
+        for o in shields:
+            weights = [(name, float(w)) for name, w in o["shield_bones"].items()]
+            rotations.setdefault(o.name, []).append(_blended_rotation(armature, weights))
+    scene.frame_set(current[0], subframe=current[1])
+    for o in shields:
+        elbow, axis = Vector(o["shield_elbow"]), Vector(o["shield_axis"])
+        face, wanted = Vector(o["shield_face"]), Vector(o["shield_wanted"])
+        side = axis.cross(face)
+        a = sum((q @ face).dot(wanted) for q in rotations[o.name])
+        b = sum((q @ side).dot(wanted) for q in rotations[o.name])
+        phi = math.atan2(b, a)
+        if abs(phi) > 1e-6:
+            _apply(o, Matrix.Translation(elbow) @ Matrix.Rotation(phi, 4, axis) @ Matrix.Translation(-elbow))
+            o["shield_face"] = list(Matrix.Rotation(phi, 3, axis) @ face)
 
 
 def _transfer_weights(piece, body) -> None:
@@ -705,8 +789,12 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
         body_box = _bbox([body.matrix_world @ v.co for v in body.data.vertices])
         body_height = body_box[1].z - body_box[0].z
         if slot == SHIELD_SLOT:
-            moved, scale, move, bone = _fit_shield(piece, armature, body_height, glb.name, fit)
-            piece.vertex_groups.new(name=bone).add(list(range(len(piece.data.vertices))), 1.0, "REPLACE")
+            moved, scale, move, bone = _fit_shield(piece, armature, body_height, (body_box[0] + body_box[1]) / 2,
+                                                   glb.name, fit)
+            weights = _shield_bones(armature, bone)
+            for name, w in weights:
+                piece.vertex_groups.new(name=name).add(list(range(len(piece.data.vertices))), w, "REPLACE")
+            piece["shield_bones"] = dict(weights)
         elif slot in HELD_SIZE:
             bone = _hand_bone(armature, slot)
             grip = _fist_grip(armature, slot, grip_action) if slot in GRIP_FROM_POMMEL else None
@@ -728,7 +816,10 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
               + (f", correction --fit ×{fit.scale:g} {tuple(fit.offset)}" if fit else ""))
         piece.parent = armature
         piece.matrix_parent_inverse = armature.matrix_world.inverted()
-        piece.modifiers.new("Armature", "ARMATURE").object = armature
+        deform = piece.modifiers.new("Armature", "ARMATURE")
+        deform.object = armature
+        # Bouclier sur deux os : mélange par quaternions duaux, rigide (un mélange linéaire l'écraserait).
+        deform.use_deform_preserve_volume = slot == SHIELD_SLOT
     finally:
         armature.data.pose_position = previous_pose
         bpy.context.view_layer.update()
