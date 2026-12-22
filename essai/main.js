@@ -556,8 +556,9 @@ async function main() {
     }
   }
   function retryMonster() {
-    if (!monsterRetry || monsterRetry.busy || paused) return;
+    if (!monsterRetry || monsterRetry.busy) return;
     clearTimeout(monsterRetry.timer);
+    if (paused) { monsterRetry.timer = setTimeout(retryMonster, RETRY_MS); return; }   // salle couverte
     monsterRetry.busy = true;
     void placeMonster(monsterRetry.enc, monsterRetry.calm);
   }
