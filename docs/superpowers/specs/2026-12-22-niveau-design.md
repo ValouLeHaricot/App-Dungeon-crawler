@@ -45,7 +45,7 @@ Concrètement : remplacer la salle d'essai par **un étage de donjon généré**
 
 **Monstres.** Goules et squelettes patrouillent (règles de vue et de contact existantes : 3 cases, pas de mur entre eux ; calme à l'apparition). Une salle gardée par étage : geôlier élite (étages 1–2), roi (étage 3). Groupes de 1 à 3 au combat comme aujourd'hui (le monstre visible + ses compagnons tirés selon l'étage). L'escalier ne s'ouvre qu'une fois le gardien vaincu.
 
-**Butin.** Départ : haillons de pèlerin + épée rouillée, sans casque ni bouclier. Coffres (1 à 3 par étage) et monstres vaincus (chance) donnent une pièce ; les 5 nouvelles pièces sont plus rares ; le gardien donne une pièce sûre. Une pièce trouvée s'affiche brièvement (« Trouvé : Épée longue ») et rejoint le sac.
+**Butin.** Départ : torse nu (Haillons de pèlerin) + épée rouillée, sans casque ni bouclier. Coffres (1 à 3 par étage) et monstres vaincus (chance) donnent une pièce ; les 5 nouvelles pièces sont plus rares ; le gardien donne une pièce sûre. Une pièce trouvée s'affiche brièvement (« Trouvé : Épée longue ») et rejoint le sac.
 
 **Écran.** Plus de boutons d'équipement ni de bouton ATTAQUE ni de texte d'aide au milieu. En haut : petite barre de vie et niveau (et l'or). Dans un coin bas : icône de sac → panneau d'inventaire dans le bas de l'écran, pièces par emplacement (casque, plastron, arme, bouclier), toucher = équiper / déséquiper. Joystick invisible sous le pouce (zone basse existante).
 
@@ -56,8 +56,10 @@ Concrètement : remplacer la salle d'essai par **un étage de donjon généré**
 | `epee_longue` | Épée runique |
 | `hache_double` | Hache de bourreau |
 | `hache_bucheron` | Masse cloutée |
-| `plastron_templier` | Haillons de pèlerin |
+| `plastron_templier` | **nouvel objet « Plastron templier »** (rare : +30 PV, armure 5 %) — *choix du constructeur, voir ci-dessous* |
 | `hood_helmet` | Heaume cornu |
+
+*Choix du constructeur (après relecture) :* les Haillons de pèlerin de La Crypte (+1 souffle, 0 PV) ne peuvent pas être une trouvaille rare, et ce sont aussi la tenue de départ. Donc : **départ torse nu = Haillons de pèlerin** (aucune pièce rendue) ; `plastron_templier` devient un objet à lui, rare, entre la Cotte de mailles (+20 PV, commun) et les Plaques runiques (+45 PV, armure 10 %, épique). Les autres pièces gardent leur lien actuel (casque_1 Heaume simple, casque_2 Heaume à crête, plastron_1 Plaques runiques, plastron_2 Cotte de mailles, epee_1 Épée rouillée, bouclier_1 Écu croisé).
 
 **Partie.** 3 étages de difficulté croissante (`floorIndex` 0, 1, 2 des règles), roi au fond du 3e. Mort : retour au 1er étage. Niveau, XP et compétences repartent à zéro ; **l'or et les pièces trouvées sont gardés** (règle « die and retry » du projet, section 2). Victoire sur le roi : écran de fin, nouvelle partie.
 
