@@ -177,6 +177,86 @@ def test_shield_is_strapped_on_the_forearm_facing_out():
     assert abs((center - on_arm).dot(along)) < 0.12
 
 
+def _boss_vertices(glb) -> list:
+    """Indices des sommets du bout de l'umbo (y ≤ SHIELD_BOSS_Y + 1 cm) du bouclier de test, lus sur le
+    GLB importé seul (même ordre de sommets que la pièce calée : pas de décimation à cette taille)."""
+    import bpy
+    from factory.rig import _import_piece
+    from tests.fixtures import SHIELD_BOSS_Y
+    raw = _import_piece(glb)
+    tip = [v.index for v in raw.data.vertices if v.co.y <= SHIELD_BOSS_Y + 0.01]
+    bpy.data.objects.remove(raw, do_unlink=True)
+    return tip
+
+
+def _shield_face(shield, boss):
+    """Normale de la face du bouclier, pose évaluée : plus petit axe de sa forme, orienté vers l'umbo."""
+    import numpy as np
+    verts, _ = _evaluated_world_vertices(shield)
+    pts = np.array(verts)
+    centre = pts.mean(axis=0)
+    normal = np.linalg.svd(pts - centre, full_matrices=False)[2][2]
+    return Vector(normal if (pts[boss].mean(axis=0) - centre) @ normal > 0 else -normal)
+
+
+def _shield_target():
+    """Face voulue pour le bouclier gauche du personnage de test : vers l'extérieur (-X), inclinée de
+    SHIELD_TILT_DEG vers l'avant."""
+    from factory.rig import FORWARD, SHIELD_TILT_DEG
+    tilt = math.radians(SHIELD_TILT_DEG)
+    return (Vector((-1, 0, 0)) * math.cos(tilt) + FORWARD * math.sin(tilt)).normalized()
+
+
+def test_shield_faces_out_over_each_action_whatever_the_arm_twist():
+    """Task 8e : le bras baissé du héros Meshy n'a pas la même torsion en marche et au repos (≈ 60°
+    d'écart), et la face du bouclier calée en T-pose partait vers l'avant ou rentrait dans le corps.
+    À chaque action, la face est réorientée (roulis autour de l'avant-bras) vers l'extérieur inclinée
+    vers l'avant, sur toutes les images, y compris en repassant d'une action à l'autre."""
+    import bpy
+    from factory.rig import use_action
+    body, arm = load_body(make_test_character(arm_actions=("marche", "garde")))
+    glb = make_test_shield()
+    boss = _boss_vertices(glb)
+    shield = attach_equipment(body, arm, glb)
+    target = _shield_target()
+    for name in ("marche", "garde", "marche"):
+        action = next(a for a in bpy.data.actions if a.name.startswith(name))
+        f0, f1 = use_action(arm, action)
+        for f in (f0, (f0 + f1) / 2, f1):
+            bpy.context.scene.frame_set(int(f), subframe=f - int(f))
+            angle = math.degrees(_shield_face(shield, boss).angle(target))
+            assert angle < 15, f"{name}, image {f} : face à {angle:.0f}° de la direction voulue"
+
+
+def test_shield_stays_rigid_and_mostly_with_the_upper_arm_when_the_elbow_bends():
+    """Task 8e : en marche le coude du héros plie jusqu'à ≈ 60° ; tout sur l'avant-bras, le bouclier
+    se couchait vers l'avant comme une planche. Il suit désormais le bras pour SHIELD_FOREARM_SHARE
+    de la rotation de l'avant-bras seulement, et reste rigide (aucune distance entre sommets ne
+    change)."""
+    import bpy
+    import numpy as np
+    from factory.rig import SHIELD_FOREARM_SHARE, use_action
+    body, arm = load_body(make_test_character(forearm=True, arm_actions=("coude",)))
+    shield = attach_equipment(body, arm, make_test_shield())
+    action = next(a for a in bpy.data.actions if a.name.startswith("coude"))
+    f0, f1 = use_action(arm, action)
+    bpy.context.scene.frame_set(int(f0))
+    straight = np.array(_evaluated_world_vertices(shield)[0])
+    bpy.context.scene.frame_set(int(f1))
+    bent = np.array(_evaluated_world_vertices(shield)[0])
+    rng = np.random.default_rng(0)
+    i, j = rng.integers(0, len(straight), (2, 400))
+    d0 = np.linalg.norm(straight[i] - straight[j], axis=1)
+    d1 = np.linalg.norm(bent[i] - bent[j], axis=1)
+    assert np.abs(d1 - d0).max() < 2e-3, "bouclier déformé"
+    # Rotation rigide entre les deux poses (Kabsch) : une part de celle de l'avant-bras (60°).
+    a, b = straight - straight.mean(axis=0), bent - bent.mean(axis=0)
+    u, _, vt = np.linalg.svd(a.T @ b)
+    r = (u @ vt).T
+    angle = math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(r) - 1) / 2))))
+    assert angle == pytest.approx(SHIELD_FOREARM_SHARE * 60, abs=4)
+
+
 def test_sword_moves_rigidly_with_the_hand():
     """Pendant `bend` (main pliée de 60°) l'épée garde sa forme : distances entre sommets inchangées,
     et elle a bien bougé avec la main."""

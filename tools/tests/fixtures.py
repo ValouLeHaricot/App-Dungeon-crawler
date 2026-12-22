@@ -142,8 +142,48 @@ PHALANX = 0.03
 CURL_DEG = 70
 
 
+# Actions du bras gauche (option `arm_actions`) : rotations monde (axe, degrés) appliquées à un os
+# dont le parent reste au repos, aux images 1 et 10. Bras baissé le long du corps (Ry -90° amène -X
+# sur -Z), puis tourné sur lui-même de τ autour de la verticale : « marche » τ = 70° → 80°,
+# « garde » τ = -40° → -30° (deux torsions différentes, comme Walking et Idle_11 sur le héros Meshy).
+# « coude » (avec `forearm`) : avant-bras plié de 60° vers l'avant, bras au repos.
+ARM_DOWN = (("Y", -90.0),)
+ARM_ACTIONS = {
+    "marche": ("LeftArm", ((("Z", 70.0),) + ARM_DOWN, (("Z", 80.0),) + ARM_DOWN)),
+    "garde": ("LeftArm", ((("Z", -40.0),) + ARM_DOWN, (("Z", -30.0),) + ARM_DOWN)),
+    "coude": ("LeftForeArm", ((), (("Z", 60.0),))),
+}
+ELBOW_X = -0.375     # coude gauche de l'option `forearm`
+
+
+def _world_rotation(turns) -> Matrix:
+    """Produit des rotations monde (axe, degrés), appliquées de droite à gauche."""
+    m = Matrix.Identity(3)
+    for axis, deg in turns:
+        m = m @ Matrix.Rotation(math.radians(deg), 3, axis)
+    return m
+
+
+def _key_arm_actions(arm, prefix: str, names) -> None:
+    """Une action par nom de ARM_ACTIONS, rangées en pistes NLA (exportées toutes)."""
+    ad = arm.animation_data
+    for name in names:
+        bone, keys = ARM_ACTIONS[name]
+        ad.action = bpy.data.actions.new(name)
+        pb = arm.pose.bones[prefix + bone]
+        rest = pb.bone.matrix_local.to_3x3()
+        pb.rotation_mode = "QUATERNION"
+        for frame, turns in zip((1, 10), keys):
+            pb.rotation_quaternion = (rest.inverted() @ _world_rotation(turns) @ rest).to_quaternion()
+            pb.keyframe_insert("rotation_quaternion", frame=frame)
+        pb.rotation_quaternion = (1, 0, 0, 0)
+        track = ad.nla_tracks.new()
+        track.strips.new(name, 1, ad.action)
+    ad.action = None
+
+
 def make_test_character(prefix: str = "", fingers: bool = False, action: str = "bend",
-                        fist: bool = False) -> Path:
+                        fist: bool = False, forearm: bool = False, arm_actions=()) -> Path:
     """GLB : corps cylindrique de 1,8 m, armature LegRoot/Spine/Head, action `bend` (torse plié de 60°).
 
     `action` : nom de l'action exportée ; « wave » lève le bras droit de 90° (seul l'os RightArm tourne),
@@ -153,8 +193,18 @@ def make_test_character(prefix: str = "", fingers: bool = False, action: str = "
     ajoute au bout de chaque main des os de doigts sans sommets (`<côté>HandIndex1`, `…Thumb1`).
     `fist` : chaînes de 3 phalanges (Index, Pinky ; voir FIST_FINGERS) au bout de chaque main, droites
     au repos, et action supplémentaire « grip » qui les replie de CURL_DEG par phalange (poing fermé).
+    `forearm` : bras gauche en deux os, LeftArm (épaule → coude ELBOW_X) puis LeftForeArm (coude →
+    main), comme un squelette Mixamo ; les sommets du bras restent sur LeftArm. `arm_actions` : noms
+    d'actions supplémentaires de ARM_ACTIONS.
     """
-    bones = [(prefix + n, h, t, prefix + p if p else None, c) for n, h, t, p, c in BONES]
+    base = BONES
+    if forearm:
+        base = [b for b in BONES if b[0] not in ("LeftArm", "LeftHand")] + [
+            ("LeftArm", (-0.2, 0, ARM_Z), (ELBOW_X, 0, ARM_Z), "Spine", False),
+            ("LeftForeArm", (ELBOW_X, 0, ARM_Z), (-0.55, 0, ARM_Z), "LeftArm", True),
+            ("LeftHand", (-0.55, 0, ARM_Z), (-ARM_END, 0, ARM_Z), "LeftForeArm", True),
+        ]
+    bones = [(prefix + n, h, t, prefix + p if p else None, c) for n, h, t, p, c in base]
     if fingers:
         for side, sx in (("Right", 1), ("Left", -1)):
             for finger, dy in (("Index1", 0.02), ("Thumb1", -0.03)):
@@ -228,6 +278,11 @@ def make_test_character(prefix: str = "", fingers: bool = False, action: str = "
         track = arm.animation_data.nla_tracks.new()
         track.strips.new("grip", 1, arm.animation_data.action)
         arm.animation_data.action = None
+    if arm_actions:
+        if arm.animation_data.action is not None:
+            track = arm.animation_data.nla_tracks.new()
+            track.strips.new(action, 1, arm.animation_data.action)
+        _key_arm_actions(arm, prefix, arm_actions)
 
     path = _tmp_glb("personnage_test.glb")
     _export_only([arm, body], path, animations=True)
