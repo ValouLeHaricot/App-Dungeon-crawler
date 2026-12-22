@@ -484,6 +484,9 @@ async function main() {
   const rng = makeRng(seedHash ? +seedHash[1] : Date.now() % 1e9);
   const maxHpNow = () => heroStats(profileFor(worn), run.skills).maxHp;
   let run = newRun(heroStats(profileFor(worn), {}).maxHp);
+  // Test : `#pv=N` commence la descente avec N PV (vie gardée d'un combat à l'autre vérifiable).
+  const hpHash = /(?:^#|&)pv=(\d+)/.exec(location.hash);
+  if (hpHash) run = { ...run, hp: Math.min(run.maxHp, Math.max(1, +hpHash[1])) };
   let reveal = false;     // écran couvert jusqu'à l'ouverture du combat
   const screens = new LevelScreens(document.getElementById('niveau'));
 
@@ -544,7 +547,6 @@ async function main() {
     monster = null;
     monsterSlot.unload();
     reveal = transition.active;
-    let reset = false;
     const exit = async r => {
       if (r.won) {
         const w = winBattle(run, r, maxHp);
@@ -558,12 +560,10 @@ async function main() {
         if (isComplete(run)) {
           await screens.complete({ level: run.level, gold: run.gold });
           run = newRun(maxHpNow(), run.gold);
-          reset = true;
         }
       } else {
         await screens.death({ level: run.level, fight: enc.index + 1, total: DESCENTE.length });
         run = loseBattle(run, maxHpNow());
-        reset = true;
       }
       await transition.play('cover');
     };
@@ -578,12 +578,20 @@ async function main() {
       await transition.play('cover');
     }
     reveal = false;
-    if (reset) Object.assign(player, START, { dir: 0, action: 'idle' });
-    await showMonster(nextEncounter(run), SPAWN_CALM);
-    await transition.play('uncover');
-    // La salle reprend une fois découverte (le calme du monstre suivant ne court qu'à partir d'ici).
-    paused = false;
-    ui.hidden = false;
+    // Retour au départ après chaque combat (victoire ou mort) : le monstre suivant apparaît hors de vue,
+    // derrière le pilier, et on a le temps de changer d'équipement.
+    Object.assign(player, START, { dir: 0, action: 'idle' });
+    try {
+      await showMonster(nextEncounter(run), SPAWN_CALM);
+    } catch (err) {
+      console.error(err);
+      showError(`monstre : ${err.message}`);
+    } finally {
+      await transition.play('uncover');
+      // La salle reprend une fois découverte (le calme du monstre suivant ne court qu'à partir d'ici).
+      paused = false;
+      ui.hidden = false;
+    }
   }
 
   let frames = 0;   // images affichées (la vérification s'assure que la page s'anime)

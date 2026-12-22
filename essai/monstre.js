@@ -65,7 +65,11 @@ export function stepMonster(m, hero, dt, blocked) {
   const stopAt = mode === 'chase' ? CONTACT : 0;
   const step = Math.min((mode === 'chase' ? CHASE_SPEED : PATROL_SPEED) * dt, Math.max(0, dist - stopAt));
   const ux = (target.gx - m.gx) / (dist || 1), uy = (target.gy - m.gy) / (dist || 1);
-  const pos = moveWithCollision(m, { gx: ux * step, gy: uy * step }, blocked, RADIUS);
+  let pos = moveWithCollision(m, { gx: ux * step, gy: uy * step }, blocked, RADIUS);
+  // En patrouille (calme compris), il ne marche jamais sur le chevalier : il s'arrête à CONTACT.
+  if (mode === 'patrol' && Math.hypot(hero.gx - pos.gx, hero.gy - pos.gy) < CONTACT) {
+    return { ...m, wp, mode, contact: false, anim: 'idle' };
+  }
   const contact = mode === 'chase' && Math.hypot(hero.gx - pos.gx, hero.gy - pos.gy) <= CONTACT + 1e-9;
   return {
     ...m, ...pos, wp, mode, contact,

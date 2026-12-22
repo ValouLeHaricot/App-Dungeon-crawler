@@ -814,7 +814,7 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     errors: list = []
     MB = 2 ** 20
     # 1. Goule de la salle, transitions ralenties 8 fois (captures en cours de route).
-    browser, page, touch = open_page(pw, base, args, "auto&lent=8&graine=3", errors)
+    browser, page, touch = open_page(pw, base, args, "auto&lent=8&graine=3&pv=60", errors)
     E = "window.__essai"
     page.wait_for_timeout(500)
     m = page.evaluate(f"{E}.monster")
@@ -871,6 +871,7 @@ def check_descent(pw, base: str, args, failures: list) -> None:
 
     page.wait_for_function(f"{E}.endScreen === 'victoire'", timeout=240000)
     hp_end = page.evaluate(f"{E}.battle.hp")
+    levels = page.evaluate(f"{E}.run.level") - 1
     page.wait_for_timeout(400)
     img = snap(page, args, "d4-victoire")
     txt = page.inner_text("#niveau")
@@ -905,10 +906,16 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     snap(page, args, "d8-salle-squelette")
     run1 = page.evaluate(f"{E}.run")
     m = page.evaluate(f"{E}.monster")
-    expected = min(run1["maxHp"], hp_end + round(0.3 * run1["maxHp"]))
+    expected = min(run1["maxHp"], hp_end + levels * round(0.3 * run1["maxHp"]))   # aucune « Prière des morts » prise ici
     check(run1["index"] == 1 and m and m["id"] == "skeleton",
           f"retour à la salle : la goule a disparu, le squelette du combat suivant patrouille ({m and m['id']}, combat {run1['index']})", failures)
-    check(run1["hp"] == expected, f"vie gardée : {hp_end} en fin de combat + 30 % du maximum (niveau gagné) = {run1['hp']} (attendu {expected})", failures)
+    check(hp_end < run1["maxHp"] and expected < run1["maxHp"] and run1["hp"] == expected,
+          f"vie gardée (descente commencée à 60 PV, #pv=60) : {hp_end} en fin de combat + {levels} × 30 % de {run1['maxHp']} "
+          f"= {run1['hp']} (attendu {expected}, sous le maximum)", failures)
+    pl = page.evaluate(f"[{E}.player.gx, {E}.player.gy]")
+    dist = ((m["gx"] - pl[0]) ** 2 + (m["gy"] - pl[1]) ** 2) ** 0.5
+    check(pl == [2, 2] and dist > 3 and m["mode"] == "patrol",
+          f"après la victoire : chevalier au départ {pl}, squelette hors de vue à {dist:.2f} cases ({m['mode']})", failures)
     state = page.evaluate("""({ ui: !document.getElementById('ui').hidden, combat: document.getElementById('combat').hidden,
         niveau: document.getElementById('niveau').hidden, paused: window.__essai.paused })""")
     check(state == {"ui": True, "combat": True, "niveau": True, "paused": False},
@@ -952,7 +959,53 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     snap(page, args, "d11-nouvelle-descente")
     browser.close()
 
-    # 3. `#combat=1` : le combat n° 1 de la descente (squelette, étage 0) s'ouvre directement.
+    # 3. Combat 4 (groupe de 3) depuis la salle, gagné, puis la salle du roi : mémoire GPU réelle < 120 Mo
+    # pendant tout l'enchaînement (3 planches de combat, puis la planche d'exploration du roi).
+    browser, page, touch = open_page(pw, base, args, "etape=4&auto&graine=4", errors)
+    page.wait_for_timeout(500)
+    page.evaluate("__mem.peak = __mem.live")
+    walk_into_monster(page, touch, failures, "rencontre du groupe de 3")
+    page.wait_for_function(f"{E}.battle && {E}.battle.mode !== 'end'", timeout=60000)
+    check(sorted(page.evaluate(f"{E}.battle.clips")) == ["0", "1", "2", "hero"], "combat 4 : groupe de 3 depuis la salle", failures)
+    for _ in range(600):
+        if page.evaluate(f"!{E}.paused && !!{E}.monster && !{E}.transition.visible"):
+            break
+        if page.evaluate(f"{E}.endScreen") == "niveau":   # plusieurs niveaux d'un coup : un écran par niveau
+            ranks = f"Object.values({E}.run.skills).reduce((a, b) => a + b, 0)"
+            n = page.evaluate(ranks)
+            page.wait_for_timeout(450)
+            tap_el(page, touch, "#niveau .n-carte")
+            page.wait_for_function(f"{ranks} > {n}", timeout=5000)
+        page.wait_for_timeout(500)
+    m = page.evaluate(f"{E}.monster")
+    peak = page.evaluate("__mem.peak") / MB
+    check(m and m["id"] == "king" and page.evaluate(f"{E}.run.index") == 5,
+          f"après le groupe de 3 : le roi patrouille dans la salle ({m and m['id']})", failures)
+    check(peak < GPU_BUDGET_MB, f"mémoire GPU réelle, groupe de 3 puis salle du roi : pic {peak:.1f} Mo < {GPU_BUDGET_MB}", failures)
+    snap(page, args, "d12-salle-roi-apres-groupe")
+    browser.close()
+
+    # 4. Planche du monstre suivant introuvable (404) : la salle revient quand même (volet retiré,
+    # commandes, salle animée), l'erreur est affichée, rien ne reste bloqué.
+    errs404: list = []
+    browser, page, touch = open_page(pw, base, args, "combat=0&auto&graine=3", errs404)
+    page.route("**/monstres/skeleton/exploration/corps.json", lambda r: r.fulfill(status=404, body="absent"))
+    page.wait_for_function(f"{E}.endScreen === 'niveau'", timeout=240000)
+    page.wait_for_timeout(450)
+    tap_el(page, touch, "#niveau .n-carte")
+    page.wait_for_function(f"!{E}.paused && !{E}.transition.visible", timeout=30000)
+    f0 = page.evaluate(f"{E}.frames")
+    page.wait_for_timeout(500)
+    st = page.evaluate(f"""({{ monster: {E}.monster, ui: !document.getElementById('ui').hidden, run: {E}.run.index,
+        erreur: getComputedStyle(document.getElementById('erreur')).display !== 'none' && document.getElementById('erreur').textContent,
+        frames: {E}.frames }})""")
+    check(st["monster"] is None and st["ui"] and st["run"] == 1 and st["frames"] > f0 + 3 and "introuvable" in (st["erreur"] or ""),
+          f"planche du monstre suivant en 404 : salle reprise sans monstre, erreur affichée ({st['erreur']!r})", failures)
+    check(not [e for e in errs404 if "404" not in e and "monstre" not in e and "skeleton" not in e],
+          f"404 : aucune autre erreur ({errs404})", failures)
+    browser.close()
+
+    # 5. `#combat=1` : le combat n° 1 de la descente (squelette, étage 0) s'ouvre directement.
     browser, page, touch = open_page(pw, base, args, "combat=1&graine=2", errors)
     page.wait_for_function(f"{E}.battle && {E}.battle.mode === 'choose'", timeout=60000)
     b = page.evaluate(f"{E}.battle")

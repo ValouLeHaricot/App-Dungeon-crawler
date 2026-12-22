@@ -124,3 +124,22 @@ test('spawnFarFrom : le monstre suivant apparaît au point de patrouille le plus
   const n = spawnFarFrom(PATROL, { gx: 5, gy: 3 }, 2);
   assert.deepEqual([n.gx, n.gy, n.wp], [5, 5, 0]);
 });
+
+test('pendant son calme, le monstre qui patrouille ne s’approche jamais à moins de CONTACT du chevalier', () => {
+  const hero = { gx: 5, gy: 4.2 };   // debout sur la ligne de patrouille
+  let m = spawnFarFrom(PATROL, hero, 2.5);
+  let closest = Infinity;
+  for (let t = 0; t < 2.45; t += 0.05) {
+    m = stepMonster(m, hero, 0.05, blocked);
+    assert.equal(m.contact, false);
+    closest = Math.min(closest, Math.hypot(m.gx - hero.gx, m.gy - hero.gy));
+  }
+  assert.ok(closest >= CONTACT, `${closest}`);
+});
+
+test('chevalier remis au départ après une victoire : hors de vue du monstre suivant', () => {
+  const start = { gx: 2, gy: 2 };
+  const m = spawnFarFrom(PATROL, start, 2.5);
+  assert.ok(Math.hypot(m.gx - start.gx, m.gy - start.gy) > SIGHT);
+  assert.ok(!sees(m, start, blocked));
+});
