@@ -5,7 +5,9 @@ est rangé dans l'atlas deux fois côte à côte : la couleur (RGBA) en (x, y), 
 (R=G=B=profondeur 1..255, A=255 là où la couleur est opaque, 0 ailleurs). Le JSON garde la cellule et
 l'ancre communes à tous les calques et donne, par animation et par direction, la liste des rectangles
 [x, y, w, h, ox, oy] : (ox, oy) est la place du rectangle dans la cellule (coin haut-gauche). Une
-image vide a w = h = 0.
+image vide a w = h = 0. `dirs` (par animation) liste les directions rendues (toutes par défaut) ; la
+liste de rectangles d'une direction non rendue est vide (`rects` garde une entrée par direction,
+indice = k).
 
 Budget (R32) : aucun côté d'atlas ne dépasse MAX_ATLAS_SIDE (4096, taille de texture garantie sur les
 téléphones) ; une planche en grille de cellules faisait 8888 × 6112 (≈ 207 Mo de mémoire GPU).
@@ -93,7 +95,9 @@ def _write(atlas: np.ndarray, rects: dict, meta: dict, out_png: Path, out_json: 
     out_png, out_json = Path(out_png), Path(out_json)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(atlas).save(out_png, optimize=True)
-    anims = {name: {"fps": meta["fps"], "frames": info["frames"], "loop": info["loop"], "rects": rects[name]}
+    dirs = meta.get("dirs", list(range(meta["directions"])))
+    anims = {name: {"fps": meta["fps"], "frames": info["frames"], "loop": info["loop"], "dirs": dirs,
+                    "rects": rects[name]}
              for name, info in meta["anims"].items()}
     out_json.write_text(json.dumps(
         {"cell": list(meta["cell"]), "anchor": list(meta["anchor"]), "directions": meta["directions"],
@@ -110,12 +114,13 @@ def pack(layer_dir: Path, out_png: Path, out_json: Path, meta_path: Path | None 
     meta_path = Path(meta_path) if meta_path else layer_dir.parent / "rendu.json"
     meta = json.loads(meta_path.read_text())
     cw, ch = meta["cell"]
+    rendered = set(meta.get("dirs", range(meta["directions"])))
     frames = {}
     for name, info in meta["anims"].items():
         frames[name] = []
         for k in range(meta["directions"]):
             images = []
-            for i in range(info["frames"]):
+            for i in range(info["frames"] if k in rendered else 0):
                 stem = layer_dir / name / f"{k}_{i}"
                 with Image.open(stem.with_suffix(".png")) as im:
                     color = np.array(im.convert("RGBA"))

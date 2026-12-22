@@ -15,7 +15,8 @@ Conventions (partagées avec la page de jeu) :
   Pour cela la caméra tourne de +45°·k (sens trigonométrique vu de dessus), ce qui équivaut à
   tourner le personnage de -45°·k ;
 - échelle : la hauteur projetée du corps au repos, vue en k = 0, fait `hero_px - 2` pixels, soit
-  `hero_px` avec le contour de 1 pixel en haut et en bas ;
+  `hero_px` avec le contour de 1 pixel en haut et en bas (`round(hero_px × scale)` avec un facteur de
+  taille, pour les monstres) ;
 - ancre : le point au sol sous le centre du corps (centre de sa boîte englobante au repos, z minimal)
   tombe sur le coin de pixel `anchor` (x vers la droite, y vers le bas), le même pour tous les
   calques, animations, directions et images ;
@@ -47,8 +48,10 @@ import numpy as np
 from mathutils import Matrix, Vector
 from PIL import Image
 
+from factory.enplace import strip_root_motion
 from factory.rig import Fit, RigError, _slot_for, attach_equipment, import_actions, load_body
 from factory.rig import use_action as _use_action
+from factory.textures import apply_external_textures
 from pixel.palette import darkest, load_palette, quantize
 
 BODY_LAYER = "corps"
@@ -88,6 +91,12 @@ class RenderSpec:
     association, l'action est cherchée par nom (voir `find_action`). `fits` : corrections de calage
     par nom de pièce (`factory.rig.Fit`). `anims_from` : GLB au même squelette dont les actions sont
     ajoutées à celles du corps (ruling R31).
+
+    `scale` : facteur de taille (monstres : facteurs de La Crypte) ; la hauteur au repos visée est
+    `round(hero_px × scale)` pixels. `dirs` : directions rendues (toutes par défaut). `in_place` :
+    translation horizontale de la racine retirée des animations (`factory.enplace`), sauf pour celles
+    de `keep_root_motion`, ramenées pour partir du repos. Des JPG `<corps>_base|_mr|_normal.jpg`
+    posés à côté du GLB du corps sont appliqués s'il n'a pas de texture (`factory.textures`).
     """
     body: Path
     items: list[Path]
@@ -97,8 +106,23 @@ class RenderSpec:
     anims_from: Path | None = None
     fps: int = 12
     hero_px: int = 56
+    scale: float = 1.0
     directions: int = 8
+    dirs: list[int] | None = None
+    in_place: bool = False
+    keep_root_motion: tuple = ()
     out: Path
+
+    def rendered_dirs(self) -> list:
+        """Directions rendues, triées ; ValueError hors de [0, directions[."""
+        dirs = sorted(set(range(self.directions) if self.dirs is None else self.dirs))
+        if not dirs or dirs[0] < 0 or dirs[-1] >= self.directions:
+            raise ValueError(f"directions demandées {self.dirs} hors de 0..{self.directions - 1}")
+        return dirs
+
+    def target_px(self) -> int:
+        """Hauteur au repos visée, contour compris (pixels de jeu)."""
+        return round(self.hero_px * self.scale)
 
 
 def _linear(hex_color: str) -> tuple:
@@ -396,7 +420,7 @@ def _framing(spec: RenderSpec, armature, body_objs, all_objs, frames_by_anim) ->
     span = projected.max() - projected.min()
     if span <= 1e-9:
         raise RigError("corps de hauteur nulle, rendu impossible")
-    scale = (spec.hero_px - 2 * OUTLINE_PX) / span
+    scale = (spec.target_px() - 2 * OUTLINE_PX) / span
 
     # Étendue écran de tout ce qui sera rendu (tous calques, images, directions).
     # Sans animation (aperçu) : la pose courante seule.
@@ -408,7 +432,7 @@ def _framing(spec: RenderSpec, armature, body_objs, all_objs, frames_by_anim) ->
             if f is not None:
                 _set_frame(f)
             pts = _world_vertices(all_objs)
-            for k in range(spec.directions):
+            for k in spec.rendered_dirs():
                 xy = _screen(pts, anchor, k, spec.directions, scale)
                 extent = np.maximum(extent, [-xy[:, 0].min(), xy[:, 0].max(), xy[:, 1].max(), -xy[:, 1].min()])
     pad = OUTLINE_PX + MARGIN_PX
@@ -468,6 +492,7 @@ def _load(spec: RenderSpec):
     if unknown:
         raise ValueError(f"--fit pour une pièce absente : {', '.join(sorted(unknown))}")
     body, armature = load_body(Path(spec.body))
+    apply_external_textures([o for o in bpy.context.scene.objects if o.type == "MESH"], Path(spec.body))
     if spec.anims_from:
         import_actions(armature, Path(spec.anims_from))
     # Prise de l'épée mesurée sur le poing fermé de l'attaque (R30), si elle est demandée.
@@ -499,6 +524,13 @@ def _resolve_anims(spec: RenderSpec, armature) -> dict:
     for name in spec.anims:
         action = find_action(name, spec.actions.get(name))
         frames_by_anim[name] = (action, _sample_frames(_use_action(armature, action), spec.fps, name in LOOP_ANIMS))
+    if spec.in_place:
+        actions = {action.name: (name, action) for name, (action, _) in frames_by_anim.items()}
+        keep = [a.name for name, a in actions.values() if name in spec.keep_root_motion]
+        removed = strip_root_motion(armature, [a for _, a in actions.values()], keep=keep)
+        moved = [f"{actions[a][0]} {d:.2f} m" for a, d in removed.items() if d > 0.01]
+        if moved:
+            print(f"déplacement intégré retiré (sur place) : {', '.join(moved)}")
     return frames_by_anim
 
 
@@ -578,7 +610,7 @@ def render_layers(spec: RenderSpec) -> dict:
                 counts[layer][anim] = len(frames)
             for i, f in enumerate(frames):
                 _set_frame(f)
-                for k in range(spec.directions):
+                for k in spec.rendered_dirs():
                     stage.far_input.default_value = _place_camera(stage.cam, stage.sun, framing, k, spec.directions)
                     for layer in layers:
                         color, levels = _render_layer(stage, layer, tmp)
@@ -591,6 +623,7 @@ def render_layers(spec: RenderSpec) -> dict:
         "anchor": list(framing.anchor_px),
         "fps": spec.fps,
         "directions": spec.directions,
+        "dirs": spec.rendered_dirs(),
         "anims": {
             anim: {"frames": len(frames), "loop": anim in LOOP_ANIMS}
             for anim, (_, frames) in frames_by_anim.items()
@@ -598,6 +631,7 @@ def render_layers(spec: RenderSpec) -> dict:
         "actions": {anim: action.name for anim, (action, _) in frames_by_anim.items()},
         "layers": list(layers),
         "hero_px": spec.hero_px,
+        "scale": spec.scale,
         "pixels_per_meter": framing.scale,
         "elevation_deg": ELEVATION_DEG,
         "direction": "k=0 face caméra (bas de l'écran), sens horaire à l'écran, 360/directions degrés par pas",

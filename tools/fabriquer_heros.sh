@@ -4,8 +4,13 @@
 # association des animations : ruling R16. Corrections de calage par pièce : aucune nécessaire (règles
 # générales de factory/rig.py) ; en ajouter ici sous la forme --fit pièce=échelle[,dx,dy,dz] si besoin.
 # Usage (depuis tools/) : sh fabriquer_heros.sh [animations]
+#                        sh fabriquer_heros.sh monstres [ghoul skeleton jailer king]
 set -e
 cd "$(dirname "$0")"
+if [ "$1" = monstres ]; then
+    shift
+    exec sh ./fabriquer_monstres.sh "$@"
+fi
 M=../incoming/meshy
 ANIMS=${1:-idle=Idle_11,walk=Walking,attack=Right_Hand_Sword_Slash,hit=Hit_Reaction}
 DEST=../assets/hero

@@ -2,6 +2,9 @@
 
 `--anims` accepte des noms logiques seuls (`idle,walk,attack,hit` : l'action est cherchée par nom) ou
 associés au nom de l'action du GLB (`idle=Idle_03,walk=Walking,attack=Attack,hit=Hit_Reaction`).
+Monstres (La Crypte) : `--items` vide, `--scale` (facteur de taille), `--dirs 1` (direction de combat
+seule), `--in-place` (déplacement intégré retiré, sauf `--keep-root-motion death,knock`) ; leurs JPG
+`<corps>_base|_mr|_normal.jpg` posés à côté du GLB sont appliqués d'office.
 `--preview` : pose de repos, une image par direction, tous calques composés dans `<out>/apercu.png`,
 avec le temps de chaque rendu et une estimation de la durée du rendu complet.
 """
@@ -28,6 +31,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="GLB au même squelette (mêmes noms d'os) dont les animations s'ajoutent à celles du corps")
     p.add_argument("--out", required=True, type=Path, help="dossier de sortie : <calque>.png + <calque>.json")
     p.add_argument("--hero-px", type=int, default=56, help="hauteur du héros en pixels de jeu (56)")
+    p.add_argument("--scale", type=float, default=1.0,
+                   help="facteur de taille : hauteur au repos = hero-px × facteur (1)")
+    p.add_argument("--dirs", default="",
+                   help="directions rendues, séparées par des virgules (ex. 1) ; toutes par défaut")
+    p.add_argument("--in-place", action="store_true",
+                   help="retire la translation horizontale des hanches des animations (comme La Crypte)")
+    p.add_argument("--keep-root-motion", default="",
+                   help="avec --in-place : animations qui gardent leur déplacement (ex. death,knock)")
     p.add_argument("--fps", type=int, default=12, help="images par seconde (12)")
     p.add_argument("--fit", action="append", default=[], metavar="PIÈCE=ÉCHELLE[,DX,DY,DZ]",
                    help="corrige le calage automatique d'une pièce : échelle multiplicative, décalage en mètres "
@@ -52,11 +63,25 @@ def parse_anims(text: str) -> tuple:
     return names, actions
 
 
+def parse_dirs(text: str) -> list | None:
+    """`1,5` → [1, 5] ; vide → None (toutes les directions)."""
+    if not text.strip():
+        return None
+    try:
+        return [int(k) for k in text.split(",")]
+    except ValueError:
+        raise ValueError(f"--dirs « {text} » invalide (entiers séparés par des virgules)") from None
+
+
 def main(argv: list | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         anims, actions = parse_anims(args.anims)
         fits = dict(parse_fit(f) for f in args.fit)
+        if args.scale <= 0:
+            raise ValueError("--scale doit être positif")
+        extra = {"scale": args.scale, "dirs": parse_dirs(args.dirs), "in_place": args.in_place,
+                 "keep_root_motion": tuple(a.strip() for a in args.keep_root_motion.split(",") if a.strip())}
         inputs = [args.body, *args.items] + ([args.anims_from] if args.anims_from else [])
         missing = [str(f) for f in inputs if not Path(f).is_file()]
         if missing:
@@ -66,7 +91,8 @@ def main(argv: list | None = None) -> int:
             return 1
         if args.preview:
             spec = RenderSpec(body=args.body, items=list(args.items), anims=anims, actions=actions, fits=fits,
-                              anims_from=args.anims_from, fps=args.fps, hero_px=args.hero_px, out=args.out)
+                              anims_from=args.anims_from, fps=args.fps, hero_px=args.hero_px, out=args.out,
+                              **extra)
             png = args.out / "apercu.png"
             cost = render_preview(spec, png)
             print(f"Aperçu écrit : {png}")
@@ -77,7 +103,8 @@ def main(argv: list | None = None) -> int:
             return 0
         with tempfile.TemporaryDirectory(prefix="fabrique_") as tmp:
             spec = RenderSpec(body=args.body, items=list(args.items), anims=anims, actions=actions, fits=fits,
-                              anims_from=args.anims_from, fps=args.fps, hero_px=args.hero_px, out=Path(tmp))
+                              anims_from=args.anims_from, fps=args.fps, hero_px=args.hero_px, out=Path(tmp),
+                              **extra)
             render_layers(spec)
             layers = pack_all(Path(tmp), args.out)
         # Liste des calques pour la page d'essai, qui ne peut pas lister un dossier par HTTP.

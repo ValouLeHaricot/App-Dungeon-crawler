@@ -289,3 +289,34 @@ def test_equipment_depth_fits_in_8_bits():
     """Le biais d'équipement ne doit jamais faire déborder un niveau 8 bits (sinon 256 → 0 = fond)."""
     from factory.render import DEPTH_BODY_RANGE, EQUIPMENT_DEPTH_BIAS
     assert DEPTH_BODY_RANGE[1] + EQUIPMENT_DEPTH_BIAS <= 255
+
+
+# --- monstres (combat, tâche 5) ----------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def monster(tmp_path_factory):
+    """Personnage de test rendu comme un monstre : sans équipement, taille 1,3 × 112 px (roi de La
+    Crypte), directions 0 (où la hauteur au repos est définie) et 1 (combat) seulement."""
+    out = tmp_path_factory.mktemp("monstre")
+    reset_scene()
+    spec = RenderSpec(body=make_test_character(), items=[], anims=["bend"], hero_px=112, scale=1.3,
+                      dirs=[1, 0], out=out)
+    return out, render_layers(spec)
+
+
+def test_monster_height_follows_crypte_scale(monster):
+    """Hauteur au repos, vue en k = 0 = 112 × facteur ± 2 px."""
+    out, counts = monster
+    assert set(counts) == {"corps"}
+    img = load(frame_path(out, "corps", 0, 0))
+    assert abs(opaque_height(img) - round(112 * 1.3)) <= 2
+    meta = json.loads((out / "rendu.json").read_text())
+    assert meta["scale"] == 1.3 and meta["hero_px"] == 112
+
+
+def test_only_requested_directions_are_rendered(monster):
+    out, counts = monster
+    assert {p.name.split("_")[0] for p in color_frames(out, "corps")} == {"0", "1"}
+    assert len(color_frames(out, "corps")) == 2 * counts["corps"]["bend"]
+    meta = json.loads((out / "rendu.json").read_text())
+    assert meta["directions"] == 8 and meta["dirs"] == [0, 1]

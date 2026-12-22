@@ -1,0 +1,61 @@
+#!/bin/sh
+# Planches des 4 monstres de La Crypte (combat, tâche 5) : assets/monstres/<id>/.
+# Sources : ../incoming/crypte/<id>.glb et ses JPG <id>_base|_mr|_normal.jpg à côté (appliqués d'office).
+# Taille : hauteur au repos = 112 px × facteur de taille de La Crypte (goule 1, squelette 1, geôlier 1,18,
+# roi 1,3). Animations « sur place » comme dans La Crypte (déplacement retiré sauf death et knock).
+# Deux atlas par monstre, pour que le combat ne charge que le sien (budget mémoire, 120 Mo) :
+#   <id>/corps.png|json             toutes les animations, direction de combat k = 1 seule ;
+#   <id>/exploration/corps.png|json idle et walk dans les 8 directions (salle d'exploration).
+# Puis assets/monstres/index.json = { id: { anims, scale } }.
+# Usage (depuis tools/) : sh fabriquer_monstres.sh [ids…]   (par défaut les 4)
+set -e
+cd "$(dirname "$0")"
+C=../incoming/crypte
+DEST=../assets/monstres
+
+anims_of() {
+    case $1 in
+        ghoul)    echo idle,walk,run,attack,leap,reap,scream,hit,death,knock ;;
+        skeleton) echo idle,walk,run,attack,thrust,spin,hit,death ;;
+        jailer)   echo idle,walk,run,attack,charge,slam,scream,hit,death ;;
+        king)     echo idle,walk,run,attack,combo,sweep,cast,scream,hit,death ;;
+        *) echo "Monstre inconnu : $1" >&2; exit 1 ;;
+    esac
+}
+scale_of() {
+    case $1 in ghoul|skeleton) echo 1 ;; jailer) echo 1.18 ;; king) echo 1.3 ;; esac
+}
+
+fabrique() {  # fabrique <id> <facteur> <animations> <dossier> [options…]
+    id=$1 scale=$2 anims=$3 out=$4
+    shift 4
+    python3 -m factory --body "$C/$id.glb" --anims "$anims" --hero-px 112 --scale "$scale" \
+        --in-place --keep-root-motion death,knock --out "$out" "$@"
+}
+
+for id in ${*:-ghoul skeleton jailer king}; do
+    anims=$(anims_of "$id")
+    scale=$(scale_of "$id")
+    tmp="$DEST/$id.nouveau"   # le dossier du monstre n'est remplacé qu'en cas de succès
+    rm -rf "$tmp"
+    if fabrique "$id" "$scale" "$anims" "$tmp" --dirs 1 &&
+        fabrique "$id" "$scale" idle,walk "$tmp/exploration"; then
+        rm -rf "$DEST/$id"
+        mv "$tmp" "$DEST/$id"
+    else
+        rm -rf "$tmp"
+        echo "Échec : $DEST/$id laissé tel quel." >&2
+        exit 1
+    fi
+done
+
+python3 - "$DEST" ghoul skeleton jailer king <<'PY'
+import json, sys
+from pathlib import Path
+dest, ids = Path(sys.argv[1]), sys.argv[2:]
+scales = {"ghoul": 1, "skeleton": 1, "jailer": 1.18, "king": 1.3}
+index = {i: {"anims": list(json.loads((dest / i / "corps.json").read_text())["anims"]), "scale": scales[i]}
+         for i in ids if (dest / i / "corps.json").is_file()}
+(dest / "index.json").write_text(json.dumps(index, ensure_ascii=False) + "\n")
+print(f"{dest / 'index.json'} : {', '.join(index)}")
+PY
