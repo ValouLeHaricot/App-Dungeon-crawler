@@ -43,7 +43,7 @@ def test_banner_is_neither_repeated_nor_stretched_and_stays_under_the_coping():
     assert red.sum() == 22 * 8, "bannière recopiée ou coupée"
     rows = np.nonzero(red.any(axis=1))[0]
     assert (rows.min(), rows.max()) == (8, 29), "bannière toujours accrochée sous le chaperon"
-    assert len(info["boxes"]) == 1
+    assert len(info["boxes"]) == 2   # toile, et embouts de la tringle
 
 
 def test_baked_flame_moves_with_its_decoration():
@@ -79,18 +79,35 @@ PLINTH, GLOW, CORE, IRON = (0x80, 0x67, 0x5F), (0xF2, 0x99, 0x36), (0xFA, 0xF4, 
 
 def test_torch_with_a_tall_glow_leaves_the_plinth_at_the_base_and_its_glow_out_of_the_copies():
     """Fix 1 (C1) : une torche dont la lueur cuite descend loin sur la face ne fait remonter ni la
-    plinthe ni des gravats au-dessus de la bande, et sa lueur n'est pas recopiée jusqu'au sol."""
+    plinthe ni des gravats au-dessus de la bande, et sa lueur n'est pas recopiée jusqu'au sol. Fix 2 :
+    la plaque du support, plus large que la flamme, part entière avec la torche."""
     img = _face(banner=False)
     img[52:, :, :3] = PLINTH                          # plinthe (8 dernières rangées)
     img[6:50, 0:22, :3] = GLOW                        # lueur cuite très haute, jusqu'à la plinthe
     img[10:15, 6:9, :3] = CORE                        # cœur de flamme
-    img[15:26, 7, :3] = IRON                          # support
+    img[15:20, 7, :3] = IRON                          # tige
+    img[20:24, 4:21, :3] = IRON                       # plaque du support, plus large que la boîte de flamme
     out, moved, info = wall_stretch.stretch(img, np.zeros(40, int), 132, (0, 40), flames=[[7, 12]])
     plinth_rows = np.nonzero((out[..., :3] == PLINTH).all(-1).any(axis=1))[0]
     assert plinth_rows.min() >= 132 - 8, f"plinthe recollée en hauteur (rangée {plinth_rows.min()})"
     r0, r1 = info["band"]
     inserted = out[r1:132 - (60 - r1)]
     assert not (inserted[..., :3] == GLOW).all(-1).any(), "lueur recopiée dans les assises"
-    assert (out[..., :3] == IRON).all(-1).sum() == 11, "support recopié ou coupé"
+    assert (out[..., :3] == IRON).all(-1).sum() == 4 * 17 + 5, "support recopié ou coupé (bord de plaque laissé dans la pierre)"
     x, y = moved[0]
     assert tuple(out[y, x, :3]) == CORE
+    torch = next(b for b in info["boxes"] if b[0] <= 12 < b[1] and b[2] <= 7 < b[3])
+    assert torch[2] <= 4 and torch[3] >= 21, f"boîte de torche {torch} : plaque coupée (colonnes 4 à 20)"
+
+
+def test_banner_rod_ends_leave_with_the_banner():
+    """Fix 2 : les embouts de la tringle, plus larges que la toile, partent avec la bannière (sinon un
+    mur nu, sans ses décorations, garde deux embouts flottants)."""
+    img = _face()
+    knob = (0xC8, 0x6B, 0x2B)
+    img[7, 20:36, :3] = IRON                          # tringle
+    img[6:9, 20:22, :3] = knob                        # embouts, hors de la toile (colonnes 24 à 32)
+    img[6:9, 34:36, :3] = knob
+    out, _, _ = wall_stretch.stretch(img, np.zeros(40, int), 132, (0, 40), decorations=False)
+    assert not (out[..., :3] == knob).all(-1).any(), "embout de tringle resté sur le mur nu"
+    assert not (out[..., :3] == RED).all(-1).any()

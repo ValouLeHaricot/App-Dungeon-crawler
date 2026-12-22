@@ -35,6 +35,10 @@ DECOR_MARGIN, DECOR_ROD = 2, 5
 IRON_COLORS = ((0x0D, 0x08, 0x0A), (0x15, 0x14, 0x1F), (0x44, 0x1A, 0x15), (0x38, 0x29, 0x27))
 TORCH_DROP = 3.0
 TORCH_SIDE = 6
+TORCH_GROW = 8
+# Tringle d'une bannière : ses embouts dépassent la toile de ROD_SIDE colonnes sur ses ROD_ROWS
+# premières rangées (boîte à part, non fusionnée : la bannière garde sa boîte étroite).
+ROD_SIDE, ROD_ROWS = 5, 10
 # Partie d'un amas couleur flamme gardée autour du point de flamme (x, y) : la pierre éclairée qui le
 # prolonge n'est pas la torche.
 FLAME_REACH = (6, 12)
@@ -94,10 +98,20 @@ def decoration_boxes(face: np.ndarray, flames=(), floor_row: int | None = None) 
             empty = 0 if iron[row, max(0, c0):c1].any() else empty + 1
             row += 1
         r1 = max(bottom, row - empty)
+        # La plaque du support peut être plus large que la flamme : la boîte s'étend aux amas de fer
+        # qu'elle touche (au plus TORCH_GROW colonnes de chaque côté), sinon le bord de la plaque resterait
+        # dans la pierre et serait recopié en pointillé jusqu'au sol.
+        lab, _ = ndimage.label(iron[top:r1], np.ones((3, 3)))
+        touched = set(np.unique(lab[:, max(0, c0):c1])) - {0}
+        if touched:
+            cols = np.nonzero(np.isin(lab, list(touched)).any(axis=0))[0]
+            c0 = max(c0 - TORCH_GROW, min(c0, int(cols.min())))
+            c1 = min(c1 + TORCH_GROW, max(c1, int(cols.max()) + 1))
         torches.append([top, r1, c0, c1])
     # Marge ; une bannière garde toute sa longueur, une torche ne descend jamais sous `floor_row`.
     boxes = [[max(0, r0 - DECOR_MARGIN), min(h, r1 + DECOR_MARGIN), max(0, c0 - DECOR_MARGIN), min(w, c1 + DECOR_MARGIN)]
              for r0, r1, c0, c1 in boxes]
+    rods = [[r0, min(h, r0 + ROD_ROWS), max(0, c0 - ROD_SIDE), min(w, c1 + ROD_SIDE)] for r0, r1, c0, c1 in boxes]
     boxes += [[max(0, r0 - DECOR_MARGIN), min(h, floor_row, r1 + DECOR_MARGIN), max(0, c0 - DECOR_MARGIN), min(w, c1 + DECOR_MARGIN)]
               for r0, r1, c0, c1 in torches]
     # Boîtes qui se touchent fusionnées (une bannière à motif clair se découpe en plusieurs amas rouges).
@@ -114,7 +128,7 @@ def decoration_boxes(face: np.ndarray, flames=(), floor_row: int | None = None) 
                     break
             if merged:
                 break
-    return boxes
+    return boxes + [r for r in rods if not any(b[0] <= r[0] and r[1] <= b[1] and b[2] <= r[2] and r[3] <= b[3] for b in boxes)]
 
 
 def _overlaps(a, b) -> bool:
