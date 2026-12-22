@@ -535,7 +535,8 @@ def interface_top(page) -> float:
 
 def check_wide(page, game: np.ndarray, label: str, failures: list) -> None:
     """Plan large : aucune rangée entièrement noire au-dessus de l'interface, et le chevalier aussi
-    lumineux à l'écran que les créatures (à 10 % près de leur moyenne)."""
+    sombre à l'écran que les créatures : au moins 85 % de leur luminance moyenne (sur ≈ 2 s ; plus
+    lumineux est permis)."""
     top = round(interface_top(page) * DPR)
     rows = game[:top].max(axis=2).max(axis=1)
     black = int((rows <= 8).sum())
