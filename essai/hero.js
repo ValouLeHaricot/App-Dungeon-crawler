@@ -140,6 +140,25 @@ export class HeroLayers {
     delete this.layers[name];
   }
 
+  /**
+   * Libère tout ce que ce héros a mis sur le GPU : calques (matériaux et planches), cible de composition,
+   * rectangle de dessin. Une pièce encore en chargement est libérée à son arrivée (ensure) ; un
+   * setWorn en cours résout à faux. Une planche partagée (créatures d'une même espèce en combat) peut
+   * être libérée plusieurs fois sans dommage.
+   */
+  dispose() {
+    this.wanted = [];
+    this.request++;
+    for (const layer of Object.values(this.layers)) {
+      this.scene.remove(layer.mesh);
+      layer.mesh.material.dispose();
+      layer.texture.dispose();
+    }
+    this.layers = {};
+    this.target.dispose();
+    this.quad.dispose();
+  }
+
   /** Charge un calque s'il ne l'est pas (un seul chargement à la fois par calque). */
   ensure(name) {
     if (this.layers[name]) return Promise.resolve();

@@ -207,18 +207,15 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       layer.hidden = true;
       for (const a of Object.values(actors)) {
         a.sprite.mesh.material.dispose();
-        a.layers.target.dispose();
-        for (const l of Object.values(a.layers.layers)) l.mesh.material.dispose();
+        if (a.layers !== heroLayers) a.layers.dispose();
       }
-      if (heroLayers) {
-        // Une pièce encore en chargement n'est plus voulue : à son arrivée, HeroLayers.ensure la libère
-        // au lieu de l'ajouter (et de l'envoyer au GPU).
-        heroLayers.wanted = [];
-        for (const l of Object.values(heroLayers.layers)) l.texture.dispose();
-      }
-      for (const sp of species.values()) sp.texture.dispose();
+      // Une pièce encore en chargement n'est plus voulue : à son arrivée, HeroLayers.ensure la libère
+      // au lieu de l'ajouter (et de l'envoyer au GPU).
+      heroLayers?.dispose();
+      for (const sp of species.values()) sp.texture.dispose();   // planches chargées sans acteur (échec)
       for (const g of Object.values(groups)) for (const it of g) it.sprite.mesh.material.dispose();
       post.mesh.material.dispose();
+      post.mesh.geometry.dispose();
     }
     try {
 

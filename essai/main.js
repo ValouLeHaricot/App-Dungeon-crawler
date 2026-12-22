@@ -468,6 +468,8 @@ async function main() {
     ui.hidden = true;
     release({ pointerId: stick.id });
     inBattle = true;
+    // Pièce de tenue encore en chargement : elle arrive (et part au GPU) avant le combat, pas pendant.
+    await Promise.allSettled(hero.loading.values());
     for (const l of Object.values(hero.layers)) l.texture.dispose();
     try {
       return await battle.openBattle({ worn, ...opts });
@@ -505,9 +507,7 @@ async function main() {
   function disposeMonsterSheet(sheet) {
     scene.remove(sheet.sprite.mesh);
     sheet.sprite.mesh.material.dispose();
-    sheet.layers.target.dispose();
-    for (const l of Object.values(sheet.layers.layers)) l.mesh.material.dispose();
-    sheet.texture.dispose();
+    sheet.layers.dispose();             // planche (sheet.texture), cible, matériau et rectangle
   }
   const monsterSlot = new AtlasSlot(loadMonsterSheet, disposeMonsterSheet);
 
@@ -740,6 +740,8 @@ async function main() {
     battleLuminance: () => battle.luminance,
     /** Textures vivantes sur le GPU (Three.js). */
     get gpuTextures() { return renderer.info.memory.textures; },
+    /** Géométries vivantes sur le GPU (Three.js). */
+    get gpuGeometries() { return renderer.info.memory.geometries; },
     ready: true,
   };
 

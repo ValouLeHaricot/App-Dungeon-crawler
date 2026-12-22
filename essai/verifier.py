@@ -713,6 +713,22 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     page.evaluate("void window.__essai.openBattle({ foes: ['ghoul'] })")   # sans attendre la fin du combat
     page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose'; }})()", timeout=60000)
     check(True, "après un échec, un combat suivant s'ouvre", failures)
+    # Rien ne fuit d'un combat à l'autre : géométries et textures GPU stables après 2 combats de plus.
+    closed = "window.__essai.battle === null && !document.getElementById('ui').hidden"
+    page.evaluate("window.__essai.combat.finish(true)")
+    page.wait_for_function(closed, timeout=10000)
+    page.wait_for_timeout(300)
+    base_mem = page.evaluate("[window.__essai.gpuGeometries, window.__essai.gpuTextures]")
+    seen = []
+    for foes in (["ghoul", "skeleton"], ["jailer"]):
+        page.evaluate(f"void window.__essai.openBattle({{ foes: {foes} }})")
+        page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose'; }})()", timeout=60000)
+        page.evaluate("window.__essai.combat.finish(true)")
+        page.wait_for_function(closed, timeout=10000)
+        page.wait_for_timeout(300)
+        seen.append(page.evaluate("[window.__essai.gpuGeometries, window.__essai.gpuTextures]"))
+    check(all(m == base_mem for m in seen),
+          f"2 combats de plus : géométries et textures GPU stables ({base_mem} → {seen}, [géométries, textures])", failures)
     browser.close()
     check(not errors, f"combat : aucune erreur console ({errors})", failures)
 
@@ -720,7 +736,7 @@ def check_battle(pw, base: str, args, failures: list) -> None:
 # Mémoire GPU réelle : octets des textures vivantes (niveau 0, RGBA 8 bits), relevés à chaque envoi et
 # libération dans WebGL ; `peak` = le plus haut depuis sa remise à zéro.
 MEM_PROBE = """
-window.__mem = { live: 0, peak: 0 };
+window.__mem = { live: 0, peak: 0, log: [] };
 (() => {
   const P = WebGL2RenderingContext.prototype, sizes = new Map(), bound = new Map();
   let unit = 0;
@@ -729,6 +745,7 @@ window.__mem = { live: 0, peak: 0 };
     __mem.live += bytes - (sizes.get(tex) ?? 0);
     sizes.set(tex, bytes);
     __mem.peak = Math.max(__mem.peak, __mem.live);
+    __mem.log.push({ bytes, battle: !!window.__essai?.combat });   // envoi pendant un combat ouvert ?
   };
   const at = P.activeTexture; P.activeTexture = function (u) { unit = u; return at.call(this, u); };
   const bt = P.bindTexture; P.bindTexture = function (t, tex) { if (t === this.TEXTURE_2D) bound.set(unit, tex); return bt.call(this, t, tex); };
@@ -1022,6 +1039,24 @@ def check_descent(pw, base: str, args, failures: list) -> None:
           f"planche du monstre suivant en 404 : salle reprise sans monstre, erreur affichée ({st['erreur']!r})", failures)
     check(not [e for e in errs404 if "404" not in e and "monstre" not in e and "skeleton" not in e],
           f"404 : aucune autre erreur ({errs404})", failures)
+    browser.close()
+
+    # 4b. Pièce de tenue d'exploration encore en chargement quand la rencontre commence : elle n'est pas
+    # envoyée au GPU pendant le combat (la mise en place attend qu'elle arrive, puis libère la tenue).
+    browser, page, touch = open_page(pw, base, args, "sans-monstre", errors)
+    page.wait_for_timeout(500)
+    meta = page.evaluate("fetch('../assets/hero/plastron_2.json').then(r => r.json())")
+    piece = meta["atlas"][0] * meta["atlas"][1] * 4
+    page.evaluate("""(() => { const f = window.fetch; window.fetch = (u, o) => String(u).includes('/hero/plastron_2.json')
+        ? new Promise(r => setTimeout(r, 4000)).then(() => f(u, o)) : f(u, o); })()""")
+    page.evaluate(f"void {E}.setWorn([...{E}.hero.worn.filter(n => !n.startsWith('plastron')), 'plastron_2'])")
+    page.evaluate(f"void {E}.openBattle({{ foes: ['ghoul'] }})")
+    page.wait_for_function(f"{E}.battle && {E}.battle.mode === 'choose'", timeout=60000)
+    page.wait_for_timeout(4000)
+    during = [e for e in page.evaluate("__mem.log") if e["battle"] and e["bytes"] == piece]
+    check(not during and page.evaluate(f"!!{E}.hero.layers.plastron_2"),
+          f"pièce de tenue arrivée pendant la mise en place : chargée avant le combat, rien envoyé au GPU en combat "
+          f"({len(during)} envoi(s) de {piece / MB:.1f} Mo en combat)", failures)
     browser.close()
 
     # 5. `#combat=1` : le combat n° 1 de la descente (squelette, étage 0) s'ouvre directement.
