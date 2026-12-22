@@ -13,6 +13,15 @@ import {
   DK, MAX_LIGHTS, loadJSON, loadTexture, Sprite, placeDecor, makeLightUniforms, makePost, torchFlicker, lightFlames,
 } from './rendu.js';
 import { makeBattleScreen } from './combat/scene.js';
+import { Transition } from './combat/transition.js';
+import { LevelScreens } from './combat/niveau-ui.js';
+import {
+  DESCENTE, newRun, nextEncounter, winBattle, loseBattle, chooseSkill, offerFor, isComplete,
+} from './combat/descente.js';
+import { stepMonster, spawnFarFrom, roomMonsterOf, AtlasSlot } from './monstre.js';
+import { heroStats } from './regles/regles.js';
+import { profileFor } from './regles/equipement.js';
+import { makeRng } from './regles/util.js';
 import { textureBytes, megabytes, MAX_TEXTURE_SIDE } from './memoire.js';
 
 const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
@@ -34,6 +43,12 @@ const HERO_RADIUS = 0.22 * 144 / TILE.w;            // ≈ 0,2 case
 // jeu : demi-largeur, hauteur) pour savoir s'il est caché.
 const SEE_THROUGH = 0.45;
 const HERO_BOX = { half: 26, h: 112 };
+// Monstre de la salle (tâche 7) : patrouille entre deux cases du côté droit, derrière le pilier (4, 3)
+// vu du départ du chevalier ; le suivant de la descente reste calme un moment après son apparition.
+const PATROL = [{ gx: 5, gy: 3.5 }, { gx: 5, gy: 5 }];
+const START = { gx: 2, gy: 2 };
+const SPAWN_CALM = 2.5;           // s
+const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels émissifs autour de chaque point (comme en combat)
 
 // Pièces de décor utilisées par la salle. Leur placement (`place`), leur ancre et leurs flammes
 // cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
@@ -196,7 +211,9 @@ async function main() {
   const hero = new HeroLayers(renderer, corps, { names: calques, load: loadHeroLayer });
   const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
   scene.add(heroSprite.mesh);
-  const player = { gx: 2, gy: 2, dir: 0, action: 'idle' };
+  const player = { ...START, dir: 0, action: 'idle' };
+  let monster = null;     // monstre de la salle (tâche 7) : { sheet, ai }
+  let paused = false;     // rencontre en cours : salle figée, commandes cachées
   const free = blockedTile(room.blocked);
   const heroScreen = () => tileCenter(player.gx, player.gy);
   const camTarget = () => {
@@ -268,6 +285,7 @@ async function main() {
     const sizes = [
       ...Object.values(decor).map(d => ({ w: d.texture.image.width, h: d.texture.image.height })),
       ...hero.textureSizes, { w: GAME.w, h: GAME.h },
+      ...(monster ? [monster.sheet.texture.image, monster.sheet.layers.cell].map(t => ({ w: t.width ?? t.w, h: t.height ?? t.h })) : []),
     ];
     return {
       bytes: sizes.reduce((s, t) => s + textureBytes(t.w, t.h), 0),
@@ -279,8 +297,10 @@ async function main() {
   const showDebug = () => {
     debug.textContent = `échelle ×${view.scale} · dpr ${view.dpr} · ${GAME.w}×${GAME.h} · textures ${megabytes(gpu().bytes)} Mo`;
   };
+  const transition = new Transition(document.getElementById('transition'), { speed: 1 / (+(/(?:^#|&)lent=(\d+)/.exec(location.hash)?.[1] ?? 1) || 1) });
   const relayout = () => {
     view = layout(canvas, ui, renderer);
+    transition.layout(GAME.w, GAME.h, { x: view.ox / view.dpr, y: view.oy / view.dpr, w: view.pw / view.dpr, h: view.ph / view.dpr });
     // La fenêtre de jeu suit l'écran : image de jeu, caméra et post-traitement à la nouvelle taille.
     gameTarget.setSize(GAME.w, GAME.h);
     camera.right = GAME.w; camera.bottom = -GAME.h;
@@ -335,9 +355,11 @@ async function main() {
   function step(dt) {
     time += dt;
     // Déplacement au joystick : direction de sprite la plus proche du doigt, marche dans cette
-    // direction, vitesse selon l'écart ; l'attaque en cours se termine d'abord.
+    // direction, vitesse selon l'écart ; l'attaque en cours se termine d'abord. Rencontre en cours
+    // (transition, combat) : la salle est figée.
     if (player.action === 'attack' && hero.finished) player.action = 'idle';
-    if (player.action !== 'attack') {
+    if (paused) player.action = 'idle';
+    else if (player.action !== 'attack') {
       const input = stickInput(stick.dx, stick.dy, STICK.dead, STICK.max);
       if (input.amount > 0) {
         player.dir = stickDirection(input.x, input.y);
@@ -351,6 +373,14 @@ async function main() {
     cam = followCamera(cam, camTarget(), dt);
     hero.play(player.action, player.dir);
     hero.update(dt);
+    if (monster) {
+      if (!paused) {
+        monster.ai = stepMonster(monster.ai, player, dt, free);
+        if (monster.ai.contact) encounter();
+      }
+      monster.sheet.layers.play(monster.ai.anim, monster.ai.dir);
+      monster.sheet.layers.update(dt);
+    }
 
     // Scintillement des torches, à 12 pas par seconde comme les animations.
     const s = Math.floor(time * 12);
@@ -389,8 +419,10 @@ async function main() {
     // Ordre du peintre : sol, murs du fond, intérieur (héros compris), mur avant.
     let order = 0;
     const heroItem = { gx: player.gx, gy: player.gy, layer: 0, sprite: heroSprite };
+    const actors = [heroItem];
+    if (monster) actors.push(drawMonster());
     for (const group of ['floor', 'back', 'inside', 'front']) {
-      const list = group === 'inside' ? [...room.groups.inside, heroItem] : room.groups[group];
+      const list = group === 'inside' ? [...room.groups.inside, ...actors] : room.groups[group];
       for (const it of drawOrder(list)) it.sprite.mesh.renderOrder = order++;
     }
     // Décor dessiné après le héros (donc devant lui) dont l'image recouvre sa silhouette : translucide.
@@ -424,16 +456,134 @@ async function main() {
   // combat et les créatures y sont) ; elles y reviennent à la sortie.
   const battleLayer = document.getElementById('combat');
   const battle = makeBattleScreen({ renderer, gameTarget, decor, layer: battleLayer, view: () => view, present });
+  // De la mise en place à la fermeture, la salle n'est pas dessinée (elle renverrait au GPU les planches
+  // qui viennent d'en sortir).
+  let inBattle = false;
   async function openBattle(opts) {
     ui.hidden = true;
     release({ pointerId: stick.id });
+    inBattle = true;
     for (const l of Object.values(hero.layers)) l.texture.dispose();
     try {
       return await battle.openBattle({ worn, ...opts });
     } finally {
       for (const l of Object.values(hero.layers)) renderer.initTexture(l.texture);
-      ui.hidden = false;
+      inBattle = false;
+      ui.hidden = paused;
     }
+  }
+
+  // --- monstre de la salle et descente (tâche 7) -------------------------------------------------
+  // Une seule planche d'exploration de monstre à la fois (ruling C13) ; elle quitte le GPU avant que
+  // l'écran de combat charge les siennes (budget de 120 Mo pendant la transition).
+  const noMonster = /(?:^#|&)sans-monstre(?:&|$)/.test(location.hash);
+  // `auto` : gestes parfaits ; `auto=mal` : gestes toujours faux (défaite).
+  const autoHash = /(?:^#|&)auto(=mal)?(?:&|$)/.exec(location.hash);
+  const autoFights = autoHash ? (autoHash[1] ? { wrong: true } : {}) : null;
+  const seedHash = /(?:^#|&)graine=(\d+)/.exec(location.hash);
+  const rng = makeRng(seedHash ? +seedHash[1] : Date.now() % 1e9);
+  const maxHpNow = () => heroStats(profileFor(worn), run.skills).maxHp;
+  let run = newRun(heroStats(profileFor(worn), {}).maxHp);
+  let reveal = false;     // écran couvert jusqu'à l'ouverture du combat
+  const screens = new LevelScreens(document.getElementById('niveau'));
+
+  async function loadMonsterSheet(id) {
+    const base = `monstres/${id}/exploration/`;
+    const [meta, texture] = await Promise.all([loadJSON(`${base}corps.json`), loadTexture(`${base}corps.png`, false)]);
+    const layers = new HeroLayers(renderer, { meta, texture }, { names: ['corps'], load: () => Promise.reject(new Error('une seule planche')) });
+    const sprite = new Sprite(layers.texture, layers.cell.w, layers.cell.h, lightUniforms);
+    return { id, texture, layers, sprite };
+  }
+  function disposeMonsterSheet(sheet) {
+    scene.remove(sheet.sprite.mesh);
+    sheet.sprite.mesh.material.dispose();
+    sheet.layers.target.dispose();
+    for (const l of Object.values(sheet.layers.layers)) l.mesh.material.dispose();
+    sheet.texture.dispose();
+  }
+  const monsterSlot = new AtlasSlot(loadMonsterSheet, disposeMonsterSheet);
+
+  /** Pose dans la salle la créature du combat `enc` (ou aucune), loin du chevalier. */
+  async function showMonster(enc, calm = 0) {
+    monster = null;
+    const id = noMonster ? null : roomMonsterOf(enc);
+    if (!id) { monsterSlot.unload(); return; }
+    const sheet = await monsterSlot.load(id);
+    if (!sheet) return;
+    scene.add(sheet.sprite.mesh);
+    monster = { sheet, ai: spawnFarFrom(PATROL, player, calm) };
+  }
+
+  function drawMonster() {
+    const { sheet, ai } = monster, { layers, sprite } = sheet;
+    layers.draw();
+    const a = layers.meta.anims[layers.state.name];
+    const glow = a.glow?.[layers.state.dir]?.[layers.frame] ?? [];
+    sprite.mesh.material.uniforms.spots.value.forEach((v, i) => (glow[i] ? v.set(glow[i][0] + 0.5, glow[i][1] + 0.5, GLOW_RADIUS) : v.set(0, 0, 0)));
+    const at = topLeftFor(tileCenter(ai.gx, ai.gy), layers.anchor, layers.cell.w);
+    sprite.moveTo(at.x, at.y);
+    monster.glowAt = glow.map(([x, y]) => ({ x: sprite.x + x - cam.px, y: sprite.y + y - cam.py }));
+    return { gx: ai.gx, gy: ai.gy, layer: 0, sprite };
+  }
+
+  /** Contact : la salle se fige, flash et volet, puis le combat. */
+  async function encounter() {
+    if (paused) return;
+    paused = true;
+    ui.hidden = true;
+    release({ pointerId: stick.id });
+    monster.ai = { ...monster.ai, anim: 'idle' };
+    await transition.play('enter');
+    await fight();
+  }
+
+  /** Combat suivant de la descente, puis retour à la salle (volet qui se retire). */
+  async function fight() {
+    const enc = nextEncounter(run);
+    const maxHp = maxHpNow();
+    monster = null;
+    monsterSlot.unload();
+    reveal = transition.active;
+    let reset = false;
+    const exit = async r => {
+      if (r.won) {
+        const w = winBattle(run, r, maxHp);
+        run = w.state;
+        await screens.victory({ xp: r.xp, gold: r.gold, totalGold: run.gold, regen: w.regen, level: run.level, xpNow: run.xp });
+        for (let i = w.levelsGained - 1; i >= 0; i--) {
+          const offer = offerFor(run, rng);
+          if (!offer.length) break;
+          run = chooseSkill(run, await screens.chooseSkill({ level: run.level - i, offer, skills: run.skills }));
+        }
+        if (isComplete(run)) {
+          await screens.complete({ level: run.level, gold: run.gold });
+          run = newRun(maxHpNow(), run.gold);
+          reset = true;
+        }
+      } else {
+        await screens.death({ level: run.level, fight: enc.index + 1, total: DESCENTE.length });
+        run = loseBattle(run, maxHpNow());
+        reset = true;
+      }
+      await transition.play('cover');
+    };
+    try {
+      await openBattle({
+        foes: enc.foes, floorIndex: enc.floorIndex, auto: autoFights, seed: rng.int(1, 1e9), exit,
+        hero: { hp: Math.min(run.hp, maxHp), skills: run.skills },
+      });
+    } catch (err) {
+      console.error(err);
+      showError(`combat : ${err.message}`);
+      await transition.play('cover');
+    }
+    reveal = false;
+    if (reset) Object.assign(player, START, { dir: 0, action: 'idle' });
+    await showMonster(nextEncounter(run), SPAWN_CALM);
+    await transition.play('uncover');
+    // La salle reprend une fois découverte (le calme du monstre suivant ne court qu'à partir d'ici).
+    paused = false;
+    ui.hidden = false;
   }
 
   let frames = 0;   // images affichées (la vérification s'assure que la page s'anime)
@@ -442,16 +592,36 @@ async function main() {
     // juste avant) ; un dt négatif ferait reculer l'animation avant sa première image.
     const dt = Math.min(0.1, Math.max(0, (now - clock) / 1000));
     clock = now;
-    if (battle.active) battle.frame(dt);
-    else {
+    if (battle.active) {
+      battle.frame(dt);
+      // Volet fermé pendant la mise en place : le combat apparaît dès qu'il est ouvert.
+      if (reveal && !transition.debug.running) { transition.clear(); reveal = false; }
+    } else if (!inBattle) {
       step(dt);
       render();
     }
+    transition.update(dt);
     frames++;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
+  // Entrées de test (spec 6.8) : `#combat=3` lance directement le combat n° 3 de la descente (écrans de
+  // fin, retour à la salle et suite de la descente compris) ; `#combat=ghoul,skeleton` ouvre un combat
+  // isolé (ids de monstres, `elite`/`boss` déduits des règles ; tâche 6), sans descente ; `#etape=5` :
+  // descente commencée au combat n° 5, son monstre dans la salle. `&auto` : gestes parfaits joués par le
+  // moteur (aussi pour les combats lancés depuis la salle) ; `&graine=N`.
+  const direct = /(?:^#|&)combat=([^&]*)/.exec(location.hash);
+  const stage = /(?:^#|&)etape=(\d+)/.exec(location.hash);
+  if (stage && +stage[1] < DESCENTE.length) run = { ...run, index: +stage[1] };
+  if (direct && /^\d+$/.test(direct[1]) && +direct[1] < DESCENTE.length) {
+    run = { ...run, index: +direct[1] };
+    paused = true;
+    ui.hidden = true;
+    void fight();
+  } else {
+    await showMonster(nextEncounter(run));
+  }
   // Accès pour la vérification automatique (capture headless) : pose figée, test casque/corps.
   window.__essai = {
     get view() { return view; },
@@ -538,6 +708,20 @@ async function main() {
     },
     /** Combat : ouvre (tâche 7 : depuis la salle) ; état courant pour la vérification. */
     openBattle,
+    /** Descente (tâche 7) : état, monstre de la salle, transition, écran de fin affiché. */
+    get run() { return run; },
+    get paused() { return paused; },
+    get monster() {
+      if (!monster) return null;
+      const { ai, sheet } = monster, c = tileCenter(ai.gx, ai.gy);
+      return {
+        id: sheet.id, gx: ai.gx, gy: ai.gy, mode: ai.mode, anim: ai.anim, dir: ai.dir, calm: ai.calm,
+        screen: { x: c.x - cam.px, y: c.y - cam.py }, glow: monster.glowAt ?? [],   // yeux (pixels de la fenêtre de jeu)
+      };
+    },
+    get transition() { return transition.debug; },
+    pauseTransition(on) { transition.paused = on; },
+    get endScreen() { return screens.screen; },
     get battle() { return battle.debug; },
     get combat() { return battle.combat; },
     battleLuminance: () => battle.luminance,
@@ -546,10 +730,7 @@ async function main() {
     ready: true,
   };
 
-  // Entrée de test (spec 6.8) : `#combat=goule` ouvre directement un combat (ids de monstres séparés par
-  // des virgules, `elite`/`boss` déduits des règles) ; `&auto` : gestes parfaits joués par le moteur.
-  const direct = /(?:^#|&)combat=([^&]*)/.exec(location.hash);
-  if (direct) {
+  if (direct && !/^\d+$/.test(direct[1])) {
     const foes = decodeURIComponent(direct[1]).split(',').filter(Boolean);
     const seed = /(?:^#|&)graine=(\d+)/.exec(location.hash);
     openBattle({ foes, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: seed ? +seed[1] : 7 })

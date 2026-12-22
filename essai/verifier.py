@@ -18,6 +18,14 @@ Combat (tâche 6, `#combat=…`) : un combat goule en jeu automatique jusqu'à l
 plans poussée, coup final et parade parfaite ; un groupe de 3 en plan large (marque de cible, boutons
 d'action ≥ 44 px dans le tiers bas, toucher un monstre le vise, bouton touché ≠ geste, pause quand la
 page passe en arrière-plan) ; rendu net au zoom entier ; mémoire du combat < 120 Mo, côtés ≤ 4096.
+Descente (tâche 7) : un monstre patrouille dans la salle ; le chevalier marche au joystick vers lui, il
+le voit et vient au contact ; transition (flash blanc, volet en damier, captures en cours de route,
+transitions ralenties par `#lent=N`) ; combat gagné en jeu automatique ; écran de victoire puis « Niveau ! »
+(3 cartes dans le bas de l'écran, une touchée) ; volet de sortie ; retour à la salle, le monstre suivant
+y patrouille, vie et niveau gardés. Mémoire GPU réelle (textures vivantes, relevées dans WebGL) sous
+120 Mo pendant toute la rencontre, y compris avec le roi (planche d'exploration ≈ 47 Mo, puis celles du
+combat). Défaite contre le roi (gestes faux) : écran de mort, nouvelle descente. `#combat=1` : combat n° 1
+de la descente ouvert directement.
 `--three` sert Three.js depuis un fichier local quand le CDN n'est pas joignable.
 """
 from __future__ import annotations
@@ -97,14 +105,17 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--three", type=Path)
     ap.add_argument("--captures", type=Path, default=Path("/tmp/essai-captures"))
-    ap.add_argument("--combat-only", action="store_true", help="seulement les vérifications du combat")
+    ap.add_argument("--combat-only", action="store_true", help="seulement les vérifications du combat (et de la descente)")
+    ap.add_argument("--descente-only", action="store_true", help="seulement les vérifications de la descente")
     args = ap.parse_args()
     args.captures.mkdir(parents=True, exist_ok=True)
     failures = []
     with serve(ROOT) as base, sync_playwright() as pw:
-        if not args.combat_only:
+        if not args.combat_only and not args.descente_only:
             check_page(pw, base, args, failures)
-        check_battle(pw, base, args, failures)
+        if not args.descente_only:
+            check_battle(pw, base, args, failures)
+        check_descent(pw, base, args, failures)
     print("\n" + ("TOUT EST BON" if not failures else f"{len(failures)} échec(s)"))
     return 1 if failures else 0
 
@@ -126,7 +137,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
         document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
         document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
     }});""")
-    page.goto(f"{base}/essai/index.html")
+    page.goto(f"{base}/essai/index.html#sans-monstre")   # le monstre de la salle a sa propre vérification
     page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
     page.wait_for_timeout(600)
 
@@ -704,6 +715,252 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     check(True, "après un échec, un combat suivant s'ouvre", failures)
     browser.close()
     check(not errors, f"combat : aucune erreur console ({errors})", failures)
+
+
+# Mémoire GPU réelle : octets des textures vivantes (niveau 0, RGBA 8 bits), relevés à chaque envoi et
+# libération dans WebGL ; `peak` = le plus haut depuis sa remise à zéro.
+MEM_PROBE = """
+window.__mem = { live: 0, peak: 0 };
+(() => {
+  const P = WebGL2RenderingContext.prototype, sizes = new Map(), bound = new Map();
+  let unit = 0;
+  const set = (tex, bytes) => {
+    if (!tex) return;
+    __mem.live += bytes - (sizes.get(tex) ?? 0);
+    sizes.set(tex, bytes);
+    __mem.peak = Math.max(__mem.peak, __mem.live);
+  };
+  const at = P.activeTexture; P.activeTexture = function (u) { unit = u; return at.call(this, u); };
+  const bt = P.bindTexture; P.bindTexture = function (t, tex) { if (t === this.TEXTURE_2D) bound.set(unit, tex); return bt.call(this, t, tex); };
+  const ti = P.texImage2D; P.texImage2D = function (...a) {
+    if (a[0] === this.TEXTURE_2D && a[1] === 0) {
+      let w = a[3], h = a[4];
+      if (a.length === 6) { const s = a[5]; w = s.naturalWidth || s.width; h = s.naturalHeight || s.height; }
+      set(bound.get(unit), w * h * 4);
+    }
+    return ti.apply(this, a);
+  };
+  const ts = P.texStorage2D; P.texStorage2D = function (t, levels, f, w, h) {
+    if (t === this.TEXTURE_2D) set(bound.get(unit), w * h * 4);
+    return ts.call(this, t, levels, f, w, h);
+  };
+  const dt = P.deleteTexture; P.deleteTexture = function (tex) {
+    __mem.live -= sizes.get(tex) ?? 0; sizes.delete(tex); return dt.call(this, tex);
+  };
+})();
+"""
+DARK = (3, 3, 11)        # volet : couleur la plus sombre de la palette
+WHITE = (250, 244, 222)  # flash : la plus claire
+
+
+def open_page(pw, base: str, args, hash_: str, errors: list):
+    browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome",
+                                 args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                                       "--disable-background-networking", "--no-first-run"])
+    ctx = browser.new_context(viewport={"width": W, "height": H}, device_scale_factor=DPR,
+                              is_mobile=True, has_touch=True)
+    page = ctx.new_page()
+    if args.three:
+        page.route(CDN, lambda r: r.fulfill(path=str(args.three), content_type="text/javascript"))
+    page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.add_init_script(MEM_PROBE)
+    page.add_init_script(f"""document.addEventListener('DOMContentLoaded', () => {{
+        document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
+        document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
+    }});""")
+    page.goto(f"{base}/essai/index.html#{hash_}")
+    page.wait_for_function("window.__essai && window.__essai.ready", timeout=30000)
+    cdp = page.context.new_cdp_session(page)
+    return browser, page, lambda kind, pts: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": pts})
+
+
+def snap(page, args, name: str) -> np.ndarray:
+    path = args.captures / f"{name}.png"
+    page.screenshot(path=str(path))
+    print(f"     capture : {path}")
+    with Image.open(path) as im:
+        return np.array(im.convert("RGB")).astype(int)
+
+
+def tap_at(page, touch, x: float, y: float) -> None:
+    touch("touchStart", [{"x": x, "y": y, "id": 3}])
+    page.wait_for_timeout(60)
+    touch("touchEnd", [])
+
+
+def tap_el(page, touch, selector: str) -> None:
+    r = page.evaluate(f"(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();"
+                      " return [r.x + r.width / 2, r.y + r.height / 2]; })()")
+    tap_at(page, touch, *r)
+
+
+def walk_into_monster(page, touch, failures: list, label: str) -> None:
+    """Pouce vers le bas (le chevalier descend en diagonale vers le monstre) jusqu'au contact."""
+    touch("touchStart", [{"x": STICK_AT[0], "y": STICK_AT[1], "id": 1}])
+    for i in range(1, 7):
+        touch("touchMove", [{"x": STICK_AT[0], "y": STICK_AT[1] + 45 * i / 6, "id": 1}])
+        page.wait_for_timeout(20)
+    page.wait_for_function("window.__essai.monster?.mode === 'chase'", timeout=20000)
+    seen = page.evaluate("(() => { const m = window.__essai.monster, p = window.__essai.player;"
+                         " return { d: Math.hypot(m.gx - p.gx, m.gy - p.gy), p: [p.gx, p.gy], m: [m.gx, m.gy] }; })()")
+    check(seen["d"] <= 3.01, f"{label} : le monstre voit le chevalier à {seen['d']:.2f} case(s) (≤ 3) et vient vers lui", failures)
+    page.wait_for_function("window.__essai.paused", timeout=20000)
+    touch("touchEnd", [])
+
+
+def check_descent(pw, base: str, args, failures: list) -> None:
+    """Descente (tâche 7) : salle → rencontre → transition → combat → fin → salle."""
+    errors: list = []
+    MB = 2 ** 20
+    # 1. Goule de la salle, transitions ralenties 8 fois (captures en cours de route).
+    browser, page, touch = open_page(pw, base, args, "auto&lent=8&graine=3", errors)
+    E = "window.__essai"
+    page.wait_for_timeout(500)
+    m = page.evaluate(f"{E}.monster")
+    run0 = page.evaluate(f"{E}.run")
+    check(m and m["id"] == "ghoul" and m["mode"] == "patrol" and run0["index"] == 0,
+          f"salle : la goule du premier combat patrouille ({m and (m['id'], m['mode'])}, combat {run0['index']})", failures)
+    page.wait_for_timeout(1500)
+    m2 = page.evaluate(f"{E}.monster")
+    check(abs(m2["gy"] - m["gy"]) > 0.3 and m2["anim"] == "walk",
+          f"patrouille : la goule marche ({m['gy']:.2f} → {m2['gy']:.2f}, {m2['anim']}, direction {m2['dir']})", failures)
+    check(0 <= m2["screen"]["x"] <= W and 0 <= m2["screen"]["y"] <= H, f"goule à l'écran ({m2['screen']})", failures)
+    snap(page, args, "d0-salle-goule")
+    # Yeux de la goule émissifs aussi en exploration : autour de chaque point `glow` (rayon émissif de
+    # 2,5 pixels), l'œil garde la couleur de flamme de la planche (#f29936) ; éclairé, il serait assombri
+    # (≈ 81, 51, 18 à cet endroit).
+    eyes = page.wait_for_function(f"""(() => {{ const g = {E}.monster.glow; if (!g.length) return null;
+        return g.map(p => [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => {E}.gamePixel(p.x + dx, p.y + dy).join(',')))); }})()""",
+                                  timeout=20000).json_value()
+    check(len(eyes) > 0 and all("242,153,54" in near for near in eyes),
+          f"salle : yeux de la goule émissifs ({len(eyes)} point(s), couleur de la planche #f29936 intacte autour de chacun)", failures)
+    gpu = page.evaluate(f"{E}.gpu")
+    check(gpu["bytes"] / MB < GPU_BUDGET_MB, f"salle avec la goule : {gpu['bytes'] / MB:.1f} Mo < {GPU_BUDGET_MB}", failures)
+    page.evaluate("__mem.peak = __mem.live")
+    walk_into_monster(page, touch, failures, "rencontre")
+
+    # Flash blanc, puis volet en damier (transition figée le temps de la capture).
+    page.wait_for_function(f"{E}.transition.kind === 'enter' && {E}.transition.flash >= 1", timeout=5000)
+    page.evaluate(f"{E}.pauseTransition(true)")
+    img = snap(page, args, "d1-flash-blanc")
+    white = float((np.abs(img - WHITE).max(axis=2) <= 40).mean())
+    check(white > 0.5, f"flash blanc : {white:.0%} de l'écran blanc crème", failures)
+    page.evaluate(f"{E}.pauseTransition(false)")
+    page.wait_for_function(f"{E}.transition.kind === 'enter' && {E}.transition.cover >= 0.45", timeout=10000)
+    page.evaluate(f"{E}.pauseTransition(true)")
+    t = page.evaluate(f"{E}.transition")
+    img = snap(page, args, "d2-volet-damier")
+    dark = (np.abs(img - DARK).max(axis=2) <= 2)
+    # Damier : une rangée du milieu alterne cases sombres et cases de la salle, par blocs de 6 pixels de jeu.
+    row = dark[img.shape[0] // 2]
+    flips = int((row[1:] != row[:-1]).sum())
+    blocky = all(len(set(row[i:i + 18].tolist())) == 1 for i in range(0, len(row) - 18, 18) if row[i] == row[i + 17])
+    check(0.25 < dark.mean() < 0.75 and flips >= 6 and blocky,
+          f"volet en damier à {t['cover']:.0%} : {dark.mean():.0%} couvert, {flips} alternances sur une rangée", failures)
+    page.evaluate(f"{E}.pauseTransition(false)")
+
+    page.wait_for_function(f"{E}.battle && {E}.battle.mode !== 'end'", timeout=60000)
+    page.wait_for_timeout(300)
+    b = page.evaluate(f"{E}.battle")
+    tr = page.evaluate(f"{E}.transition")
+    check(not tr["visible"], f"combat ouvert : le volet s'est retiré ({tr['kind']}, visible {tr['visible']})", failures)
+    check(sorted(b["clips"].keys()) == ["0", "hero"], f"combat contre la goule de la salle ({list(b['clips'])})", failures)
+    check(page.evaluate(f"{E}.monster") is None, "la planche d'exploration de la goule a quitté le GPU pendant le combat", failures)
+    snap(page, args, "d3-combat")
+
+    page.wait_for_function(f"{E}.endScreen === 'victoire'", timeout=240000)
+    hp_end = page.evaluate(f"{E}.battle.hp")
+    page.wait_for_timeout(400)
+    img = snap(page, args, "d4-victoire")
+    txt = page.inner_text("#niveau")
+    check("Victoire" in txt and "+10" in txt and " or" in txt,
+          f"écran de victoire : expérience et or affichés ({' / '.join(txt.split())})", failures)
+    page.wait_for_function(f"{E}.endScreen === 'niveau'", timeout=10000)
+    page.wait_for_timeout(500)
+    snap(page, args, "d5-niveau")
+    cards = page.evaluate("""[...document.querySelectorAll('#niveau .n-carte')].map(b => {
+        const r = b.getBoundingClientRect(); return { v: b.dataset.v, x: r.x, y: r.y, w: r.width, h: r.height }; })""")
+    check(len(cards) == 3 and all(c["h"] >= 44 and c["w"] >= W * 0.8 and c["y"] >= H / 2 for c in cards)
+          and max(c["y"] + c["h"] for c in cards) <= H - SAFE["bottom"] + 0.5,
+          f"« Niveau ! » : 3 cartes dans la moitié basse, à une main ({[(c['v'], round(c['y']), round(c['h'])) for c in cards]})", failures)
+    tap_el(page, touch, "#niveau .n-carte:nth-child(2)")
+    page.wait_for_function(f"!{E}.endScreen", timeout=5000)
+    run1 = page.evaluate(f"{E}.run")
+    check(run1["skills"] == {cards[1]["v"]: 1} and run1["level"] == 2,
+          f"compétence touchée gardée : {run1['skills']}, niveau {run1['level']}", failures)
+
+    # Volet de sortie sur l'écran de combat, puis retour à la salle (volet qui se retire).
+    page.wait_for_function(f"{E}.transition.kind === 'cover' && {E}.transition.cover >= 0.5", timeout=10000)
+    page.evaluate(f"{E}.pauseTransition(true)")
+    check(page.evaluate(f"!!{E}.battle"), "sortie : le volet couvre l'écran de combat", failures)
+    snap(page, args, "d6-sortie-volet")
+    page.evaluate(f"{E}.pauseTransition(false)")
+    page.wait_for_function(f"{E}.transition.kind === 'uncover' && {E}.transition.cover <= 0.5", timeout=30000)
+    page.evaluate(f"{E}.pauseTransition(true)")
+    snap(page, args, "d7-retour-volet")
+    page.evaluate(f"{E}.pauseTransition(false)")
+    page.wait_for_function(f"!{E}.transition.visible && !{E}.paused", timeout=10000)
+    page.wait_for_timeout(300)
+    snap(page, args, "d8-salle-squelette")
+    run1 = page.evaluate(f"{E}.run")
+    m = page.evaluate(f"{E}.monster")
+    expected = min(run1["maxHp"], hp_end + round(0.3 * run1["maxHp"]))
+    check(run1["index"] == 1 and m and m["id"] == "skeleton",
+          f"retour à la salle : la goule a disparu, le squelette du combat suivant patrouille ({m and m['id']}, combat {run1['index']})", failures)
+    check(run1["hp"] == expected, f"vie gardée : {hp_end} en fin de combat + 30 % du maximum (niveau gagné) = {run1['hp']} (attendu {expected})", failures)
+    state = page.evaluate("""({ ui: !document.getElementById('ui').hidden, combat: document.getElementById('combat').hidden,
+        niveau: document.getElementById('niveau').hidden, paused: window.__essai.paused })""")
+    check(state == {"ui": True, "combat": True, "niveau": True, "paused": False},
+          f"salle reprise : commandes visibles, couches de combat et de fin fermées ({state})", failures)
+    peak = page.evaluate("__mem.peak") / MB
+    check(peak < GPU_BUDGET_MB, f"mémoire GPU réelle pendant toute la rencontre (goule) : pic {peak:.1f} Mo < {GPU_BUDGET_MB}", failures)
+    browser.close()
+
+    # 2. Le roi dans la salle (descente commencée au combat 5), gestes faux : mort, nouvelle descente.
+    browser, page, touch = open_page(pw, base, args, "etape=5&auto=mal&graine=5", errors)
+    page.wait_for_timeout(500)
+    m = page.evaluate(f"{E}.monster")
+    gpu = page.evaluate(f"{E}.gpu")
+    live = page.evaluate("__mem.live") / MB
+    check(m and m["id"] == "king", f"#etape=5 : le roi patrouille dans la salle ({m and m['id']})", failures)
+    check(gpu["bytes"] / MB < GPU_BUDGET_MB and live < GPU_BUDGET_MB,
+          f"salle avec le roi : {gpu['bytes'] / MB:.1f} Mo comptés, {live:.1f} Mo relevés dans WebGL (< {GPU_BUDGET_MB})", failures)
+    snap(page, args, "d9-salle-roi")
+    page.evaluate("__mem.peak = __mem.live")
+    walk_into_monster(page, touch, failures, "rencontre du roi")
+    page.wait_for_function(f"{E}.battle && {E}.battle.mode !== 'end'", timeout=60000)
+    b = page.evaluate(f"{E}.battle")
+    check(b["gpu"]["bytes"] / MB < GPU_BUDGET_MB, f"combat du roi : {b['gpu']['bytes'] / MB:.1f} Mo comptés", failures)
+    page.wait_for_function(f"{E}.endScreen === 'mort'", timeout=300000)
+    page.wait_for_timeout(400)
+    snap(page, args, "d10-mort")
+    txt = page.inner_text("#niveau")
+    check("Tu es mort" in txt and "combat 6 sur 6" in txt, f"écran de mort ({' / '.join(txt.split())})", failures)
+    tap_el(page, touch, "#niveau .n-go")
+    page.wait_for_function(f"!{E}.paused && {E}.monster && !{E}.transition.visible", timeout=60000)
+    run = page.evaluate(f"{E}.run")
+    m = page.evaluate(f"{E}.monster")
+    p = page.evaluate(f"[{E}.player.gx, {E}.player.gy]")
+    check(run["index"] == 0 and run["level"] == 1 and run["xp"] == 0 and run["skills"] == {} and run["hp"] == run["maxHp"]
+          and m["id"] == "ghoul" and p == [2, 2],
+          f"nouvelle descente : combat 0, niveau {run['level']}, exp {run['xp']}, compétences {run['skills']}, "
+          f"vie {run['hp']}/{run['maxHp']}, {m['id']} dans la salle, chevalier au départ {p}", failures)
+    peak = page.evaluate("__mem.peak") / MB
+    check(peak < GPU_BUDGET_MB, f"mémoire GPU réelle pendant toute la rencontre du roi (planche d'exploration ≈ 47 Mo, "
+          f"puis celles du combat) : pic {peak:.1f} Mo < {GPU_BUDGET_MB}", failures)
+    snap(page, args, "d11-nouvelle-descente")
+    browser.close()
+
+    # 3. `#combat=1` : le combat n° 1 de la descente (squelette, étage 0) s'ouvre directement.
+    browser, page, touch = open_page(pw, base, args, "combat=1&graine=2", errors)
+    page.wait_for_function(f"{E}.battle && {E}.battle.mode === 'choose'", timeout=60000)
+    b = page.evaluate(f"{E}.battle")
+    name = page.inner_text("#combat .c-nom")
+    check(page.evaluate(f"{E}.run.index") == 1 and sorted(b["clips"]) == ["0", "hero"] and "quelette" in name,
+          f"#combat=1 : combat n° 1 de la descente ouvert directement ({name})", failures)
+    browser.close()
+    check(not errors, f"descente : aucune erreur console ({errors})", failures)
 
 
 if __name__ == "__main__":

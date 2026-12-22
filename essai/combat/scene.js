@@ -176,10 +176,12 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
   /**
    * Ouvre un combat. `foes` : ids ou { id, elite, boss } (1 à 3) ; `hero` : { hp, skills, stats? } (stats
    * d'après la tenue `worn` sinon) ; `worn` : pièces portées (calques de assets/hero-combat).
+   * `exit(result)` : attendu (promesse) une fois le combat fini, avant de fermer l'écran — l'écran de
+   * combat reste dessiné pendant ce temps (écrans de fin, transition de sortie).
    * Options de test : `auto` (jeu automatique du moteur), `seed`, `floorIndex`.
    * Résout { won, hp, perfects, xp, gold } une fois l'écran de fin passé (onEnd aussi appelé).
    */
-  async function openBattle({ foes, hero = {}, worn = [], onEnd = () => {}, auto = null, seed = Date.now() % 1e9, floorIndex = 0 }) {
+  async function openBattle({ foes, hero = {}, worn = [], onEnd = () => {}, exit = null, auto = null, seed = Date.now() % 1e9, floorIndex = 0 }) {
     if (battle || opening) throw new Error('un combat est déjà ouvert');
     opening = true;
     const list = foes.slice(0, 3).map(f => (typeof f === 'string' ? { id: f } : f));
@@ -418,7 +420,7 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       document.addEventListener('visibilitychange', onVisibility);
       listening.onVisibility = onVisibility;
 
-      let time = 0, flickerStep = -1, flicker = [], endT = 0;
+      let time = 0, flickerStep = -1, flicker = [], endT = 0, closing = false;
       const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
 
       function step(dt) {
@@ -440,7 +442,11 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
         lights[flames.length].set(hf.x, hf.y - 32, FILL.r, FILL.k * (0.9 + 0.1 * (flicker[0] ?? 1)));
         colors[flames.length].setRGB(1.0, 0.68, 0.38);
         post.uniforms.flash.value.set(0.5, 0.06, 0.04).multiplyScalar(0.2 * Math.min(1.5, flash));   // La Crypte : flash × (0,5 ; 0,06 ; 0,04), adouci (sans le bloom)
-        if (result && (endT += dt) > 0.6) close();
+        if (result && !closing && (endT += dt) > 0.6) {
+          closing = true;
+          if (!exit) close();
+          else Promise.resolve().then(() => exit(result)).catch(err => console.error(err)).then(close);
+        }
       }
 
       function render() {
