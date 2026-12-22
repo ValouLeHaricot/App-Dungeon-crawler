@@ -51,7 +51,8 @@ HERO_PX = 112
 WALL_HEIGHT = round(2.2 * HERO_PX)
 # Facteurs par pièce (> 1 réduit) par rapport à l'échelle du sol (objets seulement ; les murs sont mis
 # à la longueur d'une case).
-SCALES = {"banniere_rouge": 1.5}
+# Retour auteur 22/12 : coffre, tonneau et squelette trop gros → réduits de 30 %.
+SCALES = {"banniere_rouge": 1.5, "coffre": 1.43, "tonneau": 1.43, "squelette_sol": 1.43}
 FLAMES = ("mur_arriere_droit", "mur_arriere_droit_b", "torche_murale")
 # Pièces posées sur l'arête arrière droite de leur case (mirrorées : arrière gauche), face vers le bas
 # à gauche ; le bas droit de leur face tombe sur le coin droit de la case.

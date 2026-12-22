@@ -26,18 +26,18 @@
     ]
   },
   "coffre": {
-    "width": 120,
-    "height": 113,
-    "anchor_x": 77,
-    "anchor_y": 113,
+    "width": 84,
+    "height": 79,
+    "anchor_x": 54,
+    "anchor_y": 79,
     "pixel_size": 7.338,
-    "scale": 1.0,
+    "scale": 1.43,
     "cell": 7.3375,
     "place": [
       0,
       24
     ],
-    "footprint": 0.375
+    "footprint": 0.263
   },
   "mur_arriere_coin": {
     "width": 52,
@@ -157,12 +157,12 @@
     ]
   },
   "squelette_sol": {
-    "width": 164,
-    "height": 91,
-    "anchor_x": 40,
-    "anchor_y": 91,
+    "width": 115,
+    "height": 64,
+    "anchor_x": 28,
+    "anchor_y": 64,
     "pixel_size": 7.338,
-    "scale": 1.0,
+    "scale": 1.43,
     "cell": 7.3375,
     "place": [
       0,
@@ -170,18 +170,18 @@
     ]
   },
   "tonneau": {
-    "width": 81,
-    "height": 119,
-    "anchor_x": 37,
-    "anchor_y": 119,
+    "width": 57,
+    "height": 83,
+    "anchor_x": 28,
+    "anchor_y": 83,
     "pixel_size": 7.338,
-    "scale": 1.0,
+    "scale": 1.43,
     "cell": 7.3375,
     "place": [
       0,
       18
     ],
-    "footprint": 0.253
+    "footprint": 0.178
   },
   "torche_murale": {
     "width": 68,
