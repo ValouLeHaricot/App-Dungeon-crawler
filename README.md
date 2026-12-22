@@ -1,0 +1,22 @@
+# App Dungeon Crawler — essai pixel art
+
+Dungeon crawler dark fantasy pour mobile, en pixel art vu en biais façon Diablo, écran vertical, jouable d'une main (joystick au pouce).
+
+## Contenu
+
+- `essai/` — page d'essai Three.js : salle de donjon, héros équipable (casques, plastrons, épée, bouclier), joystick flottant, caméra qui suit le héros. Tests : `node --test essai/*.test.js` ; vérification visuelle : `python3 essai/verifier.py`.
+- `tools/pixel/` — palette 32 couleurs tirée du concept art, nettoyage des images de décor ChatGPT (`decor_clean`), allongement des murs (`wall_stretch`).
+- `tools/factory/` — fabrique de sprites : modèles Meshy (GLB) rendus en pixel art dans 8 directions avec Blender (`bpy`), calques couleur + profondeur, atlas serrés. `tools/fabriquer_heros.sh` refait le héros.
+- `tools/decor_essai.py` — reconstruit `assets/decor/` à partir des images sources.
+- `assets/` — palette, décor nettoyé, planches du héros.
+- `docs/superpowers/` — conception (spec), plan, prompts de génération et concept art de référence.
+
+Les images et modèles sources (ChatGPT, Meshy) ne sont pas versionnés (`incoming/`, ignoré).
+
+## Lancer les outils
+
+```bash
+pip install -r tools/requirements.txt      # bpy 5.3.1, pillow, numpy, pytest
+cd tools && python -m pytest tests -q      # tests des outils
+python3 -m http.server                     # puis ouvrir http://localhost:8000/essai/
+```
