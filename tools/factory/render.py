@@ -5,7 +5,7 @@ Chaque calque est rendu seul (les autres masqués) avec la même caméra : le je
 n'importe quelle combinaison d'équipement par test de profondeur.
 
 Conventions (partagées avec la page de jeu) :
-- caméra orthographique, élévation 30°, fixe par rapport à l'écran ; c'est elle qui tourne
+- caméra orthographique, élévation 30° (`elevation` : 18° en combat), fixe par rapport à l'écran ; c'est elle qui tourne
   autour de l'axe vertical du corps (avec le soleil, qui reste donc toujours à gauche de l'écran).
   Le personnage n'est pas touché ;
 - direction k = 0 : le personnage fait face à la caméra (il regarde vers le bas de l'écran).
@@ -13,7 +13,8 @@ Conventions (partagées avec la page de jeu) :
   k augmente dans le sens horaire à l'écran, de 360°/directions (45° pour 8) par pas :
   k = 2 regarde vers la gauche de l'écran, k = 4 tourne le dos, k = 6 regarde vers la droite.
   Pour cela la caméra tourne de +45°·k (sens trigonométrique vu de dessus), ce qui équivaut à
-  tourner le personnage de -45°·k ;
+  tourner le personnage de -45°·k ; `view` (k fractionnaire) décale la caméra d'une planche à une seule
+  direction, dont l'étiquette ne change pas (combat : 4,8 pour 5 et 0,75 pour 1, champ `vue` du JSON) ;
 - échelle : la hauteur projetée du corps au repos, vue en k = 0, fait `hero_px - 2` pixels, soit
   `hero_px` avec le contour de 1 pixel en haut et en bas (`round(hero_px × scale)` avec un facteur de
   taille, pour les monstres) ;
@@ -48,9 +49,11 @@ import numpy as np
 from mathutils import Matrix, Vector
 from PIL import Image
 
+from factory import coups
 from factory.accessoires import add_eyes, aim_weapon, glow_points, hold_weapon, hold_wrist, release_wrist
+from factory.deux_mains import TwoHands
 from factory.enplace import strip_root_motion
-from factory.rig import Fit, RigError, _slot_for, attach_equipment, import_actions, load_body
+from factory.rig import Fit, RigError, _slot_for, attach_equipment, import_actions, import_sources, load_body
 from factory.rig import use_action as _use_action
 from factory.textures import apply_external_textures
 from pixel.palette import darkest, load_palette, quantize
@@ -103,6 +106,11 @@ class RenderSpec:
     les yeux visibles sont listés par image dans `rendu.json` (`glow`, points émissifs). `shield_hold` :
     tenue du bouclier (`factory.rig.SHIELD_HOLDS`), « combat » pour l'atlas de combat du chevalier.
     `only` : seuls calques à rendre (tous si vide) ; le cadrage compte toujours toutes les pièces.
+
+    `elevation` : hauteur de la caméra (degrés) ; `view` : k réel de la seule direction rendue. `style` :
+    style d'arme (`factory.coups`) dont les instants vont dans `coups` ; à deux mains, les clips sont ceux
+    de `coups.build_combat` (ou `build_exploration` si `exploration`), faits avec les GLB `sources`
+    ({nom: glb}), et `anims` les choisit par leur nom.
     """
     body: Path
     items: list[Path]
@@ -123,6 +131,11 @@ class RenderSpec:
     eyes: list = field(default_factory=list)
     shield_hold: str = "locomotion"
     only: list = field(default_factory=list)
+    elevation: float = ELEVATION_DEG
+    view: float | None = None
+    style: str | None = None
+    exploration: bool = False
+    sources: dict = field(default_factory=dict)
     out: Path
 
     def rendered_dirs(self) -> list:
@@ -130,7 +143,13 @@ class RenderSpec:
         dirs = sorted(set(range(self.directions) if self.dirs is None else self.dirs))
         if not dirs or dirs[0] < 0 or dirs[-1] >= self.directions:
             raise ValueError(f"directions demandées {self.dirs} hors de 0..{self.directions - 1}")
+        if self.view is not None and len(dirs) != 1:
+            raise ValueError("--vue décale la caméra d'une seule direction (--dirs)")
         return dirs
+
+    def camera_k(self, k: int) -> float:
+        """Direction réelle de la caméra pour la direction étiquetée `k`."""
+        return k if self.view is None else self.view
 
     def target_px(self) -> int:
         """Hauteur au repos visée, contour compris (pixels de jeu)."""
@@ -160,9 +179,9 @@ def _world_vertices(objs) -> np.ndarray:
     return np.concatenate(chunks) if chunks else np.zeros((0, 3))
 
 
-def _camera_basis(k: int, directions: int) -> tuple:
+def _camera_basis(k: float, directions: int, elevation: float = ELEVATION_DEG) -> tuple:
     """(droite, haut, avant) de la caméra pour la direction k, en coordonnées monde."""
-    el = math.radians(ELEVATION_DEG)
+    el = math.radians(elevation)
     phi = 2 * math.pi * k / directions
     # k = 0 : caméra côté -Y (devant le personnage), regard vers +Y et vers le bas.
     forward = np.array([-math.sin(phi) * math.cos(el), math.cos(phi) * math.cos(el), -math.sin(el)])
@@ -179,11 +198,13 @@ class _Framing:
     size: tuple            # (w, h)
     center: np.ndarray     # centre de la sphère englobante du corps au repos
     radius: float
+    elevation: float = ELEVATION_DEG
 
 
-def _screen(points: np.ndarray, anchor: np.ndarray, k: int, directions: int, scale: float) -> np.ndarray:
+def _screen(points: np.ndarray, anchor: np.ndarray, k: float, directions: int, scale: float,
+            elevation: float = ELEVATION_DEG) -> np.ndarray:
     """Coordonnées écran (x vers la droite, y vers le haut) en pixels, relatives à l'ancre."""
-    right, up, _ = _camera_basis(k, directions)
+    right, up, _ = _camera_basis(k, directions, elevation)
     rel = points - anchor
     return np.stack([rel @ right, rel @ up], axis=1) * scale
 
@@ -447,7 +468,7 @@ def _framing(spec: RenderSpec, armature, body_objs, all_objs, frames_by_anim) ->
     center = (lo + hi) / 2
     radius = float(np.linalg.norm(hi - lo) / 2)
     anchor = np.array([center[0], center[1], lo[2]])
-    projected = _screen(rest, anchor, 0, spec.directions, 1.0)[:, 1]
+    projected = _screen(rest, anchor, 0, spec.directions, 1.0, spec.elevation)[:, 1]
     span = projected.max() - projected.min()
     if span <= 1e-9:
         raise RigError("corps de hauteur nulle, rendu impossible")
@@ -464,19 +485,20 @@ def _framing(spec: RenderSpec, armature, body_objs, all_objs, frames_by_anim) ->
                 _pose(armature, f, anim, all_objs)
             pts = _world_vertices(all_objs)
             for k in spec.rendered_dirs():
-                xy = _screen(pts, anchor, k, spec.directions, scale)
+                xy = _screen(pts, anchor, spec.camera_k(k), spec.directions, scale, spec.elevation)
                 extent = np.maximum(extent, [-xy[:, 0].min(), xy[:, 0].max(), xy[:, 1].max(), -xy[:, 1].min()])
     pad = OUTLINE_PX + MARGIN_PX
     half_w = math.ceil(max(extent[0], extent[1])) + pad
     top = math.ceil(extent[2]) + pad
     bottom = math.ceil(extent[3]) + pad
-    return _Framing(scale, anchor, (half_w, top), (2 * half_w, top + bottom), center, radius)
+    return _Framing(scale, anchor, (half_w, top), (2 * half_w, top + bottom), center, radius,
+                    spec.elevation)
 
 
-def _place_camera(cam, sun, framing: _Framing, k: int, directions: int) -> float:
+def _place_camera(cam, sun, framing: _Framing, k: float, directions: int) -> float:
     """Place caméra et soleil pour la direction k ; renvoie la profondeur vue du point le plus lointain
     de la sphère englobante du corps (là où la profondeur normalisée vaut 0)."""
-    right, up, forward = _camera_basis(k, directions)
+    right, up, forward = _camera_basis(k, directions, framing.elevation)
     w, h = framing.size
     ax, ay = framing.anchor_px
     # Le centre de l'image (w/2, h/2) vise ce point : l'ancre tombe alors sur le pixel (ax, ay).
@@ -526,13 +548,20 @@ def _load(spec: RenderSpec):
     skinned = [o for o in bpy.context.scene.objects if o.type == "MESH"
                and any(m.type == "ARMATURE" and m.object == armature for m in o.modifiers)]
     apply_external_textures(skinned, Path(spec.body), spec.base_gain)
-    if spec.anims_from:
-        import_actions(armature, Path(spec.anims_from))
-    # Prise de l'épée mesurée sur le poing fermé de l'attaque (R30), si elle est demandée.
-    grip = find_action("attack", spec.actions.get("attack")) if "attack" in spec.anims else None
+    two_handed = coups.STYLES.get(spec.style)
+    if two_handed:
+        import_sources(armature, {name: Path(glb) for name, glb in spec.sources.items()})
+        grip = find_action("attack", coups.FIST)
+    else:
+        if spec.anims_from:
+            import_actions(armature, Path(spec.anims_from))
+        # Prise de l'épée mesurée sur le poing fermé de l'attaque (R30), si elle est demandée.
+        grip = find_action("attack", spec.actions.get("attack")) if "attack" in spec.anims else None
     items = {stem: attach_equipment(body, armature, Path(p), spec.fits.get(stem), grip_action=grip,
                                     shield_hold=spec.shield_hold)
              for stem, p in zip(stems, spec.items)}
+    if two_handed:
+        _bake_two_handed(spec, armature, two_handed, items, grip)
     item_objs = set(items.values())
     # Calque corps : tous les maillages déformés par l'armature (corps, yeux, cheveux…), hors pièces.
     # Les autres objets de la scène (ex. formes d'os « Icosphere » créées par l'import glTF) ne sont pas rendus.
@@ -551,6 +580,25 @@ def _load(spec: RenderSpec):
         if o not in all_objs:
             o.hide_render = True
     return armature, body_objs, layers, all_objs
+
+
+def _bake_two_handed(spec: RenderSpec, armature, style, items: dict, fists) -> None:
+    """Clips du style à deux mains écrits dans des actions à leur nom (`spec.anims`)."""
+    if style.weapon not in items:
+        raise ValueError(f"style « {spec.style} » : arme {style.weapon} absente de --items")
+    fps = coups.EXPLORATION_FPS if spec.exploration else coups.COMBAT_FPS
+    if spec.fps != fps:
+        raise ValueError(f"style « {spec.style} » : clips écrits à {fps} images/s, --fps {spec.fps} demandé")
+    hands = TwoHands(armature, items[style.weapon], fists, style.spacing, style.grip_at, style.size)
+    clips = (coups.build_exploration if spec.exploration else coups.build_combat)(spec.style, hands)
+    unknown = set(spec.anims) - set(clips)
+    if unknown:
+        raise ValueError(f"style « {spec.style} » : clip(s) inconnu(s) : {', '.join(sorted(unknown))} ; "
+                         f"disponibles : {', '.join(clips)}")
+    for name in spec.anims:
+        # Une boucle se referme sur sa première image, comme les animations d'origine.
+        poses = clips[name] + clips[name][:1] if name in coups.LOOPS else clips[name]
+        hands.bake(name, poses, fps)
 
 
 def _resolve_anims(spec: RenderSpec, armature) -> dict:
@@ -629,6 +677,7 @@ def render_layers(spec: RenderSpec) -> dict:
     Écrit `out/<calque>/<anim>/<dir>_<image>.png` (RGBA, palette + contour) et
     `.../<dir>_<image>.depth.png` (niveaux de gris 8 bits), plus `out/rendu.json` (taille de cellule,
     ancre, fps, nombre d'images par animation, conventions de profondeur et de direction).
+    Les images déjà présentes dans `out` (rendu interrompu, `--reprise`) sont gardées.
     Les animations sont nommées par leur nom logique (`spec.anims`). Renvoie `{calque: {anim: nb_images}}`.
     """
     out = Path(spec.out)
@@ -656,14 +705,16 @@ def render_layers(spec: RenderSpec) -> dict:
             for i, f in enumerate(frames):
                 _pose(armature, f, anim, stage.all_objs)
                 for k in spec.rendered_dirs():
-                    stage.far_input.default_value = _place_camera(stage.cam, stage.sun, framing, k, spec.directions)
+                    stage.far_input.default_value = _place_camera(stage.cam, stage.sun, framing, spec.camera_k(k),
+                                                                    spec.directions)
                     for layer in layers:
-                        color, levels = _render_layer(stage, layer, tmp)
+                        stem = out / layer / anim / f"{k}_{i}"
+                        done = _saved_layer(stem, framing.size)
+                        color, levels = done or _render_layer(stage, layer, tmp)
                         if layer == BODY_LAYER and spec.eyes:
                             glow[anim][k].append(_visible_glow(spec, stage, color, levels, k))
-                        stem = out / layer / anim / f"{k}_{i}"
-                        Image.fromarray(color).save(stem.with_suffix(".png"))
-                        Image.fromarray(levels.astype(np.uint8)).save(stem.with_suffix(".depth.png"))
+                        if not done:
+                            _save_layer(stem, color, levels)
 
     meta = {
         "cell": list(framing.size),
@@ -680,7 +731,9 @@ def render_layers(spec: RenderSpec) -> dict:
         "hero_px": spec.hero_px,
         "scale": spec.scale,
         "pixels_per_meter": framing.scale,
-        "elevation_deg": ELEVATION_DEG,
+        "elevation_deg": spec.elevation,
+        **({} if spec.view is None else {"vue": {"elevation": spec.elevation, "k": spec.view}}),
+        **({} if spec.style is None or spec.exploration else {"coups": coups.COUPS[spec.style]}),
         "direction": "k=0 face caméra (bas de l'écran), sens horaire à l'écran, 360/directions degrés par pas",
         "depth": {
             "background": 0,
@@ -693,6 +746,26 @@ def render_layers(spec: RenderSpec) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "rendu.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     return counts
+
+
+def _save_layer(stem: Path, color: np.ndarray, levels: np.ndarray) -> None:
+    """Écrit couleur puis profondeur ; chaque fichier n'a son nom qu'une fois complet (`--reprise`)."""
+    for suffix, pixels in ((".png", color), (".depth.png", levels.astype(np.uint8))):
+        part = stem.with_suffix(suffix + ".partiel")
+        Image.fromarray(pixels).save(part, format="PNG")
+        part.replace(stem.with_suffix(suffix))
+
+
+def _saved_layer(stem: Path, size) -> tuple | None:
+    """(couleur, niveaux) déjà écrits par un rendu interrompu (`--reprise`) ; None s'il en manque ou si la
+    cellule a changé."""
+    if not stem.with_suffix(".depth.png").is_file() or not stem.with_suffix(".png").is_file():
+        return None
+    with Image.open(stem.with_suffix(".png")) as im:
+        color = np.array(im)
+    with Image.open(stem.with_suffix(".depth.png")) as im:
+        levels = np.array(im).astype(int)
+    return (color, levels) if color.shape[:2] == (size[1], size[0]) else None
 
 
 # Pixel émissif pour la page (essai/main.js) : couleur de flamme, r > 0,9 et g > 0,55. Un œil est vu
@@ -708,7 +781,7 @@ def _visible_glow(spec: RenderSpec, stage: _Stage, color: np.ndarray, levels: np
     niveaux près) ; sinon l'œil est caché (de dos, sous un bras)."""
     f = stage.framing
     points = glow_points(stage.armature, spec.eyes)
-    xy = _screen(points, f.anchor_world, k, spec.directions, f.scale)
+    xy = _screen(points, f.anchor_world, spec.camera_k(k), spec.directions, f.scale, f.elevation)
     cam = np.array(stage.cam.matrix_world)
     forward, origin = -cam[:3, 2], cam[:3, 3]
     lo, hi = DEPTH_BODY_RANGE

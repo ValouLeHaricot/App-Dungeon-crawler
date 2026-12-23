@@ -11,11 +11,13 @@ avec le temps de chaque rendu et une estimation de la durée du rendu complet.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 import tempfile
 from pathlib import Path
 
+from factory.coups import COUPS, STYLES
 from factory.pack import pack_all, pack_into
 from factory.render import RenderSpec, render_layers, render_preview
 from factory.rig import RigError, parse_fit
@@ -35,6 +37,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="facteur de taille : hauteur au repos = hero-px × facteur (1)")
     p.add_argument("--dirs", default="",
                    help="directions rendues, séparées par des virgules (ex. 1) ; toutes par défaut")
+    p.add_argument("--elevation", type=float, default=30.0, help="hauteur de la caméra en degrés (30 ; combat : 18)")
+    p.add_argument("--vue", type=float, default=None, metavar="K",
+                   help="direction réelle (fractionnaire) de la caméra pour la seule direction de --dirs, qui garde "
+                        "son étiquette (combat : 4.8 pour 5, 0.75 pour 1)")
+    p.add_argument("--style", default=None, choices=list(COUPS),
+                   help="style d'arme : écrit les instants de ses coups dans corps.json ; epee2 et hache2 : clips à "
+                        "deux mains de factory/coups.py, faits avec les --source")
+    p.add_argument("--exploration", action="store_true",
+                   help="avec --style epee2 ou hache2 : attente et marche d'exploration (12 images/s)")
+    p.add_argument("--source", action="append", default=[], metavar="NOM=GLB",
+                   help="animations d'un autre GLB pour --style (hero, king, jailer, meshy) ; répétable")
     p.add_argument("--in-place", action="store_true",
                    help="retire la translation horizontale des hanches des animations (comme La Crypte)")
     p.add_argument("--keep-root-motion", default="",
@@ -55,6 +68,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--only", default="", metavar="CALQUE,…",
                    help="ne rend que ces calques, dans un dossier --out déjà rendu avec les mêmes pièces "
                         "(les autres calques sont recadrés si la cellule commune change)")
+    p.add_argument("--reprise", type=Path, default=None, metavar="DOSSIER",
+                   help="garde les images rendues dans ce dossier : relancée après une interruption, la même commande "
+                        "ne refait que ce qui manque (le vider si les modèles, les options ou les clips changent)")
     p.add_argument("--preview", action="store_true",
                    help="aperçu rapide (pose de repos, 1 image par direction, calques composés) dans <out>/apercu.png")
     return p
@@ -83,6 +99,20 @@ def parse_dirs(text: str) -> list | None:
         return [int(k) for k in text.split(",")]
     except ValueError:
         raise ValueError(f"--dirs « {text} » invalide (entiers séparés par des virgules)") from None
+
+
+def parse_sources(style: str | None, texts: list) -> dict:
+    """`["hero=a.glb"]` → {"hero": Path("a.glb")} ; vérifie que le style a toutes ses sources."""
+    sources = {}
+    for text in texts:
+        name, _, glb = text.partition("=")
+        if not name.strip() or not glb.strip():
+            raise ValueError(f"--source « {text} » invalide (nom=fichier.glb)")
+        sources[name.strip()] = Path(glb.strip())
+    missing = [n for n in STYLES[style].sources if n not in sources] if style in STYLES else []
+    if missing:
+        raise ValueError(f"--style {style} : --source manquante(s) : {', '.join(missing)}")
+    return sources
 
 
 def parse_weapon(text: str) -> tuple:
@@ -121,9 +151,11 @@ def main(argv: list | None = None) -> int:
         extra = {"scale": args.scale, "dirs": parse_dirs(args.dirs), "in_place": args.in_place,
                  "base_gain": args.base_gain, "weapon": weapon, "weapon_level": level,
                  "eyes": parse_eyes(args.eyes), "shield_hold": args.shield_hold,
+                 "elevation": args.elevation, "view": args.vue, "style": args.style,
+                 "exploration": args.exploration, "sources": parse_sources(args.style, args.source),
                  "only": [n.strip() for n in args.only.split(",") if n.strip()],
                  "keep_root_motion": tuple(a.strip() for a in args.keep_root_motion.split(",") if a.strip())}
-        inputs = [args.body, *args.items] + ([args.anims_from] if args.anims_from else [])
+        inputs = [args.body, *args.items] + ([args.anims_from] if args.anims_from else []) + list(extra["sources"].values())
         missing = [str(f) for f in inputs if not Path(f).is_file()]
         if missing:
             raise FileNotFoundError(f"fichier(s) introuvable(s) : {', '.join(missing)}")
@@ -142,7 +174,8 @@ def main(argv: list | None = None) -> int:
                 print(f"Rendu complet estimé : {cost['renders_full']} rendus × {cost['seconds_per_render']:.2f} s "
                       f"≈ {cost['estimate_s'] / 60:.1f} min")
             return 0
-        with tempfile.TemporaryDirectory(prefix="fabrique_") as tmp:
+        with contextlib.nullcontext(args.reprise) if args.reprise else \
+                tempfile.TemporaryDirectory(prefix="fabrique_") as tmp:
             spec = RenderSpec(body=args.body, items=list(args.items), anims=anims, actions=actions, fits=fits,
                               anims_from=args.anims_from, fps=args.fps, hero_px=args.hero_px, out=Path(tmp),
                               **extra)

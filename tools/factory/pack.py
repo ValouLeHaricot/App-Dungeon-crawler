@@ -9,6 +9,8 @@ image vide a w = h = 0. `dirs` (par animation) liste les directions rendues (tou
 liste de rectangles d'une direction non rendue est vide (`rects` garde une entrée par direction,
 indice = k). `glow` (si le rendu en a) : par direction et image, les points émissifs visibles
 [[x, y], …] en pixels de la cellule (yeux luisants : la page les garde émissifs, voir essai/main.js).
+Calque du corps seulement, si le rendu en a : `vue` {elevation, k} (prise de vue réelle de la direction
+rendue) et `coups` {geste: {clip, w, r, h, e}} (instants des coups, voir factory/coups.py).
 
 Budget (R32) : aucun côté d'atlas ne dépasse MAX_ATLAS_SIDE (4096, taille de texture garantie sur les
 téléphones) ; une planche en grille de cellules faisait 8888 × 6112 (≈ 207 Mo de mémoire GPU).
@@ -100,7 +102,7 @@ def _write_json(sheet: dict, out_json: Path) -> None:
     out_json.write_text(json.dumps(sheet, separators=(",", ":"), ensure_ascii=False) + "\n")
 
 
-def _write(atlas: np.ndarray, rects: dict, meta: dict, out_png: Path, out_json: Path) -> None:
+def _write(atlas: np.ndarray, rects: dict, meta: dict, out_png: Path, out_json: Path, extra=()) -> None:
     out_png, out_json = Path(out_png), Path(out_json)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(atlas).save(out_png, optimize=True)
@@ -110,7 +112,7 @@ def _write(atlas: np.ndarray, rects: dict, meta: dict, out_png: Path, out_json: 
              for name, info in meta["anims"].items()}
     _write_json(
         {"cell": list(meta["cell"]), "anchor": list(meta["anchor"]), "directions": meta["directions"],
-         "atlas": [atlas.shape[1], atlas.shape[0]], "anims": anims},
+         "atlas": [atlas.shape[1], atlas.shape[0]], **{k: meta[k] for k in extra if k in meta}, "anims": anims},
         out_json)
 
 
@@ -143,7 +145,7 @@ def pack(layer_dir: Path, out_png: Path, out_json: Path, meta_path: Path | None 
         atlas, rects = build_atlas(frames)
     except ValueError as e:
         raise ValueError(f"calque « {layer_dir.name} » : {e}") from None
-    _write(atlas, rects, meta, out_png, out_json)
+    _write(atlas, rects, meta, out_png, out_json, ("vue", "coups") if layer_dir.name == "corps" else ())
 
 
 def pack_all(render_dir: Path, out_dir: Path) -> list:

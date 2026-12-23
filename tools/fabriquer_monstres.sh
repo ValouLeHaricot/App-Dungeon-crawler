@@ -4,12 +4,15 @@
 # Taille : hauteur au repos = 112 px × facteur de taille de La Crypte (goule 1, squelette 1, geôlier 1,18,
 # roi 1,3). Animations « sur place » comme dans La Crypte (déplacement retiré sauf death et knock).
 # Deux atlas par monstre, pour que le combat ne charge que le sien (budget mémoire, 120 Mo) :
-#   <id>/corps.png|json             toutes les animations, direction de combat k = 1 seule ;
+#   <id>/corps.png|json             toutes les animations, direction de combat k = 1 seule, caméra à 18° comme
+#                                   les décors peints et tournée à k = 0,75, face au chevalier (`vue`) ;
 #   <id>/exploration/corps.png|json idle et walk dans les 8 directions (salle d'exploration),
 #                                   couleur seule (sans profondeur : un seul calque, moitié moins de mémoire).
 # Accessoires de La Crypte cuits dans le corps (C10) : armes en main droite, yeux luisants de la goule.
 # Puis assets/monstres/index.json = { id: { anims, scale, arme? } }.
-# Usage (depuis tools/) : sh fabriquer_monstres.sh [ids…]   (par défaut les 4)
+# Usage (depuis tools/) : sh fabriquer_monstres.sh [combat] [ids…]   (par défaut les 4 ; « combat » : planche de
+#                          combat seule, celles d'exploration ne sont pas touchées)
+#                        REPRISE=/tmp/x sh fabriquer_monstres.sh combat …   (reprend un rendu interrompu)
 set -e
 cd "$(dirname "$0")"
 C=../incoming/crypte
@@ -17,6 +20,11 @@ DEST=../assets/monstres
 # Combat à 10 images/s (12 en exploration, comme le héros) : budget de 120 Mo pour le héros équipé
 # et goule + squelette + geôlier, armes comprises (à 12 i/s : 119 Mo).
 COMBAT_FPS=10
+SEUL_COMBAT=
+if [ "$1" = combat ]; then
+    SEUL_COMBAT=1
+    shift
+fi
 
 anims_of() {
     case $1 in
@@ -58,9 +66,14 @@ for id in ${*:-ghoul skeleton jailer king}; do
     scale=$(scale_of "$id")
     tmp="$DEST/$id.nouveau"   # le dossier du monstre n'est remplacé qu'en cas de succès
     rm -rf "$tmp"
-    if fabrique "$id" "$scale" "$anims" "$tmp" --dirs 1 --fps "$COMBAT_FPS" &&
-        fabrique "$id" "$scale" idle,walk "$tmp/exploration" &&
-        python3 -m factory.pack --sans-profondeur "$tmp/exploration"; then
+    if fabrique "$id" "$scale" "$anims" "$tmp" --dirs 1 --fps "$COMBAT_FPS" --elevation 18 --vue 0.75 \
+            ${REPRISE:+--reprise "$REPRISE/$id"} &&
+        if [ "$SEUL_COMBAT" ]; then
+            cp -r "$DEST/$id/exploration" "$tmp/exploration"
+        else
+            fabrique "$id" "$scale" idle,walk "$tmp/exploration" &&
+                python3 -m factory.pack --sans-profondeur "$tmp/exploration"
+        fi; then
         rm -rf "$DEST/$id"
         mv "$tmp" "$DEST/$id"
     else

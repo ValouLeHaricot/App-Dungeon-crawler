@@ -423,27 +423,29 @@ def _retarget(source, src_action, armature, mapping: dict, held: dict):
 
     name = re.sub(r"\.\d{3}$", "", src_action.name)
     bpy.data.actions.remove(src_action)
+    return write_action(armature, name, frames, keys, {root.name: root_keys} if root is not None else {})
+
+
+def write_action(armature, name: str, frames, rotations: dict, locations: dict):
+    """Action `name` : `rotations` {os: [quaternion de base par image]}, `locations` {os: [vecteur]},
+    clés aux images de scène `frames`, interpolation linéaire. L'action active n'est pas changée."""
     action = bpy.data.actions.new(name)
     ad = armature.animation_data or armature.animation_data_create()
     saved = ad.action
     ad.action = action
     try:
-        def write(path, index, group, values):
-            fc = action.fcurve_ensure_for_datablock(armature, path, index=index, group_name=group)
-            fc.keyframe_points.add(len(frames))
-            fc.keyframe_points.foreach_set("co", [x for pair in zip(frames, values) for x in pair])
-            for k in fc.keyframe_points:
-                k.interpolation = "LINEAR"
-            fc.update()
-
-        for bone in order:
-            path = f'pose.bones["{bone.name}"]'
-            armature.pose.bones[bone.name].rotation_mode = "QUATERNION"
-            for i in range(4):
-                write(path + ".rotation_quaternion", i, bone.name, [q[i] for q in keys[bone.name]])
-            if bone is root:
-                for i in range(3):
-                    write(path + ".location", i, bone.name, [v[i] for v in root_keys])
+        for path, count, tracks in (("rotation_quaternion", 4, rotations), ("location", 3, locations)):
+            for bone, values in tracks.items():
+                if path == "rotation_quaternion":
+                    armature.pose.bones[bone].rotation_mode = "QUATERNION"
+                for i in range(count):
+                    fc = action.fcurve_ensure_for_datablock(armature, f'pose.bones["{bone}"].{path}', index=i,
+                                                            group_name=bone)
+                    fc.keyframe_points.add(len(frames))
+                    fc.keyframe_points.foreach_set("co", [x for f, v in zip(frames, values) for x in (f, v[i])])
+                    for k in fc.keyframe_points:
+                        k.interpolation = "LINEAR"
+                    fc.update()
     finally:
         ad.action = saved
     return action
@@ -513,6 +515,21 @@ def import_actions(armature: bpy.types.Object, glb: Path) -> list:
         print(f"{glb.name} : actions déjà présentes sur le corps, gardées telles quelles : {', '.join(skipped)}")
     print(f"{glb.name} : {len(added)} action(s) importée(s) : {', '.join(added) or 'aucune'}")
     return added
+
+
+def import_sources(armature, sources: dict) -> None:
+    """Importe les actions de plusieurs GLB (`{nom: glb}`) aux noms qui se recouvrent (« idle »,
+    « attack »…) : celles de chaque source prennent le préfixe `nom:`, celles du corps `corps:`."""
+    def prefix(name):
+        for action in _object_actions():
+            if ":" not in action.name:
+                action.name = f"{name}:{action.name.rsplit('|', 1)[-1]}"
+                action.use_fake_user = True
+
+    prefix("corps")
+    for name, glb in sources.items():
+        import_actions(armature, glb)
+        prefix(name)
 
 
 def _slot_for(glb: Path) -> str:

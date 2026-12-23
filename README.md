@@ -6,9 +6,9 @@ Dungeon crawler dark fantasy pour mobile, en pixel art vu en biais façon Diablo
 
 - `essai/` — le jeu, page Three.js sans étape de construction (dossier au nom d'origine) : une partie de 3 étages générés (`essai/niveau/` : générateur, rendu, brouillard, règles de la partie dans `partie.js`, monstres, combats, coffres et escalier dans `aventure.js`, butin dans `butin.js`, sac dans `sac.js`, haut d'écran dans `hud.js`), héros équipable (casques, plastrons, armes, bouclier), joystick flottant, caméra qui suit le héros. Tests : `node --test essai/*.test.js essai/*/*.test.js` ; vérification visuelle : `python3 essai/verifier.py`.
 - `tools/pixel/` — palette 32 couleurs tirée du concept art, nettoyage des images de décor ChatGPT (`decor_clean`), allongement des murs (`wall_stretch`), pièces provisoires de l'étage (`decor_niveau` : escalier, arche ouverte, mur nu, bout de mur, coffre ouvert), icônes du sac découpées dans les planches du héros (`icones_sac`).
-- `tools/factory/` — fabrique de sprites : modèles Meshy (GLB) rendus en pixel art dans 8 directions avec Blender (`bpy`), calques couleur + profondeur, atlas serrés. Lancée par `tools/fabriquer_heros.sh` et `tools/fabriquer_monstres.sh`.
+- `tools/factory/` — fabrique de sprites : modèles Meshy (GLB) rendus en pixel art dans 8 directions avec Blender (`bpy`), calques couleur + profondeur, atlas serrés ; prise à deux mains (`deux_mains.py`) et coups des trois styles d'armes (`coups.py`). Lancée par `tools/fabriquer_heros.sh` et `tools/fabriquer_monstres.sh`.
 - `tools/decor_essai.py` — reconstruit `assets/decor/` à partir des images sources.
-- `assets/` — palette, décor nettoyé, planches du héros (`hero/` : exploration, `hero-combat/` : combat), icônes du sac (`icones/`), planches des monstres (`monstres/<id>/` : combat en direction 1, `exploration/` : idle et walk en 8 directions).
+- `assets/` — palette, décor nettoyé, planches du héros (`hero/` : exploration, `hero-combat/` : combat ; armes à deux mains : `hero-epee2/`, `hero-hache2/`, `hero-combat-epee2/`, `hero-combat-hache2/`), icônes du sac (`icones/`), planches des monstres (`monstres/<id>/` : combat en direction 1, `exploration/` : idle et walk en 8 directions).
 - `docs/superpowers/` — conception (spec), plan, prompts de génération et concept art de référence.
 
 Options de test, dans l'adresse (`essai/#graine=11&etage=1&auto`) : `graine=N` (partie reproductible), `etage=0|1|2`, `tenue=casque_1,plastron_1,…` (pièces données et portées), `pv=N`, `auto` ou `auto=mal` (gestes joués), `sans-monstre`, `combat=ghoul,skeleton` (combat isolé), `lent=N` (transitions ralenties), `flammes=N`, `fond=test`, `debug` (échelle et mémoire des textures en bas de l'écran).
@@ -39,7 +39,7 @@ Les images et modèles sources (ChatGPT, Meshy) ne sont pas versionnés : il fau
 - `incoming/decor/` : `arche_grille`, `banniere_rouge`, `coffre`, `mur_arriere_coin`, `mur_arriere_droit`, `mur_arriere_droit_b`, `mur_arriere_droit_c`, `mur_avant_ruine`, `pilier`, `sol_dalles_a`, `sol_dalles_b`, `squelette_sol`, `tonneau`, `torche_murale` (`.png`).
 - `incoming/meshy/` : `heros_corps` (animations), `heros_torse_nu` (corps rendu), `casque_1`, `casque_2`, `plastron_1`, `plastron_2`, `epee_1`, `bouclier_1` (`.glb`).
 - `incoming/meshy-plus/` : `hood_helmet` (devient `casque_capuche`), `plastron_templier`, `epee_longue`, `hache_bucheron`, `hache_double` (`.glb`).
-- `incoming/crypte/` (modèles de La Crypte) : `hero.glb` (animations de combat) ; pour `ghoul`, `skeleton`, `jailer` et `king`, le `.glb` et ses textures `_base.jpg`, `_mr.jpg`, `_normal.jpg`.
+- `incoming/crypte/` (modèles de La Crypte) : `hero.glb` (animations de combat ; celles de `king.glb` et `jailer.glb` servent aussi à la double hache) ; pour `ghoul`, `skeleton`, `jailer` et `king`, le `.glb` et ses textures `_base.jpg`, `_mr.jpg`, `_normal.jpg`.
 
 Tout refaire, dans cet ordre (plusieurs heures : le rendu du héros est long) :
 
@@ -49,8 +49,12 @@ python decor_essai.py                      # assets/decor/, index refait de zér
 python -m pixel.decor_niveau               # pièces provisoires de l'étage, ajoutées à cet index
 sh fabriquer_heros.sh                      # assets/hero/ : exploration, 8 directions
 sh fabriquer_heros.sh combat               # assets/hero-combat/ : animations de combat, 1 direction
+sh fabriquer_heros.sh combat-epee2         # assets/hero-combat-epee2/ : épée longue à deux mains (de même combat-hache2)
+sh fabriquer_heros.sh exploration-epee2    # assets/hero-epee2/ : attente et marche (de même exploration-hache2)
 sh fabriquer_monstres.sh                   # assets/monstres/ : combat et exploration ([ghoul skeleton jailer king] pour une partie)
 python -m pixel.icones_sac                 # assets/icones/, découpées dans assets/hero/
 ```
+
+Le combat est rendu à 18° (`vue` dans `corps.json` : élévation et direction réelle de la caméra), l'exploration à 30°. `corps.json` des trois tenues de combat donne aussi `coups` : pour chaque geste, le clip et ses instants (début `w`, armé `r`, impact `h`, fin `e`, en secondes). `sh fabriquer_monstres.sh combat` ne refait que les planches de combat des monstres. Un rendu long peut être coupé : `REPRISE=/tmp/images sh fabriquer_heros.sh combat-epee2` garde les images dans ce dossier, et la même commande ne refait ensuite que celles qui manquent (vider le dossier si un modèle, une option ou un clip change).
 
 Une seule pièce du héros : `SEULS=epee_longue sh fabriquer_heros.sh`, puis `SEULS=epee_longue sh fabriquer_heros.sh combat` (les deux cibles), puis `icones_sac`. Les autres calques gardent leurs pixels tels quels : si le corps, un calage (`--fit`) ou le squelette (`factory/rig.py`) a changé, ils seraient faux sans qu'aucun message ne le dise ; il faut alors un rendu complet, sans `SEULS`. Une pièce nouvelle demande aussi un rendu complet.
