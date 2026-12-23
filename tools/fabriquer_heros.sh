@@ -1,8 +1,9 @@
 #!/bin/sh
 # Planches du héros réel (Meshy) pour la page d'essai, pixels fins (ruling R26) : assets/hero/,
 # héros ~112 px de jeu. Corps torse nu, animations prises dans heros_corps (même squelette, R31) ;
-# association des animations : ruling R16. Corrections de calage par pièce : aucune nécessaire (règles
-# générales de factory/rig.py) ; en ajouter ici sous la forme --fit pièce=échelle[,dx,dy,dz] si besoin.
+# association des animations : ruling R16. Corrections de calage par pièce (--fit pièce=échelle[,dx,dy,dz]) :
+# epee_longue=1.25, pour se lire plus longue que l'épée rouillée (ruling N5) ; aucune autre nécessaire
+# (règles générales de factory/rig.py).
 #
 # Cible « combat » (combat, tâche 2) : assets/hero-combat/, animations de combat du héros de La Crypte
 # (../incoming/crypte/hero.glb, os sans préfixe mixamorig: et repos en A : reciblées par
@@ -16,6 +17,8 @@
 # nom casque_capuche (le nom du calque est celui du fichier et son préfixe donne l'emplacement).
 # Usage (depuis tools/) : sh fabriquer_heros.sh [animations]
 #                        sh fabriquer_heros.sh combat [animations]
+#                        SEULS=epee_longue sh fabriquer_heros.sh [combat]   (refait ces calques seuls, dans
+#                          le cadrage commun ; refusé si celui-ci change : rendu complet alors nécessaire)
 #                        sh fabriquer_heros.sh monstres [ghoul skeleton jailer king]
 set -e
 cd "$(dirname "$0")"
@@ -39,11 +42,12 @@ else
 fi
 tmp="$DEST.nouveau"   # le dossier n'est remplacé qu'en cas de succès
 rm -rf "$tmp"
+[ -z "$SEULS" ] || cp -r "$DEST" "$tmp"
 if python3 -m factory --body $M/heros_torse_nu.glb --anims-from "$SOURCE" \
     --items $M/casque_1.glb $M/casque_2.glb $M/plastron_1.glb $M/plastron_2.glb $M/epee_1.glb $M/bouclier_1.glb \
             $P/casque_capuche.glb $P/plastron_templier.glb $P/epee_longue.glb $P/hache_bucheron.glb \
             $P/hache_double.glb \
-    --anims "$ANIMS" --hero-px 112 --out "$tmp" "$@"; then
+    --anims "$ANIMS" --hero-px 112 --fit epee_longue=1.25 --only "$SEULS" --out "$tmp" "$@"; then
     rm -rf "$DEST.ancien"
     [ -d "$DEST" ] && mv "$DEST" "$DEST.ancien"
     mv "$tmp" "$DEST"

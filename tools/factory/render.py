@@ -102,6 +102,7 @@ class RenderSpec:
     repos glTF sur l'os Head) : accessoires de La Crypte (`factory.accessoires`), cuits dans le corps ;
     les yeux visibles sont listés par image dans `rendu.json` (`glow`, points émissifs). `shield_hold` :
     tenue du bouclier (`factory.rig.SHIELD_HOLDS`), « combat » pour l'atlas de combat du chevalier.
+    `only` : seuls calques à rendre (tous si vide) ; le cadrage compte toujours toutes les pièces.
     """
     body: Path
     items: list[Path]
@@ -121,6 +122,7 @@ class RenderSpec:
     weapon_level: int = 1
     eyes: list = field(default_factory=list)
     shield_hold: str = "locomotion"
+    only: list = field(default_factory=list)
     out: Path
 
     def rendered_dirs(self) -> list:
@@ -631,11 +633,16 @@ def render_layers(spec: RenderSpec) -> dict:
     """
     out = Path(spec.out)
     armature, body_objs, layers, all_objs = _load(spec)
+    unknown = set(spec.only) - set(layers)
+    if unknown:
+        raise ValueError(f"--only : calque(s) inconnu(s) : {', '.join(sorted(unknown))}")
     frames_by_anim = _resolve_anims(spec, armature)
     for warning in root_motion_warnings(armature, frames_by_anim, _rest_height(armature, body_objs)):
         print(warning)
     stage = _stage(spec, armature, body_objs, layers, all_objs, frames_by_anim)
     framing = stage.framing
+    if spec.only:
+        layers = {name: layers[name] for name in layers if name in spec.only}
 
     counts = {layer: {} for layer in layers}
     glow = {anim: [[] for _ in range(spec.directions)] for anim in frames_by_anim}

@@ -338,15 +338,17 @@ def make_test_helmet(offset=(0, 0, 0), scale: float = 1.0) -> Path:
     return path
 
 
-def make_test_sword(offset=(0, 0, 0), scale: float = 1.0, blade: str = "forward") -> Path:
+def make_test_sword(offset=(0, 0, 0), scale: float = 1.0, blade: str = "forward",
+                    blade_radius: float = 0.03, guard_radius: float = 0.02) -> Path:
     """GLB `epee_test.glb` : épée de 1 m, pommeau à l'origine, lame vers l'avant (-Y Blender = +Z glTF)
-    ou vers le haut (`blade="up"`, ancien prompt) ; garde large à 0,2 m du pommeau."""
+    ou vers le haut (`blade="up"`, ancien prompt) ; garde large à 0,2 m du pommeau. `blade_radius` :
+    demi-épaisseur de la lame ; `guard_radius` : celle de la garde."""
     bm = bmesh.new()
     to_y = Matrix.Rotation(math.radians(90), 4, "X")        # axe z du cylindre → -y
     _add_cylinder(bm, 0.02, 0.0, 0.2, rings=2, matrix=to_y)                 # poignée + pommeau
-    _add_cylinder(bm, 0.03, 0.2, 1.0, rings=4, matrix=to_y)                 # lame
+    _add_cylinder(bm, blade_radius, 0.2, 1.0, rings=20, matrix=to_y)        # lame
     guard = Matrix.Translation((0, -0.2, 0)) @ Matrix.Rotation(math.radians(90), 4, "Y")
-    _add_cylinder(bm, 0.02, -0.12, 0.12, rings=1, matrix=guard)             # garde (axe x)
+    _add_cylinder(bm, guard_radius, -0.12, 0.12, rings=8, matrix=guard)     # garde (axe x)
     obj = bpy.data.objects.new("Epee", _finish(bm, "Epee"))
     _link(obj)
     if blade == "up":

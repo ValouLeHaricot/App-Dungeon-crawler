@@ -3,7 +3,7 @@ import math
 import pytest
 
 from factory.rig import (
-    GRIP_FROM_POMMEL, HEAD_FIT, _slot_for, HELD_SIZE, HELM_ABOVE, TORSO_BAND, TORSO_FIT, Fit, RigError, _anchor_region,
+    BLADE_MIN, BLADE_TARGET, GRIP_FROM_POMMEL, HEAD_FIT, _slot_for, HELD_SIZE, HELM_ABOVE, TORSO_BAND, TORSO_FIT, Fit, RigError, _anchor_region,
     attach_equipment, load_body, parse_fit,
 )
 from tests.fixtures import (
@@ -507,6 +507,38 @@ def test_axe_is_held_by_the_haft_head_out_edge_toward_the_knuckles():
     off = (edge - fist) - axis * (edge - fist).dot(axis)
     assert (edge - fist).dot(axis) > 0.75 * max(t)
     assert off.normalized().x > 0.9, tuple(off)
+
+
+def _blade_thickness(sword) -> list:
+    """Épaisseurs (x, z) de la lame couchée sur y, par tranches entre la garde et la pointe."""
+    lo, hi = _world_bbox(sword)
+    length = hi.y - lo.y
+    verts, _ = _evaluated_world_vertices(sword)
+    out = []
+    for i in range(7):
+        cut = [v for v in verts if lo.y + 0.1 * i * length - 1e-6 <= v.y <= lo.y + 0.1 * (i + 1) * length + 1e-6]
+        out += [max(v[a] for v in cut) - min(v[a] for v in cut) for a in (0, 2)]
+    return out
+
+
+def test_blade_thinner_than_a_pixel_is_thickened_in_section_only():
+    """Une lame sous le pixel (épée longue Meshy : 0,45 px sur la tranche) passait entre les centres
+    des pixels et se cassait en morceaux : section portée à BLADE_TARGET, longueur et prise inchangées ; une lame normale
+    n'est pas touchée."""
+    body, arm = load_body(make_test_character())
+    thin = attach_equipment(body, arm, make_test_sword(blade_radius=0.004, guard_radius=0.004))
+    assert min(_blade_thickness(thin)) >= 0.98 * BLADE_TARGET * BODY_HEIGHT
+    assert max(_blade_thickness(thin)) <= 1.05 * BLADE_TARGET * BODY_HEIGHT
+    _check_sword_in_hand(thin, _hand_center(body, arm, "hand_r"))
+    lo, hi = _world_bbox(thin)
+    verts, _ = _evaluated_world_vertices(thin)
+    for end in (lo.x, hi.x):                                  # bras de la garde, eux aussi
+        tip = [v for v in verts if abs(v.x - end) < 0.01]
+        for a in (1, 2):
+            assert max(v[a] for v in tip) - min(v[a] for v in tip) >= 0.98 * BLADE_TARGET * BODY_HEIGHT
+    normal = attach_equipment(body, arm, make_test_sword())
+    assert max(_blade_thickness(normal)) == pytest.approx(0.06 * HELD_SIZE["hand_r"] * BODY_HEIGHT, rel=0.02)
+    assert BLADE_MIN < BLADE_TARGET
 
 
 # --- animations de combat de La Crypte (combat, tâche 2) ---------------------------------------

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { GPU_BUDGET, MAX_TEXTURE_SIDE, textureBytes, heaviestOutfit, slotOf } from './memoire.js';
+import { GPU_BUDGET, MAX_TEXTURE_SIDE, textureBytes, heaviestOutfit, slotOf, SLOT_OF } from './memoire.js';
 
 // Planches réelles du héros (assets/hero ; HERO_DIR pour en vérifier d'autres). Taille lue dans l'en-tête
 // PNG (IHDR), pas dans le JSON : c'est l'image que la page envoie au GPU.
@@ -25,6 +25,17 @@ test('emplacements : une hache occupe celui de l\'arme, le capuchon celui du cas
   assert.equal(slotOf('bouclier_1'), 'bouclier');
   const sizes = { corps: 100, epee_1: 3, hache_double: 9, epee_longue: 4 };
   assert.deepEqual(heaviestOutfit(sizes), { names: ['corps', 'hache_double'], bytes: 109 });
+});
+
+test('emplacements : un préfixe inconnu est refusé, chaque pièce livrée a le sien', () => {
+  assert.throws(() => slotOf('cape_1'), /cape_1.*emplacement inconnu/);
+  assert.throws(() => slotOf('toString_1'), /emplacement inconnu/);
+  for (const dir of ['hero', 'hero-combat']) {
+    const { calques } = JSON.parse(readFileSync(new URL(`../assets/${dir}/index.json`, import.meta.url), 'utf8'));
+    const pieces = calques.filter(n => n !== 'corps');
+    assert.ok(pieces.length >= 11);
+    for (const name of pieces) assert.ok(Object.values(SLOT_OF).includes(slotOf(name)), `${dir}/${name}`);
+  }
 });
 
 test('tenue la plus lourde : un calque par emplacement, le plus lourd, plus le corps', () => {

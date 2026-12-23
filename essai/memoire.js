@@ -15,7 +15,13 @@ export const textureBytes = (w, h) => w * h * 4;
 // Emplacement d'une pièce selon le début de son nom (casque_2 → casque) : une seule pièce portée par
 // emplacement ; une hache occupe celui de l'arme.
 export const SLOT_OF = { casque: 'casque', plastron: 'plastron', epee: 'epee', hache: 'epee', bouclier: 'bouclier' };
-export const slotOf = name => SLOT_OF[name.split('_')[0]];
+export function slotOf(name) {
+  const prefix = name.split('_')[0];
+  if (!Object.hasOwn(SLOT_OF, prefix)) {
+    throw new Error(`pièce « ${name} » : emplacement inconnu (préfixes connus : ${Object.keys(SLOT_OF).join(', ')})`);
+  }
+  return SLOT_OF[prefix];
+}
 
 // Tenue la plus lourde possible : le corps plus, par emplacement, la pièce la plus lourde.
 // `sizes` : { calque: octets }.

@@ -44,6 +44,16 @@ GRIP_FROM_POMMEL = {"hand_r": 0.17}
 # étroit du manche (même GRIP_FROM_POMMEL), fer au bout opposé, tranchant (côté du fer le plus loin de
 # l'axe du manche) tourné vers les jointures comme le tranchant d'une épée.
 HAFTED_PREFIXES = ("hache",)
+# Lame trop fine : à 112 px de haut, un pixel vaut 1/112 de la hauteur du corps. Sous BLADE_MIN
+# (épaisseur médiane), la lame vue sur la tranche passe entre les centres des pixels, seuls points
+# échantillonnés par le rendu (render.py, FILTER_WIDTH) : elle se casse en morceaux, que le contour cerne
+# un à un. Sa section est alors épaissie à BLADE_TARGET (≥ 1 px : un centre touché par colonne quel que
+# soit l'angle) ; la longueur ne change pas. Une lame plus épaisse n'est jamais touchée.
+BLADE_MIN = 0.8 / 112
+BLADE_TARGET = 1.35 / 112
+BLADE_SLICES = 40
+# Bras de la garde, épaissis avec la lame : à moins de GUARD_REACH × la longueur de l'axe de la garde.
+GUARD_REACH, GUARD_SLICES = 0.05, 8
 # Bouclier (convention des prompts : face vers l'avant -Y, pointe en bas -Z) sanglé sur l'avant-bras :
 # pointe vers la main, face tournée vers le haut en T-pose (donc vers l'extérieur bras baissé) inclinée
 # de SHIELD_TILT_DEG vers l'avant ; centre à SHIELD_ALONG du coude au poignet, décollé de l'avant-bras
@@ -845,6 +855,56 @@ def _fist_grip(armature, slot: str, action) -> tuple | None:
         bpy.context.scene.frame_set(saved[3])
 
 
+def _thicken_section(points, axis: int, target: float, slices: int) -> np.ndarray:
+    """Épaissit à `target` la section d'une tige allongée selon `axis` : chaque axe de section est écarté
+    de son milieu, tranche par tranche (interpolé), là où il est sous la cible, sans jamais la dépasser."""
+    points = points.copy()
+    t = points[:, axis] - points[:, axis].min()
+    index = np.minimum((t / t.max() * slices).astype(int), slices - 1)
+    used = [i for i in range(slices) if (index == i).sum() >= 3]
+    centres = (np.array(used) + 0.5) * t.max() / slices
+    for a in (i for i in range(3) if i != axis):
+        lo = np.array([points[index == i, a].min() for i in used])
+        hi = np.array([points[index == i, a].max() for i in used])
+        factor = np.interp(t, centres, np.maximum(target / np.maximum(hi - lo, 1e-9), 1.0))
+        middle = np.interp(t, centres, (lo + hi) / 2)
+        offset = points[:, a] - middle
+        limit = np.maximum(np.abs(offset), target / 2)
+        points[:, a] = middle + np.clip(offset * factor, -limit, limit)
+    return points
+
+
+def _thicken_blade(piece, min_ratio: float, target_ratio: float) -> bool:
+    """Épaissit la section d'une épée à lame trop fine (voir BLADE_MIN), puis celle des deux bras de sa
+    garde ; `min_ratio` et `target_ratio` : épaisseurs en fraction de la longueur de la pièce, qui ne
+    change pas. Renvoie True si l'épée a changé."""
+    points = np.array(_world_vertices(piece))
+    axis, _ = _blade_axis([Vector(p) for p in points])
+    others = [i for i in range(3) if i != axis]
+    t = points[:, axis] - points[:, axis].min()
+    length = t.max()
+    index = np.minimum((t / length * BLADE_SLICES).astype(int), BLADE_SLICES - 1)
+    sections = [np.ptp(points[index == i][:, others], axis=0).min()
+                for i in range(BLADE_SLICES) if (index == i).sum() >= 3]
+    if np.median(sections) >= min_ratio * length:
+        return False
+    target = target_ratio * length
+    points = _thicken_section(points, axis, target, BLADE_SLICES)
+    # Bras de la garde : de part et d'autre de la lame, autour du bout de garde le plus écarté.
+    wide = max(others, key=lambda i: np.ptp(points[:, i]))
+    out = points[:, wide] - (points[:, wide].min() + points[:, wide].max()) / 2
+    at = np.median(t[np.abs(out) > 0.8 * np.abs(out).max()])
+    for side in (1, -1):
+        arm = (np.abs(t - at) < GUARD_REACH * length) & (side * out > target / 2)
+        if arm.sum() >= 3:
+            points[arm] = _thicken_section(points[arm], wide, target, GUARD_SLICES)
+    inverse = piece.matrix_world.inverted()
+    for v, p in zip(piece.data.vertices, points):
+        v.co = inverse @ Vector(p)
+    piece.data.update()
+    return True
+
+
 def _is_hafted(glb: Path) -> bool:
     return glb.stem.lower().startswith(HAFTED_PREFIXES)
 
@@ -1188,6 +1248,10 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
             _set_shield_share(piece, SHIELD_HOLDS[shield_hold]["*"].forearm_share)
         elif slot in HELD_SIZE:
             bone = _hand_bone(armature, slot)
+            if slot in GRIP_FROM_POMMEL and not _is_hafted(glb):
+                size = HELD_SIZE[slot] * (fit.scale if fit else 1.0)
+                if _thicken_blade(piece, BLADE_MIN / size, BLADE_TARGET / size):
+                    print(f"{glb.stem} : lame plus fine qu'un pixel, section épaissie")
             grip = _fist_grip(armature, slot, grip_action) if slot in GRIP_FROM_POMMEL else None
             if grip is not None:
                 hand_rest = armature.matrix_world @ armature.data.bones[bone].matrix_local

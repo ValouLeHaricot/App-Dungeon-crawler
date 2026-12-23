@@ -342,3 +342,24 @@ def test_render_only_requested_directions(tmp_path):
         bend = json.loads((out / f"{layer}.json").read_text())["anims"]["bend"]
         assert bend["dirs"] == [5]
         assert [len(r) > 0 for r in bend["rects"]] == [k == 5 for k in range(8)]
+
+
+def test_only_rerenders_one_layer_like_a_full_run_and_refuses_another_framing(tmp_path, capsys):
+    """`--only` : même cadrage qu'un rendu complet (toutes les pièces sont chargées), seul le calque
+    demandé est réécrit, identique ; si la cellule commune change, refus sans rien écrire."""
+    from factory.__main__ import main
+    reset_scene()
+    body, helmet = str(make_test_character()), str(make_test_helmet())
+    out = tmp_path / "atlas"
+    args = ["--body", body, "--items", helmet, "--anims", "bend", "--hero-px", "24", "--dirs", "5", "--out", str(out)]
+    assert main(args) == 0
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    (out / "casque_test.png").write_bytes(b"")
+    reset_scene()
+    assert main([*args, "--only", "casque_test"]) == 0
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+    reset_scene()
+    assert main([*args, "--only", "casque_test", "--fit", "casque_test=4"]) == 1
+    assert "rendu complet nécessaire" in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+    assert main([*args, "--only", "inconnu"]) == 1
