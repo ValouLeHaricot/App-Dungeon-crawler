@@ -8,8 +8,10 @@ import { moveWithCollision, directionIndex } from './iso.js';
 export const SIGHT = 3;           // cases : il voit le chevalier à cette distance au plus
 export const LOSE = 4.5;          // cases : pendant la poursuite, il le perd de vue au-delà
 export const CONTACT = 0.6;       // cases : rencontre
-const PATROL_SPEED = 0.5;         // cases par seconde (chevalier : ≈ 1,17)
-const CHASE_SPEED = 0.95;
+const PATROL_SPEED = 0.5;         // cases par seconde (chevalier : 1,5)
+const CHASE_SPEED = 1.2;          // (ruling N29)
+/** Cadence de la marche en poursuite : la planche est réglée pour 0,95 case par seconde. */
+export const CHASE_PACE = CHASE_SPEED / 0.95;
 const RADIUS = 0.25;              // cases (collision avec le décor)
 const ARRIVED = 0.05;
 

@@ -117,8 +117,10 @@ export function stickDirection(x, y) {
 // Déplacement libre (coordonnées de grille continues) avec collision simple : le héros est un disque
 // de rayon `radius` (cases) ; `blocked(gx, gy)` dit si la case est infranchissable : `true` pour la case
 // entière (dehors, murs), un nombre h ∈ ]0, ½] pour un objet dont l'empreinte au sol est le carré de
-// demi-côté h centré sur la case (R36 : la collision suit la taille visible de l'objet). Les axes sont essayés l'un après l'autre : contre un mur, le héros glisse le long au lieu
-// de s'arrêter. Renvoie la nouvelle position.
+// demi-côté h centré sur la case (R36 : la collision suit la taille visible de l'objet). Les axes sont essayés l'un
+// après l'autre : contre un mur, le héros glisse le long au lieu de s'arrêter. Un grand pas (image lente) est fait en
+// plusieurs : arrêté au ras de l'obstacle, quelle que soit la cadence. Renvoie la nouvelle position.
+const MAX_STEP = 0.05;            // cases
 export function moveWithCollision(pos, delta, blocked, radius = 0.25) {
   const hits = (gx, gy) => {
     for (let x = Math.floor(gx - radius + 0.5); x <= Math.floor(gx + radius + 0.5); x++) {
@@ -134,8 +136,11 @@ export function moveWithCollision(pos, delta, blocked, radius = 0.25) {
     return false;
   };
   let { gx, gy } = pos;
-  if (!hits(gx + delta.gx, gy)) gx += delta.gx;
-  if (!hits(gx, gy + delta.gy)) gy += delta.gy;
+  const n = Math.max(1, Math.ceil(Math.hypot(delta.gx, delta.gy) / MAX_STEP - 1e-9)), dx = delta.gx / n, dy = delta.gy / n;
+  for (let i = 0; i < n; i++) {
+    if (!hits(gx + dx, gy)) gx += dx;
+    if (!hits(gx, gy + dy)) gy += dy;
+  }
   return { gx, gy };
 }
 

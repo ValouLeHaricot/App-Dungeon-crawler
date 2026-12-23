@@ -39,6 +39,13 @@ test('il marche dans sa direction de sprite (8 directions) et se tient immobile 
   assert.equal(m.dir, 1);   // +gy : vers le bas à gauche de l'écran
 });
 
+test('vitesses : ronde 0,5 case par seconde, poursuite 1,2 (moins que le chevalier, 1,5)', () => {
+  const run = (m, hero) => { const a = m; for (let i = 0; i < 20; i++) m = stepMonster(m, hero, 0.05, () => false); return Math.hypot(m.gx - a.gx, m.gy - a.gy); };
+  const m = { ...newMonster([{ gx: 0, gy: 0 }, { gx: 9, gy: 0 }]) };
+  assert.ok(Math.abs(run(m, { gx: 0, gy: 9 }) - 0.5) < 1e-6);
+  assert.ok(Math.abs(run(m, { gx: 2.9, gy: 0 }) - 1.2) < 1e-6);
+});
+
 test('s’il le voit, il vient vers lui ; au contact, la rencontre est signalée', () => {
   let m = { ...newMonster(PATROL), gx: 5, gy: 5 };
   const hero = { gx: 2.5, gy: 5 };

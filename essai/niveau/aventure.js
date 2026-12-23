@@ -17,7 +17,7 @@ const RETRY_MS = 4000;            // planche de monstre pas chargée : nouvel es
 const COVER_MS = 3000;            // écran couvert : attente des planches, au plus (ms)
 const NOTICE_MS = 5000;           // « Le combat n'a pas pu s'ouvrir » : ms après le retour à l'étage
 const TOUCH = 0.06;               // cases : le chevalier touche l'escalier à cette distance de son bord au plus
-const REACH = 0.15;               // cases : et ouvre un coffre vers lequel il marche, à celle-ci (plus qu'un pas de l'image la plus lente)
+const REACH = 0.15;               // cases : et ouvre un coffre vers lequel il marche, à celle-ci
 
 const tile = v => Math.floor(v + 0.5);
 

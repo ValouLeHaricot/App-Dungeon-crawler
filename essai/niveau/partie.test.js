@@ -209,18 +209,18 @@ test('Review Focus 3 — marche de l\'entrée à la salle du roi : < 120 Mo, rie
   assert.ok(big > 0 && peak < GPU_BUDGET, `${(peak / 2 ** 20).toFixed(1)} Mo`);
 });
 
-test('nearbyTypes : à 8 cases au plus, le plus proche d\'abord ; une planche chargée reste jusqu\'à 11 cases ; un poursuivant toujours', () => {
+test('nearbyTypes : à 10 cases au plus, le plus proche d\'abord ; une planche chargée reste jusqu\'à 13 cases ; un poursuivant toujours', () => {
   const g = newGame(3);
   g.monsters = g.monsters.slice(0, 2);
   const at = (m, gx, gy, more = {}) => { m.ai = { ...m.ai, gx, gy, ...more }; };
   const hero = { ...g.floor.start }, [a, b] = g.monsters;
   Object.assign(a, { id: 'ghoul' }); Object.assign(b, { id: 'skeleton' });
-  at(a, hero.gx + 7.9, hero.gy); at(b, hero.gx, hero.gy + 5);
+  at(a, hero.gx + 9.9, hero.gy); at(b, hero.gx, hero.gy + 5);
   assert.deepEqual(nearbyTypes(g, hero, []), ['skeleton', 'ghoul']);
-  at(a, hero.gx + 9, hero.gy);
+  at(a, hero.gx + 11, hero.gy);
   assert.deepEqual(nearbyTypes(g, hero, []), ['skeleton']);
   assert.deepEqual(nearbyTypes(g, hero, ['ghoul']), ['skeleton', 'ghoul']);
-  at(a, hero.gx + 12, hero.gy);
+  at(a, hero.gx + 14, hero.gy);
   assert.deepEqual(nearbyTypes(g, hero, ['ghoul']), ['skeleton']);
   b.alive = false;
   assert.deepEqual(nearbyTypes(g, hero, ['skeleton']), []);

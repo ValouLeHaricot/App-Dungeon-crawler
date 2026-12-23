@@ -129,6 +129,17 @@ test('collision R36 : un objet bloque son empreinte au sol, pas toute sa case', 
   assert.ok(p.gx > 2.5 && p.gx <= 2.55 + 1e-9, `${p.gx}`);
 });
 
+test('images lentes : à 1,5 case par seconde et 10 images par seconde, arrêté au ras du mur et de l’objet, jamais au travers', () => {
+  for (const [what, edge] of [[0.178, 2.622], [true, 2.3]]) {
+    const props = gx => (gx === 3 ? what : false);
+    for (const fps of [10, 20, 60]) {
+      let p = { gx: 0.013, gy: 2 };
+      for (let i = 0; i < 6 * fps; i++) p = moveWithCollision(p, { gx: 1.5 / fps, gy: 0 }, props, 0.2);
+      assert.ok(p.gx <= edge + 1e-9 && p.gx > edge - 0.051, `${what}, ${fps} images/s : ${p.gx}`);
+    }
+  }
+});
+
 test('caméra : suit la cible en douceur, position au pixel entier', () => {
   let cam = { x: 0, y: 0 };
   cam = followCamera(cam, { x: 100, y: -50 }, 1 / 60);

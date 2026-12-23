@@ -2,7 +2,7 @@
 // par monstre. Un monstre dont la planche n'est pas en place dort : ni dessiné, ni animé, ni dangereux.
 import { HeroLayers } from '../hero.js';
 import { gridToScreen, topLeftFor } from '../iso.js';
-import { AtlasPool } from '../monstre.js';
+import { AtlasPool, CHASE_PACE } from '../monstre.js';
 import { textureBytes } from '../memoire.js';
 import { loadJSON } from '../chargement.js';
 import { loadBitmap, sheetTexture, Sprite } from '../rendu.js';
@@ -77,7 +77,7 @@ export class Creatures {
     if (!view) return null;
     const { layers, sprite } = view, { ai } = foe;
     layers.play(ai.anim, ai.dir);
-    if (dt !== Infinity) layers.update(dt);
+    if (dt !== Infinity) layers.update(ai.mode === 'chase' && ai.anim === 'walk' ? dt * CHASE_PACE : dt);
     const step = dt / FADE;
     view.shown = Math.max(0, Math.min(1, view.shown + (visible ? step : -step)));
     sprite.opacity = view.shown;

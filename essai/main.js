@@ -38,8 +38,11 @@ const HERO_ON_SCREEN = { x: 0.5, y: 0.42 };
 // Joystick (pixels CSS) : zone morte, rayon de vitesse max ; vitesse max en cases par seconde ; zone
 // où le pouce peut se poser (fraction basse de l'écran).
 const STICK = { dead: 10, max: 60, zone: 0.6 };
-// Mêmes vitesse et rayon à l'écran qu'avec la case de 144 (1,3 et 0,22 case), quelle que soit la case.
-const SPEED = 1.3 * 144 / TILE.w;                   // ≈ 1,17 case/s (case 160)
+const SPEED = 1.5;                                  // cases par seconde (ruling N29)
+// Vitesse à laquelle les pieds ne glissent pas quand la marche se joue à sa cadence d'origine (≈ 1,17 case/s) :
+// la cadence suit la vitesse.
+const WALK_PACE = SPEED / (1.3 * 144 / TILE.w);
+// Même rayon à l'écran qu'avec la case de 144, quelle que soit la case.
 const HERO_RADIUS = 0.22 * 144 / TILE.w;            // ≈ 0,2 case
 // Silhouette d'un acteur autour de ses pieds (pixels de jeu : demi-largeur, hauteur) : le décor qui la
 // recouvre devient translucide (R35).
@@ -337,7 +340,7 @@ async function main() {
     }
     cam = followCamera(cam, camTarget(), arriving ? 1e3 : dt);
     hero.play(player.action, player.dir);
-    hero.update(dt);
+    hero.update(player.action === 'walk' ? dt * WALK_PACE : dt);
     adventure.step(dt);
 
     // Scintillement des torches, à 12 pas par seconde comme les animations.

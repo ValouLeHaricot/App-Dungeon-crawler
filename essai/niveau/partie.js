@@ -117,8 +117,8 @@ export function settle(game, hero, blocked) {
 
 // --- planches d'exploration en mémoire --------------------------------------------------------------
 
-const LOAD_RANGE = 8;             // cases : la planche d'un monstre est chargée à cette distance au plus…
-const KEEP_RANGE = 11;            // … et gardée jusqu'à celle-ci (pas d'aller-retour sur la limite)
+const LOAD_RANGE = 10;            // cases : la planche d'un monstre est chargée à cette distance au plus (≈ 7 s de marche)…
+const KEEP_RANGE = 13;            // … et gardée jusqu'à celle-ci (pas d'aller-retour sur la limite)
 
 const tile = v => Math.floor(v + 0.5);
 const maps = new WeakMap();       // étage → plan des lieux
@@ -147,7 +147,7 @@ function placesOf(floor) {
 
 /**
  * Espèces dont la planche doit être en place quand le chevalier est en `hero`, la plus proche d'abord :
- * monstres à 8 cases au plus, ou dans le même lieu (salle, couloir) ou un lieu qui le touche ; le gardien
+ * monstres à 10 cases au plus, ou dans le même lieu (salle, couloir) ou un lieu qui le touche ; le gardien
  * (gros), dès que le chevalier est dans sa salle, une salle voisine ou un couloir qui y mène, ou s'il est sorti
  * et tout près. `loaded` : espèces déjà chargées, gardées un peu plus loin.
  */
