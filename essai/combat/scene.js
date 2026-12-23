@@ -8,8 +8,9 @@ import * as THREE from 'three';
 import { HeroLayers } from '../hero.js';
 import { GAME, gridToScreen, topLeftFor, drawOrder } from '../iso.js';
 import {
-  Sprite, loadJSON, loadTexture, placeDecor, makeLightUniforms, makePost, torchFlicker, lightFlames, MAX_LIGHTS,
+  Sprite, loadTexture, placeDecor, makeLightUniforms, makePost, torchFlicker, lightFlames, MAX_LIGHTS,
 } from '../rendu.js';
+import { loadJSON } from '../chargement.js';
 import { textureBytes, MAX_TEXTURE_SIDE } from '../memoire.js';
 import { Camera, shotTarget } from './camera.js';
 import { Effects, C } from './effets.js';

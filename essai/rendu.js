@@ -4,8 +4,8 @@
 // plus une teinte par sprite (`tint`, coup reçu) et un éclair d'écran (`flash`, La Crypte).
 import * as THREE from 'three';
 import { TILE, topLeftFor, placePoint, decorPlace } from './iso.js';
+import { loadBlob } from './chargement.js';
 
-export const ASSETS = new URL('../assets/', import.meta.url); // chemins relatifs : la page reste publiable telle quelle
 export const DK = TILE.w / 36;                      // pixels de jeu par pixel « gros » du décor
 // Rayon (pixels de jeu) autour d'une flamme déclarée dans lequel les pixels couleur de flamme sont
 // émissifs (ni assombris ni éclairés) ; ailleurs, la même couleur est éclairée normalement.
@@ -110,16 +110,20 @@ void main() {
 
 
 // --- chargement ------------------------------------------------------------------------------
-const loader = new THREE.TextureLoader();
-
-export async function loadJSON(path) {
-  const res = await fetch(new URL(path, ASSETS));
-  if (!res.ok) throw new Error(`${path} introuvable (${res.status})`);
-  return res.json();
-}
-
+/** Texture d'une image (décodée hors du fil de la page). */
 export async function loadTexture(path, flipY = true) {
-  const t = await loader.loadAsync(new URL(path, ASSETS).href).catch(() => { throw new Error(`${path} introuvable`); });
+  const url = URL.createObjectURL(await loadBlob(path)), image = new Image();
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error(`${path} illisible`));
+      image.src = url;
+    });
+    await image.decode().catch(() => {});       // d'avance seulement : l'image s'affiche de toute façon
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  const t = new THREE.Texture(image);
   t.flipY = flipY;
   t.magFilter = t.minFilter = THREE.NearestFilter;
   t.generateMipmaps = false;
@@ -127,18 +131,11 @@ export async function loadTexture(path, flipY = true) {
   return t;
 }
 
-/** Image décodée hors du fil de la page (rien sur le GPU), pour `sheetTexture` ; échoue après `limitMs`. */
-export async function loadBitmap(path, limitMs) {
-  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), limitMs);
-  try {
-    const res = await fetch(new URL(path, ASSETS), { signal: abort.signal });
-    if (!res.ok) throw new Error(`${path} introuvable (${res.status})`);
-    return await createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-  } catch (err) {
-    throw abort.signal.aborted ? new Error(`${path} : pas de réponse`) : err;
-  } finally {
-    clearTimeout(timer);
-  }
+/** Image décodée hors du fil de la page (rien sur le GPU), pour `sheetTexture`. */
+export async function loadBitmap(path) {
+  const blob = await loadBlob(path);
+  return createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+    .catch(() => { throw new Error(`${path} illisible`); });
 }
 
 const STRIP_BYTES = 3 * 2 ** 20;                    // ≈ ce qui s'envoie au GPU sans faire sauter une image

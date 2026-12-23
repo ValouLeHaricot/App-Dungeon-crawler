@@ -11,8 +11,9 @@ import {
 } from './iso.js';
 import { HeroLayers } from './hero.js';
 import {
-  DK, loadJSON, loadTexture, Sprite, makeLightUniforms, makePost, torchFlicker,
+  DK, loadTexture, Sprite, makeLightUniforms, makePost, torchFlicker,
 } from './rendu.js';
+import { loadJSON, prefetch } from './chargement.js';
 import { FLOOR_DECOR_NAMES, MAX_TORCHES } from './niveau/rendu-etage.js';
 import { Adventure } from './niveau/aventure.js';
 import { loadCreatureSheets } from './niveau/creatures.js';

@@ -4,11 +4,11 @@ import { HeroLayers } from '../hero.js';
 import { gridToScreen, topLeftFor } from '../iso.js';
 import { AtlasPool } from '../monstre.js';
 import { textureBytes } from '../memoire.js';
-import { loadJSON, loadBitmap, sheetTexture, Sprite } from '../rendu.js';
+import { loadJSON } from '../chargement.js';
+import { loadBitmap, sheetTexture, Sprite } from '../rendu.js';
 
 const FADE = 0.25;                // s : un monstre sort du brouillard ou y rentre
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels émissifs autour de chaque point (comme en combat)
-const LOAD_LIMIT_MS = 30000;      // ms : sans planche au bout de ce temps, échec (et nouvel essai)
 const SAME_KIND = 6;              // monstres d'une espèce sur un étage, au plus (une cible de composition chacun)
 const NO_GLOW = [];
 
@@ -29,7 +29,7 @@ export class Creatures {
   constructor({ renderer, scene, lightUniforms, sheets, onFail, onArrive }) {
     Object.assign(this, { renderer, scene, lightUniforms, sheets });
     this.pool = new AtlasPool({
-      load: id => loadBitmap(`${folder(id)}corps.png`, LOAD_LIMIT_MS),
+      load: id => loadBitmap(`${folder(id)}corps.png`),
       turn: () => new Promise(resolve => requestAnimationFrame(resolve)),
       attach: (id, bitmap) => ({ ...sheetTexture(renderer, bitmap), views: new Map() }),
       dispose: atlas => {
