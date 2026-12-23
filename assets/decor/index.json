@@ -201,5 +201,50 @@
       83,
       5
     ]
+  },
+  "escalier": {
+    "anchor_x": 80,
+    "anchor_y": 98,
+    "place": [
+      0,
+      58
+    ],
+    "width": 160,
+    "height": 98,
+    "provisoire": true
+  },
+  "mur_arriere_nu": {
+    "anchor_x": 82,
+    "anchor_y": 284,
+    "place": [
+      82,
+      4
+    ],
+    "width": 113,
+    "height": 284,
+    "provisoire": true
+  },
+  "arche_ouverte": {
+    "anchor_x": 82,
+    "anchor_y": 284,
+    "place": [
+      82,
+      4
+    ],
+    "width": 113,
+    "height": 284,
+    "provisoire": true
+  },
+  "coffre_ouvert": {
+    "anchor_x": 54,
+    "anchor_y": 94,
+    "place": [
+      0,
+      24
+    ],
+    "footprint": 0.263,
+    "width": 84,
+    "height": 94,
+    "provisoire": true
   }
 }

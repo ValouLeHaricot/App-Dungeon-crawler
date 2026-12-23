@@ -44,6 +44,8 @@ uniform vec3 ambient;
 uniform vec4 lights[${MAX_LIGHTS}];      // x, y, rayon, intensité
 uniform vec3 lightColors[${MAX_LIGHTS}];
 uniform float opacity;                   // < 1 : décor devant le héros (R35)
+uniform float shade;                     // brouillard : 1 = en vue, moins = assombri, flammes comprises
+uniform float cut;                       // colonnes de l'image dessinées (px, pièce non mirrorée)
 uniform vec4 tint;                       // couleur, part (coup reçu : le sprite vire au rouge ou au blanc)
 varying vec2 vUv;
 varying vec2 vPos;
@@ -51,14 +53,14 @@ out vec4 fragColor;
 ${BAYER}
 void main() {
   vec4 c = texture(map, vec2(flip > 0.5 ? 1.0 - vUv.x : vUv.x, vUv.y));
-  if (c.a < 0.5) discard;
+  if (c.a < 0.5 || (flip > 0.5 ? 1.0 - vUv.x : vUv.x) * texSize.x > cut) discard;
   // Flamme cuite (orange/jaune très clairs, près d'une flamme déclarée) : elle éclaire, rien ne
   // l'assombrit. Ailleurs, les mêmes couleurs (reflets d'armure, crème, pierre éclairée) sont
   // éclairées normalement.
   if (c.r > 0.9 && c.g > 0.55) {
     vec2 t = vec2(flip > 0.5 ? 1.0 - vUv.x : vUv.x, 1.0 - vUv.y) * texSize;
     for (int i = 0; i < ${MAX_SPOTS}; i++) {
-      if (spots[i].z > 0.0 && length(t - spots[i].xy) <= spots[i].z) { fragColor = vec4(mix(c.rgb, tint.rgb, tint.a), opacity); return; }
+      if (spots[i].z > 0.0 && length(t - spots[i].xy) <= spots[i].z) { fragColor = vec4(mix(c.rgb, tint.rgb, tint.a) * shade, opacity); return; }
     }
   }
   vec3 light = ambient;
@@ -68,7 +70,7 @@ void main() {
     light += lightColors[i] * lights[i].w * f * f;
   }
   light = floor(light * 9.0 + 0.5) / 9.0;   // paliers nets, sans dégradé
-  fragColor = vec4(mix(min(c.rgb * light, vec3(1.0)), tint.rgb, tint.a), opacity);
+  fragColor = vec4(mix(min(c.rgb * light, vec3(1.0)), tint.rgb, tint.a) * shade, opacity);
 }`;
 
 export const POST_VERTEX = /* glsl */`
@@ -135,7 +137,7 @@ export function makeSpriteMaterial(texture, w, h, lightUniforms, flip = false, f
     // Tous transparents : une seule liste triée par renderOrder (ordre du peintre), translucides compris.
     depthTest: false, depthWrite: false, transparent: true,
     uniforms: {
-      map: { value: texture }, flip: { value: flip ? 1 : 0 }, opacity: { value: 1 }, tint: { value: new THREE.Vector4(0, 0, 0, 0) },
+      map: { value: texture }, flip: { value: flip ? 1 : 0 }, opacity: { value: 1 }, shade: { value: 1 }, cut: { value: w }, tint: { value: new THREE.Vector4(0, 0, 0, 0) },
       texSize: { value: new THREE.Vector2(w, h) }, spots: { value: spots }, ...lightUniforms,
     },
   });
@@ -157,6 +159,9 @@ export class Sprite {
   }
   set opacity(v) { this.mesh.material.uniforms.opacity.value = v; }
   get opacity() { return this.mesh.material.uniforms.opacity.value; }
+  set shade(v) { this.mesh.material.uniforms.shade.value = v; }
+  get shade() { return this.mesh.material.uniforms.shade.value; }
+  set cut(v) { this.mesh.material.uniforms.cut.value = v; }
 }
 
 // Pose une pièce de décor sur la case de centre `center` (placement `place` et ancre de l'index du
@@ -212,13 +217,15 @@ export function torchFlicker(step, count) {
 }
 
 // Lumières des flammes (sol au pied du mur) et halo dans l'air ; `toScreen` : pixels du monde → pixels de
-// la fenêtre de jeu, `zoom` : pixels de jeu par pixel du monde.
+// la fenêtre de jeu, `zoom` : pixels de jeu par pixel du monde. Une flamme peut porter `level` (0 à 1 : elle
+// s'allume ou s'éteint) et `haze` (idem pour son halo ; par défaut `level`).
 export function lightFlames(flames, flicker, lightUniforms, glows, toScreen, zoom = 1) {
   const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
   flames.forEach((f, i) => {
-    lights[i].set(f.x, f.ground !== undefined ? f.ground - 6 * DK : f.y + 14 * DK, 92 * DK * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i]);
+    const level = f.level ?? 1;
+    lights[i].set(f.x, f.ground !== undefined ? f.ground - 6 * DK : f.y + 14 * DK, 92 * DK * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i] * level);
     colors[i].copy(TORCH);
     const s = toScreen(f.x, f.y);
-    glows[i].set(s.x, s.y, (16 + 3 * flicker[i]) * DK * zoom, 0.9 * flicker[i]);
+    glows[i].set(s.x, s.y, (16 + 3 * flicker[i]) * DK * zoom, 0.9 * flicker[i] * (f.haze ?? level));
   });
 }

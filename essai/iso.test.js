@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   TILE, gridToScreen, screenToGrid, directionIndex, gameViewport, drawOrder,
   topLeftFor, decorPlace, decorMount, placePoint, mountPoint, GAME, GAME_MIN,
-  litFlames, flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
+  flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
 
 test('aller-retour grille/écran', () => {
@@ -77,13 +77,6 @@ test('fenêtre fine minimale (R26) et case du sol et des objets 160 × 80 (R35) 
   assert.deepEqual(GAME_MIN, { w: 340, h: 740 });
   assert.deepEqual(TILE, { w: 160, h: 80 });
   assert.deepEqual(gridToScreen(1, 0), { x: 80, y: 40 });
-});
-
-test('flammes éclairantes bornées : une lumière reste au héros, zéro flamme permis', () => {
-  const f = n => Array.from({ length: n }, (_, i) => ({ x: i, y: 0 }));
-  assert.deepEqual(litFlames(f(0), 6), { kept: [], dropped: 0 });
-  assert.deepEqual(litFlames(f(2), 6).kept.length, 2);
-  assert.deepEqual(litFlames(f(9), 6), { kept: f(5), dropped: 4 });
 });
 
 test('flammes forcées par le fragment d\'URL (test)', () => {

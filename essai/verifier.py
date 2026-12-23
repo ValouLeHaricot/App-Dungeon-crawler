@@ -6,7 +6,7 @@ Sert la racine du dépôt (`python3 -m http.server`, file:// bloque les modules 
 Chrome (/usr/bin/google-chrome) (pixels fins au facteur 3, ruling R26) et vérifie : aucune erreur
 console, facteur entier, fenêtre de jeu qui remplit tout l'écran (R37 : 393 × 852 px de jeu, aucune bande
 hors de l'image de jeu, interface dans la zone sûre), murs ≈ 2,2 × le héros, raccords des murs posés par
-la page, décor translucide devant le héros et jamais un mur du fond (R35), rendu net (chaque pixel de jeu = un bloc uniforme),
+la page, décor translucide devant le héros, murs hauts compris (R35), rendu net (chaque pixel de jeu = un bloc uniforme),
 casque au-dessus du corps dans les 8 directions, flammes cuites visibles et émissives, boutons ≥ 44 px
 dans le tiers bas, joystick au pouce (R29 : un glisser simulé fait marcher le héros dans la direction du
 doigt, relâcher l'arrête, collision avec les murs), caméra qui suit le héros (R28), équipement, attaque.
@@ -14,11 +14,14 @@ Mémoire (R32) : la page tourne sur un appareil simulé à MAX_TEXTURE_SIZE = 40
 chaque envoi de texture au GPU est relevé : aucun côté au-delà de 4096, aucun redimensionnement par
 Three.js, tenue la plus lourde sous le budget, pièce retirée libérée, pièce choisie envoyée au GPU
 avant d'être affichée (pas d'envoi au premier affichage), l'animation continue pendant le changement.
+Étage généré (`#graine=1`) : marche au joystick de la salle de départ à un couloir ; brouillard (jamais
+vu : pas dessiné ; quitté : assombri), au plus 4 torches allumées, temps CPU par image et appels de dessin
+en marchant, escalier.
 Combat (tâche 6, `#combat=…`) : un combat goule en jeu automatique jusqu'à la victoire, captures des
 plans poussée, coup final et parade parfaite ; un groupe de 3 en plan large (marque de cible, boutons
 d'action ≥ 44 px dans le tiers bas, toucher un monstre le vise, bouton touché ≠ geste, pause quand la
 page passe en arrière-plan) ; rendu net au zoom entier ; mémoire du combat < 120 Mo, côtés ≤ 4096.
-Descente (tâche 7) : un monstre patrouille dans la salle ; le chevalier marche au joystick vers lui, il
+Descente (tâche 7) : un monstre patrouille dans l'étage ; le chevalier marche au joystick vers lui, il
 le voit et vient au contact ; transition (flash blanc, volet en damier, captures en cours de route,
 transitions ralenties par `#lent=N`) ; combat gagné en jeu automatique ; écran de victoire puis « Niveau ! »
 (3 cartes dans le bas de l'écran, une touchée) ; volet de sortie ; retour à la salle, le monstre suivant
@@ -41,6 +44,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -137,7 +141,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
         document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
         document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
     }});""")
-    page.goto(f"{base}/essai/index.html#sans-monstre")   # le monstre de la salle a sa propre vérification
+    page.goto(f"{base}/essai/index.html#sans-monstre&graine=1")   # le monstre de la salle a sa propre vérification
     page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
     page.wait_for_timeout(600)
 
@@ -199,10 +203,12 @@ def check_page(pw, base: str, args, failures: list) -> None:
     palette = json.loads((ROOT / "assets/palette.json").read_text())["colors"]
     flame_colors = {tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in palette}
     flame_colors = {c for c in flame_colors if c[0] > 230 and c[1] > 140}
-    # La salle dépasse l'écran : le héros est posé près du mur à torche de droite (case (3, 1)), la
-    # caméra le suit ; seules les flammes dans la fenêtre (au-dessus des commandes) comptent.
-    page.evaluate("Object.assign(window.__essai.player, {gx: 3, gy: 1})")
-    page.wait_for_timeout(1500)
+    # Le héros est posé au pied de la première torche accrochée dans une salle ; seules les flammes en vue
+    # et dans la fenêtre (au-dessus des commandes) comptent.
+    page.evaluate("""(() => { const f = __essai.floor, t = f.torches.find(t => t.side === 'right'
+        && f.rooms.some(r => t.gx >= r.x && t.gx < r.x + r.w && t.gy === r.y));
+        __essai.teleport(t.gx, t.gy + 1); })()""")
+    page.wait_for_timeout(600)
     shot("1b-torche")
     shown = [f for f in page.evaluate("window.__essai.flames")
              if 0 <= f["x"] < game_size["w"] and 0 <= f["y"] < game_size["h"] * 2 // 3]
@@ -212,7 +218,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
         check(px in flame_colors, f"flamme visible en ({f['x']}, {f['y']}) : {px}", failures)
     # Seules les pièces émissives échappent à la lumière : la crème de la palette (index 30)
     # est assombrie dans un coin non éclairé, sauf sur une torche.
-    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    page.evaluate("__essai.teleport(__essai.floor.start.gx, __essai.floor.start.gy)")
     page.wait_for_timeout(1500)
     cream = [249, 227, 164]
     dark = page.evaluate(f"window.__essai.probe({cream}, 2, 2, false)")
@@ -280,11 +286,15 @@ def check_page(pw, base: str, args, failures: list) -> None:
     check(not s4["stick"] and s4["action"] == "idle", "pouce dans les 40 % hauts : pas de joystick", failures)
     # Collision : longtemps vers le haut de l'écran (de dos, vers le coin du fond) → arrêté contre les
     # murs du fond, dans la salle (bord des cases −0,5, plus le rayon du héros).
-    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    page.evaluate("""(() => { const f = __essai.floor, wall = (x, y) => !f.floor[y * f.w + x];
+        const r = f.rooms.find(r => [0, 1, 2].every(i => !__essai.blocked(r.x + i, r.y + i) && !__essai.blocked(r.x + i, r.y)
+          && !__essai.blocked(r.x, r.y + i) && wall(r.x + i, r.y - 1) && wall(r.x - 1, r.y + i)));
+        window.__coin = [r.x, r.y]; __essai.teleport(r.x + 2, r.y + 2); })()""")
+    corner = page.evaluate("window.__coin")
     s5 = drag(0, -50, 6000, "4-contre-le-mur")
     stop = -0.5 + page.evaluate("window.__essai.heroRadius")
-    check(all(stop - 0.01 <= s5[a] <= stop + 0.08 for a in ("gx", "gy")),
-          f"collision : arrêté contre les murs du fond ({s5['gx']:.2f}, {s5['gy']:.2f})", failures)
+    check(all(stop - 0.01 <= s5[a] - o <= stop + 0.08 for a, o in zip(("gx", "gy"), corner)),
+          f"collision : arrêté contre les murs du fond ({s5['gx']:.2f}, {s5['gy']:.2f}, coin de la salle {corner})", failures)
     page.wait_for_timeout(1200)
     # Caméra : une fois posée, le héros revient à sa place à l'écran (x 50 %, y 42 %).
     scr = state()["screen"]
@@ -293,7 +303,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
     shot("5-camera")
 
     # Pouce qui tient le joystick + second doigt sur Attaque : l'attaque part, puis le héros repart.
-    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    page.evaluate("__essai.teleport(__essai.floor.start.gx, __essai.floor.start.gy)")
     page.wait_for_timeout(300)
     held = thumb_down(45, 0)
     page.wait_for_timeout(300)
@@ -313,6 +323,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
           f"pouce tenu + Attaque d'un second doigt : marche → attaque → marche ({walking}, {seen2}, {after['action']})", failures)
     page.wait_for_timeout(300)
 
+    check_fog(page, failures, shot, thumb_down, touch)
     check_walls(page, failures)
     check_see_through(page, args, failures, shot)
     check_memory(page, layers, failures)
@@ -349,10 +360,10 @@ def check_page(pw, base: str, args, failures: list) -> None:
 
     # R37 : aucune bande hors de l'image de jeu. Fond de test magenta : les bords de l'écran n'ont aucun
     # pixel noir (le noir n'est que l'obscurité du donjon, dessinée dans l'image de jeu).
-    page.goto(f"{base}/essai/index.html#fond=test")
+    page.goto(f"{base}/essai/index.html#fond=test&graine=1")
     page.reload()
     page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
-    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
+    page.evaluate("__essai.teleport(__essai.floor.start.gx, __essai.floor.start.gy)")
     page.wait_for_timeout(800)
     path = args.captures / "9-fond-test.png"
     page.screenshot(path=str(path))
@@ -364,10 +375,12 @@ def check_page(pw, base: str, args, failures: list) -> None:
 
     # Nombre de flammes venu des données : 0 ou plus que de lumières, la page doit continuer à s'animer.
     for n in (0, 9):
-        page.goto(f"{base}/essai/index.html#flammes={n}")
+        page.goto(f"{base}/essai/index.html#flammes={n}&graine=1")
         page.reload()          # un changement de fragment seul ne recharge pas la page
         page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
         check(page.evaluate("window.__essai.flameCount") == n, f"{n} flamme(s) forcée(s) dans la salle", failures)
+        lit = len(page.evaluate("window.__essai.torches"))
+        check(lit == min(n, 4), f"{n} flamme(s) : {lit} torche(s) allumée(s) (au plus 4)", failures)
         before = page.evaluate("window.__essai.frames")
         page.wait_for_timeout(700)
         after = page.evaluate("window.__essai.frames")
@@ -395,52 +408,138 @@ def check_walls(page, failures: list) -> None:
           f"murs {wall_h:.0f} px pour un héros de {hero_h} px : × {ratio:.2f} (≈ 2,2)", failures)
     placed = page.evaluate("window.__essai.placed")
     tile = page.evaluate("window.__essai.tile")
-    c00 = page.evaluate("window.__essai.tileCenter(0, 0)")
-    for side, flip in (("droit", False), ("gauche", True)):
-        row = [p for p in placed["back"] if p["flip"] == flip and p["name"] != "mur_arriere_coin"]
-        x0 = min(p["x"] for p in row) - 10
-        y0 = min(p["y"] for p in row) - 10
-        canvas = np.zeros((2000, 2000), dtype=bool)
-        for p in row:
-            with Image.open(ROOT / "assets/decor" / f"{p['name']}.png") as im:
-                a = np.array(im)[..., 3] > 0
-            if flip:
-                a = a[:, ::-1]
-            canvas[p["y"] - y0:p["y"] - y0 + a.shape[0], p["x"] - x0:p["x"] - x0 + a.shape[1]] |= a
-        # Arête du fond : du coin haut de la case (0, 0) vers la droite (ou la gauche) en pente 1 pour 2.
-        sign = -1 if flip else 1
-        xs = np.arange(tile["w"] // 4, 6 * tile["w"] // 2 - tile["w"] // 4)
-        cols = (c00["x"] + sign * xs - x0).astype(int)
-        edge = c00["y"] - tile["h"] / 2 + xs / 2 - y0
-        top = np.array([np.argmax(canvas[:, c]) for c in cols])
-        bottom = np.array([canvas.shape[0] - np.argmax(canvas[::-1, c]) for c in cols])
-        joins = [int(np.searchsorted(xs, j * tile["w"] // 2)) for j in range(1, 6)]
-        steps = [abs(int((top - edge)[i + 1] - (top - edge)[i - 2])) for i in joins]
-        gap = (bottom - edge)
-        check(max(steps) <= 3, f"mur du fond {side} : dessus continu aux raccords (sauts {steps} px ; "
-              f"le dessin du chaperon est irrégulier)", failures)
-        check(gap.min() >= -0.5 and gap.max() <= 8, f"mur du fond {side} : base sur l'arête de la case "
-              f"({gap.min():.1f}..{gap.max():.1f} px sous l'arête)", failures)
+    half_w, half_h = tile["w"] // 2, tile["h"] // 2
+    images = {}
+    for p in placed["back"]:
+        with Image.open(ROOT / "assets/decor" / f"{p['name']}.png") as im:
+            images.setdefault(p["name"], np.array(im)[..., 3] > 0)
+    for room in page.evaluate("window.__essai.floor.rooms"):
+        for side, flip in (("droit", False), ("gauche", True)):
+            along, across, length = ("gy", "gx", room["h"]) if flip else ("gx", "gy", room["w"])
+            first = {"gx": room["x"], "gy": room["y"]}
+            row = sorted((p for p in placed["back"] if p["flip"] == flip and p["kind"] in ("wall", "arch")
+                          and p[across] == first[across] and first[along] <= p[along] < first[along] + length),
+                         key=lambda p: p[along])
+            label = f"salle {room['kind']} ({room['x']}, {room['y']}), mur du fond {side}"
+            check([p[along] - first[along] for p in row] == list(range(length)), f"{label} : une pièce par case ({length})", failures)
+            x0, y0 = min(p["x"] for p in row) - 10, min(p["y"] for p in row) - 10
+            canvas = np.zeros((1200, 1200), dtype=bool)
+            for p in row:
+                a = images[p["name"]][:, ::-1] if flip else images[p["name"]]
+                canvas[p["y"] - y0:p["y"] - y0 + a.shape[0], p["x"] - x0:p["x"] - x0 + a.shape[1]] |= a
+            # Arête du fond : du coin haut de la première case vers la droite (ou la gauche) en pente 1 pour 2.
+            sign = -1 if flip else 1
+            corner_x = (room["x"] - room["y"]) * half_w
+            corner_y = (room["x"] + room["y"]) * half_h - half_h
+            xs = np.arange(tile["w"] // 4, length * half_w - tile["w"] // 4)
+            cols = (corner_x + sign * xs - x0 - (1 if flip else 0)).astype(int)
+            edge = corner_y + xs / 2 - y0
+            top = np.array([np.argmax(canvas[:, c]) for c in cols]) - edge
+            bottom = np.array([canvas.shape[0] - np.argmax(canvas[::-1, c]) for c in cols]) - edge
+            joins = [int(np.searchsorted(xs, j * half_w)) for j in range(1, length)]
+            steps = [abs(int(top[i + 1] - top[i - 2])) for i in joins]
+            check(max(steps) <= 3, f"{label} : dessus continu aux raccords (sauts {steps} px ; le dessin du chaperon "
+                  f"est irrégulier)", failures)
+            # La baie d'une arche est ouverte jusqu'au sol : sa base ne se mesure pas.
+            solid = np.array([row[int(x) // half_w]["kind"] == "wall" for x in xs])
+            gap = bottom[solid]
+            check(gap.min() >= -0.5 and gap.max() <= 8, f"{label} : base sur l'arête de la case "
+                  f"({gap.min():.1f}..{gap.max():.1f} px sous l'arête)", failures)
+
+
+def check_fog(page, failures: list, shot, thumb_down, touch) -> None:
+    """Étage 0, graine 1 : le chevalier marche de la salle de départ à un couloir ; brouillard, torches,
+    temps CPU et appels de dessin en route."""
+    e = "window.__essai"
+    page.goto(page.url)
+    page.reload()                       # brouillard neuf
+    page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
+    # Bout de couloir qui part du mur nord de la salle de départ, et la case de salle devant lui.
+    door = page.evaluate("""(() => { const f = __essai.floor, r = f.rooms.find(r => r.kind === 'start');
+        return f.corridors.flatMap(c => [c[0], c.at(-1)]).find(([x, y]) => y === r.y - 1 && x >= r.x && x < r.x + r.w); })()""")
+    page.evaluate(f"{e}.teleport({door[0]}, {door[1] + 3})")
+    page.wait_for_timeout(500)
+    shot("11-salle-de-depart")
+    snapshot = """(() => { const f = __essai.floor, r = f.rooms.find(r => r.kind === 'start'), p = __essai.player;
+        const shades = []; for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) shades.push(__essai.fog.shade(x, y));
+        const all = Object.values(__essai.placed).flat();
+        return { room: [...new Set(shades)], here: __essai.fog.shade(Math.round(p.gx), Math.round(p.gy)), pos: [p.gx, p.gy],
+          seen: __essai.fog.seen.size, cells: f.floor.reduce((a, b) => a + b, 0), torches: __essai.torches,
+          leaks: all.filter(q => q.drawn && __essai.fog.shade(q.gx, q.gy) === 0).length,
+          dark: __essai.torches.filter(t => t.level > 0 && __essai.fog.shade(t.gx, t.gy) === 0).length,
+          drawn: all.filter(q => q.drawn).length, pieces: all.length }; })()"""
+    before = page.evaluate(snapshot)
+    check(before["room"] == [1] and before["seen"] < before["cells"] / 4 and before["leaks"] == 0 and before["dark"] == 0,
+          f"brouillard au départ : salle éclairée, {before['seen']}/{before['cells']} cases vues, rien de dessiné ni "
+          f"d'allumé ailleurs ({before['leaks']}, {before['dark']})", failures)
+    page.evaluate(f"Object.assign({e}.cost, {{ frames: 0, total: 0, max: 0 }})")
+    page.evaluate("""window.__marche = { draws: 0, torches: 0, on: true };
+        (function c() { if (!__marche.on) return; __marche.draws = Math.max(__marche.draws, __essai.cost.draws);
+          __marche.torches = Math.max(__marche.torches, __essai.torches.length); requestAnimationFrame(c); })()""")
+    thumb_down(54, -27)                 # vers le nord de la grille : en haut à droite de l'écran
+    page.wait_for_function(f"{e}.player.gy < {door[1]} - 0.2", timeout=20000)
+    touch("touchEnd", [])
+    page.wait_for_timeout(700)
+    walk = page.evaluate("({ ...window.__marche, ...window.__essai.cost, now: window.__essai.cost.draws })")
+    page.evaluate("window.__marche.on = false")
+    after = page.evaluate(snapshot)
+    shot("12-couloir-brouillard-derriere")
+    check(after["here"] == 1 and set(after["room"]) <= {0.45, 1} and 0.45 in after["room"] and after["seen"] > before["seen"]
+          and after["leaks"] == 0 and after["dark"] == 0,
+          f"dans le couloir en {[round(v, 2) for v in after['pos']]} : couloir éclairé, salle quittée assombrie "
+          f"({after['room']}), {after['seen']} cases vues, rien de dessiné ailleurs", failures)
+    check(0 < walk["torches"] <= 4, f"en marchant : {walk['torches']} torche(s) allumée(s) au plus (≤ 4)", failures)
+    mean = walk["total"] / walk["frames"]
+    check(walk["draws"] <= 200 and mean < 8, f"en marchant : {mean:.2f} ms de CPU par image en moyenne ({walk['max']:.1f} au plus, "
+          f"{walk['frames']} images), {walk['draws']} appels de dessin au plus ({after['pieces']} pièces dans l'étage)", failures)
+    # Escalier : le chevalier devant lui, sans pouvoir y entrer tant qu'il est fermé.
+    page.evaluate("""(() => { const f = __essai.floor, s = f.stairs, back = !f.floor[(s.gy - 1) * f.w + s.gx];
+        __essai.teleport(...(back ? [s.gx - 1, s.gy + 1] : [s.gx + 1, s.gy - 1])); })()""")
+    page.wait_for_timeout(500)
+    shot("13-escalier")
+    check(page.evaluate("__essai.blocked(__essai.floor.stairs.gx, __essai.floor.stairs.gy) === true"), "escalier fermé : infranchissable", failures)
 
 
 def check_see_through(page, args, failures: list, shot) -> None:
     """R35 : un décor qui passe devant le héros devient translucide (mur avant en ruine, pilier) ; aucun
     mur du fond ne le cache, même collé contre."""
-    cases = [((1, 5.25), "front", "derrière le mur avant en ruine"), ((4, 2.62), "inside", "derrière le pilier")]
-    for (gx, gy), group, label in cases:
-        page.evaluate(f"Object.assign(window.__essai.player, {{gx: {gx}, gy: {gy}}})")
-        page.wait_for_timeout(1300)
+    ruin = page.evaluate("""(() => { const f = __essai.floor, free = (x, y) => !__essai.blocked(x, y);
+        const low = __essai.placed.front.find(p => !p.flip && free(p.gx, p.gy) && f.rooms.some(r => p.gx >= r.x && p.gx < r.x + r.w && p.gy === r.y + r.h - 1));
+        return low && [low.gx, low.gy + 0.25]; })()""")
+    # Case cachée par le mur haut d'un couloir qui part vers l'avant.
+    hidden = page.evaluate("""(() => { const w = __essai.placed.back.find(p => p.kind === 'wall' && p.flip
+        && !__essai.blocked(p.gx - 1, p.gy - 1) && !__essai.blocked(p.gx, p.gy - 1)); return w && [w.gx - 1, w.gy - 1, w.gx, w.gy]; })()""")
+    cases = [(ruin, "front", "derrière un mur avant en ruine"), (hidden and hidden[:2], "back", "derrière le mur haut d'un couloir"),
+             (None, "inside", "derrière un pilier")]
+    for pos, group, label in cases:
+        if group == "inside":           # la graine 1 n'a pas de pilier
+            page.goto(page.url.replace("graine=1", "graine=3"))
+            page.reload()
+            page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
+            pos = page.evaluate("""(() => { const p = __essai.floor.props.find(p => p.name === 'pilier' && !__essai.blocked(p.gx, p.gy - 1));
+                return p && [p.gx, p.gy - 0.42]; })()""")
+        if hidden and group == "back":  # le couloir a été vu avant (sinon son mur n'est pas dessiné)
+            page.evaluate(f"window.__essai.teleport({hidden[2]}, {hidden[3]})")
+            page.wait_for_timeout(200)
+        check(pos is not None, f"héros {label} : un tel endroit existe", failures)
+        if pos is None:
+            continue
+        page.evaluate(f"window.__essai.teleport({pos[0]}, {pos[1]})")
+        page.wait_for_timeout(700)
         occ = page.evaluate("window.__essai.occluders")
-        check(any(o["group"] == group and o["opacity"] < 1 for o in occ),
+        check(any(o["group"] == group and o["opacity"] <= 0.451 for o in occ),
               f"héros {label} : le décor devant lui est translucide ({occ})", failures)
-    shot("10-derriere-le-pilier")
-    for gx, gy in ((-0.29, -0.29), (2.5, -0.29), (-0.29, 3.5), (5.2, -0.29)):
-        page.evaluate(f"Object.assign(window.__essai.player, {{gx: {gx}, gy: {gy}}})")
-        page.wait_for_timeout(100)
-        occ = page.evaluate("window.__essai.occluders")
-        check(not any(o["group"] == "back" for o in occ), f"héros contre le fond en ({gx}, {gy}) : aucun mur du fond devant lui", failures)
-    page.evaluate("Object.assign(window.__essai.player, {gx: 2, gy: 2})")
-    page.wait_for_timeout(1300)
+        shot(f"10-{group}-translucide")
+    for room in page.evaluate("window.__essai.floor.rooms"):
+        x, y, w, h = (room[k] for k in "xywh")
+        for gx, gy in ((x - 0.29, y - 0.29), (x + w - 1.2, y - 0.29), (x - 0.29, y + h - 1.2)):
+            page.evaluate(f"window.__essai.teleport({gx}, {gy})")
+            page.wait_for_timeout(120)
+            occ = [o for o in page.evaluate("window.__essai.occluders") if o["group"] == "back"
+                   and x <= o["gx"] < x + w and y <= o["gy"] < y + h]
+            check(not occ, f"héros contre le fond en ({gx:.2f}, {gy:.2f}) : aucun mur de sa salle devant lui ({occ})", failures)
+    page.evaluate("__essai.teleport(__essai.floor.start.gx, __essai.floor.start.gy)")
+    page.wait_for_timeout(600)
 
 
 def check_memory(page, layers: list, failures: list) -> None:
@@ -841,15 +940,50 @@ def tap_el(page, touch, selector: str) -> None:
     tap_at(page, touch, *r)
 
 
+def stand_near_monster(page) -> None:
+    """Pose le chevalier dans la salle de la ronde du monstre, à une case libre
+    hors de sa vue (à plus de 3 cases de toute la ronde) d'où elle tient dans la largeur de l'écran."""
+    page.evaluate("""(() => { const e = window.__essai, f = e.floor, m = e.monster, inside = (r, p) => p.gx >= r.x - 0.5 && p.gx < r.x + r.w - 0.5
+          && p.gy >= r.y - 0.5 && p.gy < r.y + r.h - 0.5;
+        const { patrol } = f.monsters.find(o => { const [a, b] = o.patrol, l = Math.hypot(b.gx - a.gx, b.gy - a.gy);
+          return Math.abs((b.gx - a.gx) * (m.gy - a.gy) - (b.gy - a.gy) * (m.gx - a.gx)) / l < 0.05
+            && Math.hypot(m.gx - a.gx, m.gy - a.gy) + Math.hypot(m.gx - b.gx, m.gy - b.gy) < l + 0.1; });
+        const r = f.rooms.find(r => inside(r, m));
+        let best = null;
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+          if (e.blocked(x, y)) continue;
+          let d = Infinity, off = 0;       // off : écart à l'écran, en demi-cases
+          for (let i = 0; i <= 20; i++) {
+            const dx = patrol[0].gx + (patrol[1].gx - patrol[0].gx) * i / 20 - x, dy = patrol[0].gy + (patrol[1].gy - patrol[0].gy) * i / 20 - y;
+            d = Math.min(d, Math.hypot(dx, dy)); off = Math.max(off, Math.abs(dx - dy));
+          }
+          if (d > 3.1 && (!best || off < best.off)) best = { off, x, y };
+        }
+        e.teleport(best.x, best.y); })()""")
+    page.wait_for_timeout(500)
+
+
 def walk_into_monster(page, touch, failures: list, label: str) -> None:
-    """Pouce vers le bas (le chevalier descend en diagonale vers le monstre) jusqu'au contact."""
+    """Le chevalier, dans la salle du monstre, marche vers lui au joystick jusqu'au contact."""
+    hidden = page.evaluate("window.__essai.monster.shown")
+    here = page.evaluate("window.__essai.fog.shade(Math.round(window.__essai.monster.gx), Math.round(window.__essai.monster.gy))")
+    check((hidden == 0) == (here < 1), f"{label} : monstre caché hors de vue, visible sinon (visible {hidden:.2f}, case à {here})", failures)
+    if here < 1:
+        stand_near_monster(page)
+    check(page.evaluate("window.__essai.monster.shown") == 1, f"{label} : monstre visible depuis sa salle", failures)
+    # Relevé dans la page, image par image : la machine de test peut être lente à répondre.
+    page.evaluate("""window.__vue = null; (function c() { const e = window.__essai, m = e.monster, p = e.player;
+        if (m?.mode === 'chase') { __vue = { d: Math.hypot(m.gx - p.gx, m.gy - p.gy) }; return; } requestAnimationFrame(c); })()""")
     touch("touchStart", [{"x": STICK_AT[0], "y": STICK_AT[1], "id": 1}])
-    for i in range(1, 7):
-        touch("touchMove", [{"x": STICK_AT[0], "y": STICK_AT[1] + 45 * i / 6, "id": 1}])
-        page.wait_for_timeout(20)
-    page.wait_for_function("window.__essai.monster?.mode === 'chase'", timeout=20000)
-    seen = page.evaluate("(() => { const m = window.__essai.monster, p = window.__essai.player;"
-                         " return { d: Math.hypot(m.gx - p.gx, m.gy - p.gy), p: [p.gx, p.gy], m: [m.gx, m.gy] }; })()")
+    for _ in range(200):
+        aim = page.evaluate("(() => { const e = window.__essai, m = e.monster; if (!m || m.mode === 'chase') return null;"
+                            " const h = e.heroOnScreen(), d = Math.hypot(m.screen.x - h.x, m.screen.y - h.y) || 1;"
+                            " return [(m.screen.x - h.x) / d * 50, (m.screen.y - h.y) / d * 50]; })()")
+        if aim is None:
+            break
+        touch("touchMove", [{"x": STICK_AT[0] + aim[0], "y": STICK_AT[1] + aim[1], "id": 1}])
+        page.wait_for_timeout(60)
+    seen = page.wait_for_function("window.__vue", timeout=20000).json_value()
     check(seen["d"] <= 3.01, f"{label} : le monstre voit le chevalier à {seen['d']:.2f} case(s) (≤ 3) et vient vers lui", failures)
     page.wait_for_function("window.__essai.paused", timeout=20000)
     touch("touchEnd", [])
@@ -860,17 +994,21 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     errors: list = []
     MB = 2 ** 20
     # 1. Goule de la salle, transitions ralenties 8 fois (captures en cours de route).
-    browser, page, touch = open_page(pw, base, args, "auto&lent=8&graine=3&pv=60", errors)
+    browser, page, touch = open_page(pw, base, args, "auto&lent=8&graine=81&pv=60", errors)
     E = "window.__essai"
     page.wait_for_timeout(500)
+    m = page.evaluate(f"{E}.monster")
+    check(m["shown"] == 0, f"la goule n'est pas vue depuis la salle de départ (visible {m['shown']:.2f})", failures)
+    stand_near_monster(page)
     m = page.evaluate(f"{E}.monster")
     run0 = page.evaluate(f"{E}.run")
     check(m and m["id"] == "ghoul" and m["mode"] == "patrol" and run0["index"] == 0,
           f"salle : la goule du premier combat patrouille ({m and (m['id'], m['mode'])}, combat {run0['index']})", failures)
     page.wait_for_timeout(1500)
     m2 = page.evaluate(f"{E}.monster")
-    check(abs(m2["gy"] - m["gy"]) > 0.3 and m2["anim"] == "walk",
-          f"patrouille : la goule marche ({m['gy']:.2f} → {m2['gy']:.2f}, {m2['anim']}, direction {m2['dir']})", failures)
+    moved = ((m2["gx"] - m["gx"]) ** 2 + (m2["gy"] - m["gy"]) ** 2) ** 0.5
+    check(moved > 0.3 and m2["anim"] == "walk",
+          f"patrouille : la goule marche ({moved:.2f} case(s), {m2['anim']}, direction {m2['dir']})", failures)
     check(0 <= m2["screen"]["x"] <= W and 0 <= m2["screen"]["y"] <= H, f"goule à l'écran ({m2['screen']})", failures)
     snap(page, args, "d0-salle-goule")
     # Yeux de la goule émissifs aussi en exploration : autour de chaque point `glow` (rayon émissif de
@@ -885,6 +1023,9 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     check(gpu["bytes"] / MB < GPU_BUDGET_MB, f"salle avec la goule : {gpu['bytes'] / MB:.1f} Mo < {GPU_BUDGET_MB}", failures)
     page.evaluate("__mem.peak = __mem.live")
     check(page.evaluate("__audio.made") == 0, "son : aucun contexte audio avant le premier toucher", failures)
+    # Transition figée dès le flash plein, dans la page (elle est courte).
+    page.evaluate(f"(function c() {{ if ({E}.transition.kind === 'enter' && {E}.transition.flash >= 1) {E}.pauseTransition(true);"
+                  " else requestAnimationFrame(c); })()")
     walk_into_monster(page, touch, failures, "rencontre")
     au = page.evaluate("__audio")
     check(au["made"] == 1 and au["by"][0] in ("pointerup", "click"),
@@ -892,7 +1033,6 @@ def check_descent(pw, base: str, args, failures: list) -> None:
 
     # Flash blanc, puis volet en damier (transition figée le temps de la capture).
     page.wait_for_function(f"{E}.transition.kind === 'enter' && {E}.transition.flash >= 1", timeout=5000)
-    page.evaluate(f"{E}.pauseTransition(true)")
     img = snap(page, args, "d1-flash-blanc")
     white = float((np.abs(img - WHITE).max(axis=2) <= 40).mean())
     check(white > 0.5, f"flash blanc : {white:.0%} de l'écran blanc crème", failures)
@@ -963,8 +1103,9 @@ def check_descent(pw, base: str, args, failures: list) -> None:
           f"vie gardée (descente commencée à 60 PV, #pv=60) : {hp_end} en fin de combat + {levels} × 30 % de {run1['maxHp']} "
           f"= {run1['hp']} (attendu {expected}, sous le maximum)", failures)
     pl = page.evaluate(f"[{E}.player.gx, {E}.player.gy]")
+    start = page.evaluate(f"[{E}.floor.start.gx, {E}.floor.start.gy]")
     dist = ((m["gx"] - pl[0]) ** 2 + (m["gy"] - pl[1]) ** 2) ** 0.5
-    check(pl == [2, 2] and dist > 3 and m["mode"] == "patrol",
+    check(pl == start and dist > 3 and m["mode"] == "patrol",
           f"après la victoire : chevalier au départ {pl}, squelette hors de vue à {dist:.2f} cases ({m['mode']})", failures)
     state = page.evaluate("""({ ui: !document.getElementById('ui').hidden, combat: document.getElementById('combat').hidden,
         niveau: document.getElementById('niveau').hidden, paused: window.__essai.paused })""")
@@ -975,7 +1116,7 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     browser.close()
 
     # 2. Le roi dans la salle (descente commencée au combat 5), gestes faux : mort, nouvelle descente.
-    browser, page, touch = open_page(pw, base, args, "etape=5&auto=mal&graine=5", errors)
+    browser, page, touch = open_page(pw, base, args, "etape=5&auto=mal&graine=81", errors)
     page.wait_for_timeout(500)
     m = page.evaluate(f"{E}.monster")
     gpu = page.evaluate(f"{E}.gpu")
@@ -983,6 +1124,7 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     check(m and m["id"] == "king", f"#etape=5 : le roi patrouille dans la salle ({m and m['id']})", failures)
     check(gpu["bytes"] / MB < GPU_BUDGET_MB and live < GPU_BUDGET_MB,
           f"salle avec le roi : {gpu['bytes'] / MB:.1f} Mo comptés, {live:.1f} Mo relevés dans WebGL (< {GPU_BUDGET_MB})", failures)
+    stand_near_monster(page)
     snap(page, args, "d9-salle-roi")
     page.evaluate("__mem.peak = __mem.live")
     walk_into_monster(page, touch, failures, "rencontre du roi")
@@ -999,8 +1141,9 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     run = page.evaluate(f"{E}.run")
     m = page.evaluate(f"{E}.monster")
     p = page.evaluate(f"[{E}.player.gx, {E}.player.gy]")
+    start = page.evaluate(f"[{E}.floor.start.gx, {E}.floor.start.gy]")
     check(run["index"] == 0 and run["level"] == 1 and run["xp"] == 0 and run["skills"] == {} and run["hp"] == run["maxHp"]
-          and m["id"] == "ghoul" and p == [2, 2],
+          and m["id"] == "ghoul" and p == start,
           f"nouvelle descente : combat 0, niveau {run['level']}, exp {run['xp']}, compétences {run['skills']}, "
           f"vie {run['hp']}/{run['maxHp']}, {m['id']} dans la salle, chevalier au départ {p}", failures)
     peak = page.evaluate("__mem.peak") / MB
@@ -1011,7 +1154,7 @@ def check_descent(pw, base: str, args, failures: list) -> None:
 
     # 3. Combat 4 (groupe de 3) depuis la salle, gagné, puis la salle du roi : mémoire GPU réelle < 120 Mo
     # pendant tout l'enchaînement (3 planches de combat, puis la planche d'exploration du roi).
-    browser, page, touch = open_page(pw, base, args, "etape=4&auto&graine=4", errors)
+    browser, page, touch = open_page(pw, base, args, "etape=4&auto&graine=81", errors)
     page.wait_for_timeout(500)
     page.evaluate("__mem.peak = __mem.live")
     walk_into_monster(page, touch, failures, "rencontre du groupe de 3")
@@ -1038,7 +1181,7 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     # 4. Planche du monstre suivant introuvable (404) : la salle revient quand même (volet retiré,
     # commandes, salle animée), l'erreur est affichée, rien ne reste bloqué.
     errs404: list = []
-    browser, page, touch = open_page(pw, base, args, "combat=0&auto&graine=3", errs404)
+    browser, page, touch = open_page(pw, base, args, "combat=0&auto&graine=81", errs404)
     page.route("**/monstres/skeleton/exploration/corps.json", lambda r: r.fulfill(status=404, body="absent"))
     page.wait_for_function(f"{E}.endScreen === 'niveau'", timeout=240000)
     page.wait_for_timeout(450)
@@ -1091,7 +1234,8 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     # audio ; ils démarrent au premier toucher de la couche de combat.
     a0 = page.evaluate("__audio")
     tap_at(page, touch, W / 2, H * 0.3)
-    page.wait_for_timeout(2600)       # 8 battements de 300 ms : 3 coups graves (oscillateurs)
+    with contextlib.suppress(PlaywrightTimeout):   # 8 battements de 300 ms : 3 coups graves (oscillateurs)
+        page.wait_for_function("__audio.osc >= 3", timeout=10000)
     a1 = page.evaluate("__audio")
     check(a0["made"] == 0 and a1["made"] == 1 and a1["by"][0] in ("pointerup", "click") and a1["osc"] >= 3,
           f"son débloqué au premier toucher du combat, tambours démarrés ensuite ({a0} → {a1})", failures)
