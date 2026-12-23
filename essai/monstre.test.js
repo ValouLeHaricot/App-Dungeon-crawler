@@ -74,6 +74,15 @@ test('poursuite finie loin de sa ronde : il y retourne en contournant les murs',
   assert.deepEqual(wayBack({ gx: 0, gy: 0 }, { gx: 2, gy: 1 }, walls), [{ gx: 2, gy: 1 }]);   // tout droit
 });
 
+test('N20, N21 : hors de l’écran ou dans le noir, il ne commence pas de poursuite ; commencée, elle continue', () => {
+  const hero = { gx: 5, gy: 3.8 }, near = { ...newMonster(PATROL), gx: 5, gy: 5 };
+  assert.equal(stepMonster(near, hero, 0.05, blocked, false).mode, 'patrol');
+  const m = stepMonster(near, hero, 0.05, blocked, true);
+  assert.equal(m.mode, 'chase');
+  assert.equal(stepMonster(m, hero, 0.05, blocked, false).mode, 'chase');
+  assert.equal(stepMonster({ ...m, calm: 1 }, hero, 0.05, blocked, false).mode, 'patrol');
+});
+
 test('gardien (ronde d’un seul point) : immobile, il poursuit, puis revient à sa place', () => {
   let m = newMonster([{ gx: 6, gy: 5 }]);
   m = stepMonster(m, { gx: 0, gy: 0 }, 0.5, walls);
@@ -87,7 +96,7 @@ test('gardien (ronde d’un seul point) : immobile, il poursuit, puis revient à
 
 /** Chargements à la main : `arrive(id)` fait arriver les données ; `gpu` : planches envoyées et pas libérées. */
 function fakePool() {
-  const gpu = [], waiting = new Map(), fails = [];
+  const gpu = [], waiting = new Map(), fails = [], thrown = [];
   let turns = 0;
   const pool = new AtlasPool({
     load: id => new Promise((res, rej) => waiting.set(id, { res, rej })),
@@ -95,10 +104,11 @@ function fakePool() {
     dispose: a => gpu.splice(gpu.indexOf(a.id), 1),
     turn: async () => { turns++; },
     onFail: id => fails.push(id),
+    discard: d => thrown.push(d.id),
   });
   const tick = () => new Promise(r => setTimeout(r));
-  return { pool, gpu, waiting, fails, get turns() { return turns; },
-    arrive: async id => { waiting.get(id).res({}); waiting.delete(id); await tick(); },
+  return { pool, gpu, waiting, fails, thrown, get turns() { return turns; },
+    arrive: async id => { waiting.get(id).res({ id }); waiting.delete(id); await tick(); },
     fail: async id => { waiting.get(id).rej(new Error('404')); waiting.delete(id); await tick(); } };
 }
 
@@ -123,7 +133,7 @@ test('AtlasPool : une planche arrivée trop tard n’est jamais envoyée au GPU'
   f.pool.request(['jailer']);
   f.pool.clear();
   await f.arrive('jailer');
-  assert.deepEqual([f.gpu, f.pool.loaded], [[], []]);
+  assert.deepEqual([f.gpu, f.pool.loaded, f.thrown], [[], [], ['jailer']]);
   f.pool.request(['jailer']);                                 // redemandée : rechargée
   await f.arrive('jailer');
   assert.deepEqual(f.gpu, ['jailer']);
@@ -153,6 +163,22 @@ test('AtlasPool : image envoyée par morceaux, un par image de jeu ; plus demand
   for (let i = 0; i < 8 && !done; i++) await frame();
   await all;
   assert.deepEqual([gpu, pool.loaded, arrived, sent], [['king'], ['king'], ['king'], 5]);
+});
+
+test('AtlasPool : `settled` n’attend que les planches encore demandées ; un échec devenu inutile n’est pas signalé', async () => {
+  const f = fakePool();
+  f.pool.request(['ghoul', 'king']);
+  let done = false;
+  void f.pool.settled().then(() => { done = true; });
+  await f.arrive('ghoul');
+  assert.equal(done, false);
+  f.pool.request(['ghoul']);                                  // le roi ne répondra jamais
+  await new Promise(r => setTimeout(r));
+  assert.equal(done, true);
+  await f.fail('king');
+  assert.deepEqual([f.fails, f.pool.failed.size], [[], 0]);
+  f.pool.request(['king']);                                   // il se recharge normalement
+  assert.ok(f.waiting.has('king'));
 });
 
 test('AtlasPool : un échec est signalé une fois, n’arrête pas les autres, et se retente sur demande', async () => {

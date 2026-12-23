@@ -40,6 +40,7 @@ const HERO_RADIUS = 0.22 * 144 / TILE.w;            // ≈ 0,2 case
 // Silhouette d'un acteur autour de ses pieds (pixels de jeu : demi-largeur, hauteur) : le décor qui la
 // recouvre devient translucide (R35).
 const ACTOR_BOX = { half: 26, h: 112 };
+const SEEN_MARGIN = 12;           // px : un monstre n'engage que s'il est à l'écran, avec cette marge
 const HINT_MS = 2400;             // indice affiché (« Le gardien tient encore l'escalier »)
 
 // Pièces de décor de l'étage et de l'arène de combat. Leur placement (`place`), leur ancre et leurs
@@ -433,8 +434,12 @@ async function main() {
       // Matériaux prêts avant la première image de l'étage (pas d'à-coup en entrant dans une salle).
       floorBuilt() { renderer.compile(scene, camera); },
       wornChanged: () => { layOutButtons(); return applyWorn(); },
+      onScreen(gx, gy) {
+        const p = gridToScreen(gx, gy), x = p.x - cam.px, y = p.y - cam.py, side = ACTOR_BOX.half + SEEN_MARGIN;
+        return x >= side && x <= GAME.w - side && y - ACTOR_BOX.h >= SEEN_MARGIN && y <= GAME.h - SEEN_MARGIN;
+      },
       otherBytes: () => bytesOf(ownSizes()),
-      notice: showNotice, hideNotice, hint: showHint, error: showError,
+      notice: showNotice, hideNotice, hint: showHint,
     },
   });
   // `#flammes=N` (test) : N torches dans la salle de départ au lieu de celles de l'étage.

@@ -12,6 +12,7 @@ import { offerFor, chooseSkill } from '../combat/descente.js';
 import { sfx } from '../sons/audio.js';
 
 const RETRY_MS = 4000;            // planche de monstre pas chargée : nouvel essai (ms)
+const COVER_MS = 3000;            // écran couvert : attente des planches, au plus (ms)
 const TOUCH = 0.06;               // cases : le chevalier touche l'escalier à cette distance de son bord au plus
 
 const tile = v => Math.floor(v + 0.5);
@@ -23,7 +24,8 @@ export class Adventure {
    * `page` : ce que main.js fournit —
    *   openBattle(opts) (libère d'abord les planches d'exploration : budget de 120 Mo), transition, screens (LevelScreens), freeze(oui) (commandes cachées ou rendues),
    *   arrive() (chevalier à l'entrée, caméra posée), floorBuilt() (nouvel étage en place), wornChanged() → Promise,
-   *   otherBytes() (GPU hors monstres), notice(texte), hideNotice(texte), hint(texte), error(texte).
+   *   otherBytes() (GPU hors monstres), onScreen(gx, gy) (un monstre là serait tout entier à l'écran), notice(texte),
+   *   hideNotice(texte), hint(texte).
    */
   constructor({ game, renderer, scene, lightUniforms, decor, sheets, player, radius, rng, auto = null, noMonsters = false, page }) {
     Object.assign(this, { game, scene, lightUniforms, decor, player, radius, rng, auto, noMonsters, page });
@@ -38,6 +40,7 @@ export class Adventure {
     this.level = null;
     this.retryTimer = 0;
     this.sheetNotice = null;
+    this.battleNotice = null;
     this.hinted = false;
     this.build();
   }
@@ -62,19 +65,32 @@ export class Adventure {
   /** Demande les planches des monstres proches ; libère les autres. */
   requestSheets() {
     const { pool } = this.creatures;
-    const near = this.noMonsters ? [] : nearbyTypes(this.game, this.player, pool.loaded);
+    const near = this.noMonsters ? [] : nearbyTypes(this.game, this.player, [...pool.wanted]);
     pool.request(this.budget.want(near, this.page.otherBytes()));
   }
 
-  /** (Re)demande les planches des monstres proches ; résout une fois en place, ou en échec (signalé). */
+  /**
+   * (Re)demande les planches des monstres proches ; résout une fois en place, en échec (signalé), ou au bout de
+   * COVER_MS : l'écran ne reste jamais couvert faute de réseau. Les retardataires dorment jusqu'à leur arrivée.
+   */
   async loadSheets() {
-    this.creatures.pool.retry();
+    const { pool } = this.creatures;
+    pool.retry();
     this.requestSheets();
-    await this.creatures.pool.settled();
-    if (this.sheetNotice && !this.creatures.pool.failed.size) {
+    let timer, late = false;
+    const all = pool.settled().then(() => {
+      clearTimeout(timer);
+      if (!this.sheetNotice || pool.failed.size) return;
       this.page.hideNotice(this.sheetNotice);
       this.sheetNotice = null;
-    }
+    });
+    await Promise.race([all, new Promise(resolve => { timer = setTimeout(() => { late = true; resolve(); }, COVER_MS); })]);
+    if (late) this.tellSheets('Un monstre tarde à charger…');
+  }
+
+  tellSheets(text) {
+    this.sheetNotice = text;
+    this.page.notice(text);
   }
 
   /** Planche arrivée en retard, le chevalier déjà en vue : ses monstres apparaissent, mais n'engagent pas aussitôt. */
@@ -88,8 +104,7 @@ export class Adventure {
   // RETRY_MS. Sans le gardien, la partie ne pourrait pas continuer.
   sheetFailed(err) {
     console.error(err);
-    this.sheetNotice = `Un monstre n'a pas pu être chargé (${err.message}). Touchez l'écran pour réessayer.`;
-    this.page.notice(this.sheetNotice);
+    this.tellSheets(`Un monstre n'a pas pu être chargé (${err.message}). Touchez l'écran pour réessayer.`);
     this.retryLater();
   }
 
@@ -113,7 +128,8 @@ export class Adventure {
     this.requestSheets();
     for (const f of this.foes) {
       if (!this.creatures.awake(f.id)) continue;
-      const ai = foeAt(this.game, f.index).ai = stepMonster(f.ai, this.player, dt, this.blockedForFoes);
+      const mayStart = this.level.fog.shade(tile(f.ai.gx), tile(f.ai.gy)) === 1 && this.page.onScreen(f.ai.gx, f.ai.gy);
+      const ai = foeAt(this.game, f.index).ai = stepMonster(f.ai, this.player, dt, this.blockedForFoes, mayStart);
       if (ai.contact) { void this.encounter(f.index); return; }
     }
     this.checkStairs();
@@ -170,6 +186,8 @@ export class Adventure {
   async fight(index) {
     const { game, page } = this, { encounter } = foeAt(game, index);
     this.reveal = page.transition.active;
+    if (this.battleNotice) page.hideNotice(this.battleNotice);
+    this.battleNotice = null;
     let result = null;
     try {
       result = await page.openBattle({
@@ -179,7 +197,8 @@ export class Adventure {
       });
     } catch (err) {
       console.error(err);
-      page.error(`combat : ${err.message}`);
+      this.battleNotice = `Le combat n'a pas pu s'ouvrir (${err.message}).`;
+      page.notice(this.battleNotice);
       await page.transition.play('cover');
     }
     this.reveal = false;

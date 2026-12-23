@@ -119,7 +119,7 @@ export async function loadJSON(path) {
 }
 
 export async function loadTexture(path, flipY = true) {
-  const t = await loader.loadAsync(new URL(path, ASSETS).href);
+  const t = await loader.loadAsync(new URL(path, ASSETS).href).catch(() => { throw new Error(`${path} introuvable`); });
   t.flipY = flipY;
   t.magFilter = t.minFilter = THREE.NearestFilter;
   t.generateMipmaps = false;
@@ -127,11 +127,18 @@ export async function loadTexture(path, flipY = true) {
   return t;
 }
 
-/** Image décodée hors du fil de la page (rien sur le GPU), pour `sheetTexture`. */
-export async function loadBitmap(path) {
-  const res = await fetch(new URL(path, ASSETS));
-  if (!res.ok) throw new Error(`${path} introuvable (${res.status})`);
-  return createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+/** Image décodée hors du fil de la page (rien sur le GPU), pour `sheetTexture` ; échoue après `limitMs`. */
+export async function loadBitmap(path, limitMs) {
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), limitMs);
+  try {
+    const res = await fetch(new URL(path, ASSETS), { signal: abort.signal });
+    if (!res.ok) throw new Error(`${path} introuvable (${res.status})`);
+    return await createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  } catch (err) {
+    throw abort.signal.aborted ? new Error(`${path} : pas de réponse`) : err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const STRIP_BYTES = 3 * 2 ** 20;                    // ≈ ce qui s'envoie au GPU sans faire sauter une image

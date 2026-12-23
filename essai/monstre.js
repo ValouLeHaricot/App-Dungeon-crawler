@@ -80,12 +80,16 @@ export function spawnFarFrom(patrol, hero, calm = 0) {
   return { ...newMonster(patrol), gx: patrol[i].gx, gy: patrol[i].gy, wp: (i + 1) % patrol.length, calm };
 }
 
-/** Une image de comportement : patrouille, poursuite ou contact. Renvoie le nouvel état. */
-export function stepMonster(m, hero, dt, blocked) {
+/**
+ * Une image de comportement : patrouille, poursuite ou contact. Renvoie le nouvel état. `mayStart` : il peut
+ * commencer une poursuite (rulings N20, N21 : seulement s'il est à l'écran, sur une case éclairée) ; une
+ * poursuite commencée continue sans cela.
+ */
+export function stepMonster(m, hero, dt, blocked, mayStart = true) {
   const calm = Math.max(0, (m.calm ?? 0) - dt);
   m = { ...m, calm };
   const range = m.mode === 'chase' ? LOSE : SIGHT;
-  const mode = calm === 0 && sees(m, hero, blocked, range) ? 'chase' : 'patrol';
+  const mode = calm === 0 && (m.mode === 'chase' || mayStart) && sees(m, hero, blocked, range) ? 'chase' : 'patrol';
   // Poursuite finie : retour à la ronde par un chemin libre, point par point.
   let way = mode === 'chase' ? null : m.mode === 'chase' ? wayBack(m, m.patrol[m.wp], blocked) : m.way ?? null;
   if (way && Math.hypot(way[0].gx - m.gx, way[0].gy - m.gy) <= ARRIVED) way = way.length > 1 ? way.slice(1) : null;
@@ -122,18 +126,19 @@ export function stepMonster(m, hero, dt, blocked) {
  *   attach(id, données) → planche { steps? } : place prise sur le GPU ; `steps()` est un itérateur, un morceau
  *   de l'image envoyé par `next()`. Tout ce travail se fait par petits pas, un par `turn()` (une image de jeu),
  *   une planche à la fois ; une planche qui n'est plus demandée s'arrête là et est libérée ;
- *   dispose(planche) la retire du GPU ; onArrive(id) : elle est en place.
+ *   dispose(planche) la retire du GPU ; discard(données) : arrivées trop tard, à jeter ; onArrive(id) : elle est en place.
  * Un échec reste dans `failed` : l'espèce n'est retentée qu'après `retry()`.
  */
 export class AtlasPool {
-  constructor({ load, attach, dispose, turn = () => Promise.resolve(), onArrive = () => {}, onFail = () => {} }) {
-    Object.assign(this, { load, attach, dispose, turn, onArrive, onFail });
+  constructor({ load, attach, dispose, turn = () => Promise.resolve(), discard = () => {}, onArrive = () => {}, onFail = () => {} }) {
+    Object.assign(this, { load, attach, dispose, turn, discard, onArrive, onFail });
     this.atlases = new Map();
     this.filling = new Map();     // espèce → planche dont l'image est en cours d'envoi
     this.pending = new Map();     // espèce → promesse de son chargement
     this.wanted = new Set();
     this.failed = new Map();      // espèce → erreur
     this.line = Promise.resolve();
+    this.waiting = [];            // attentes de `settled`
   }
 
   /** Espèces en place, prêtes à dessiner. */
@@ -150,6 +155,7 @@ export class AtlasPool {
       }
     }
     for (const id of ids) if (!this.atlases.has(id) && !this.pending.has(id) && !this.failed.has(id)) this.start(id);
+    this.checkSettled();
   }
 
   start(id) {
@@ -159,15 +165,19 @@ export class AtlasPool {
     }).catch(err => {
       if (this.filling.has(id)) this.dispose(this.filling.get(id));
       this.filling.delete(id);
+      if (!this.wanted.has(id)) return;                // plus demandée : rien à signaler
       this.failed.set(id, err);
       this.onFail(id, err);
-    }).finally(() => this.pending.delete(id));
+    }).finally(() => {
+      this.pending.delete(id);
+      this.request([...this.wanted]);                  // abandonnée puis redemandée entre-temps : on recommence
+    });
     this.pending.set(id, arrival);
   }
 
   async fill(id, data) {
     await this.turn();
-    if (!this.wanted.has(id)) return;
+    if (!this.wanted.has(id)) { this.discard(data); return; }
     const atlas = this.attach(id, data), steps = atlas.steps?.();
     this.filling.set(id, atlas);
     while (steps && !steps.next().done) {
@@ -179,9 +189,16 @@ export class AtlasPool {
     this.onArrive(id);
   }
 
-  /** Une fois en place (ou en échec) toutes les planches demandées. */
-  async settled() {
-    for (this.request([...this.wanted]); this.pending.size; this.request([...this.wanted])) await Promise.all(this.pending.values());
+  /** Résout quand toutes les planches encore demandées sont en place, ou en échec. */
+  settled() {
+    return new Promise(resolve => {
+      this.waiting.push(resolve);
+      this.checkSettled();
+    });
+  }
+
+  checkSettled() {
+    if ([...this.wanted].every(id => this.atlases.has(id) || this.failed.has(id))) for (const done of this.waiting.splice(0)) done();
   }
 
   retry() {

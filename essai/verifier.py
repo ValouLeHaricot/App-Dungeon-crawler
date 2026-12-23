@@ -1058,19 +1058,25 @@ def finish_fight(page, touch, args, *, quick: bool = False, shots: dict | None =
 
 
 # Surveille chaque image : monstre dessiné sur une case jamais vue, monstre éveillé manquant dans une salle éclairée,
-# rencontre moins de 2,5 s après la reprise ; plus haut de mémoire GPU et planches en place.
-WATCH = """window.__veille = { hidden: [], missing: [], gaps: [], sheets: new Set() };
-(function c(resumed, was) { const e = window.__essai, v = window.__veille, now = performance.now(), paused = e.paused;
+# rencontre moins de 2,5 s après la reprise, poursuite commencée hors de l'écran ou dans le noir ; plus haut de mémoire GPU et planches en place.
+WATCH = """window.__veille = { hidden: [], missing: [], gaps: [], chases: [], sheets: new Set() };
+(function c(resumed, was, before) { const e = window.__essai, v = window.__veille, now = performance.now(), paused = e.paused;
   if (!paused) for (const m of e.monsters) {
     const s = e.fog.shade(Math.floor(m.gx + 0.5), Math.floor(m.gy + 0.5));
     if (m.drawn && s === 0 && m.mode !== 'chase') v.hidden.push([m.id, m.gx, m.gy]);
     if (s === 1 && !m.awake) v.missing.push([m.id, m.gx, m.gy]);
-  }
+    // Poursuite qui commence : tout entier à l'écran, et sur une case éclairée (à cette image ou à la précédente :
+    // le brouillard suit le chevalier après le mouvement des monstres).
+    const old = before.get(m.index);
+    if (m.mode === 'chase' && old && old.mode !== 'chase') v.chases.push({ id: m.id, x: Math.round(m.screen.x), y: Math.round(m.screen.y),
+      ok: m.screen.x >= 26 && m.screen.x <= e.game.w - 26 && m.screen.y >= 112 && m.screen.y <= e.game.h && (s === 1 || old.s === 1) });
+    before.set(m.index, { mode: m.mode, s });
+  } else before.clear();
   if (was && !paused) resumed = now;
   if (!was && paused && resumed && e.transition.kind === 'enter') v.gaps.push(now - resumed);
   for (const s of e.sheets) v.sheets.add(e.partie.floorIndex + ':' + s);
-  requestAnimationFrame(() => c(resumed, paused));
-})(0, false);"""
+  requestAnimationFrame(() => c(resumed, paused, before));
+})(0, false, new Map());"""
 
 
 def check_adventure(pw, base: str, args, failures: list) -> None:
@@ -1079,8 +1085,10 @@ def check_adventure(pw, base: str, args, failures: list) -> None:
     check_encounter(pw, base, args, failures, errors)
     check_neighbour(pw, base, args, failures, errors)
     check_run(pw, base, args, failures, errors)
+    check_run(pw, base, args, failures, errors, seed=16, hunt=True)
     check_death(pw, base, args, failures, errors)
     check_missing_sheet(pw, base, args, failures)
+    check_silent_network(pw, base, args, failures)
     check_direct_fights(pw, base, args, failures, errors)
     check(not errors, f"partie : aucune erreur console ({errors})", failures)
 
@@ -1210,16 +1218,30 @@ def check_encounter(pw, base: str, args, failures: list, errors: list) -> None:
     browser.close()
 
 
-def check_run(pw, base: str, args, failures: list, errors: list) -> None:
+def check_run(pw, base: str, args, failures: list, errors: list, seed: int = 2, hunt: bool = False) -> None:
     """Une partie entière au joystick, tenue la plus lourde : étage 0, gardien, escalier, étage 1, étage 2, roi, fin.
-    Gardiens combattus en jeu automatique ; les autres rencontres sont gagnées d'office. Mémoire GPU réelle par étape."""
-    browser, page, touch = open_page(pw, base, args, f"auto&graine=2&tenue={HEAVIEST}", errors)
+    Gardiens combattus en jeu automatique ; les autres rencontres sont gagnées d'office. Mémoire GPU réelle par étape.
+    `hunt` : sur chaque étage, le chevalier va d'abord au plus grand groupe ; tous les combats gagnés d'office."""
+    browser, page, touch = open_page(pw, base, args, f"auto&graine={seed}&tenue={HEAVIEST}", errors)
+    tag = "f" if hunt else "e"
+    fought: list = []
     page.wait_for_timeout(300)
     page.evaluate(WATCH)
     peaks: dict = {}
 
     def stage(name: str) -> None:
         peaks[name] = round(page.evaluate("(() => { const p = __mem.peak; __mem.peak = __mem.live; return p; })()") / MB, 1)
+
+    def same_foes(label: str) -> None:
+        """Le combat ouvert oppose exactement les créatures de la rencontre (le poursuivant au contact)."""
+        page.wait_for_function(f"!{E}.paused || !!{E}.combat", timeout=120000)
+        if not page.evaluate(f"{E}.paused"):
+            return                            # l'escalier, pas une rencontre
+        got = page.evaluate(f"""(() => {{ const e = {E}, p = e.player, met = e.monsters.filter(m => m.mode === 'chase')
+            .sort((a, b) => Math.hypot(a.gx - p.gx, a.gy - p.gy) - Math.hypot(b.gx - p.gx, b.gy - p.gy))[0];
+            return {{ group: met.group, list: e.combat.list.map(f => f.id), clips: Object.keys(e.battle.clips).length - 1 }}; }})()""")
+        fought.append(got["list"])
+        check(got["list"] == got["group"] and got["clips"] == len(got["group"]), f"{label} : combat contre {got['list']}, comme la rencontre", failures)
 
     def fights_until(goal: str, gx: int, gy: int) -> bool:
         """Marche vers (gx, gy), en gagnant d'office les rencontres en chemin, jusqu'à `goal` ; faux s'il n'arrive pas."""
@@ -1230,6 +1252,7 @@ def check_run(pw, base: str, args, failures: list, errors: list) -> None:
             if page.evaluate(goal):
                 return True
             if page.evaluate(f"{E}.paused"):
+                same_foes("en chemin")
                 finish_fight(page, touch, args, quick=True)
         return False
 
@@ -1250,25 +1273,38 @@ def check_run(pw, base: str, args, failures: list, errors: list) -> None:
             touch("touchMove", [{"x": STICK_AT[0] + aim[0], "y": STICK_AT[1] + aim[1], "id": 1}])
             hint = page.wait_for_function("!document.getElementById('indice').hidden && document.getElementById('indice').textContent",
                                           timeout=10000).json_value()
-            snap(page, args, "e0-escalier-ferme")
+            snap(page, args, f"{tag}0-escalier-ferme")
             touch("touchEnd", [])
             check(hint == "Le gardien tient encore l’escalier" and page.evaluate(f"{E}.partie.floorIndex") == 0,
                   f"escalier fermé touché : indice affiché ({hint!r})", failures)
             page.evaluate(f"{E}.teleport({E}.floor.start.gx, {E}.floor.start.gy)")
             page.wait_for_timeout(300)
+            page.evaluate("Object.assign(window.__veille, { missing: [], hidden: [] })")   # téléporté : rien n'a pu charger d'avance
             stage("escalier fermé")
+        if hunt:
+            big = page.evaluate(f"{E}.monsters.filter(m => m.index >= 0).sort((a, b) => b.group.length - a.group.length)[0]")
+            gone = f"!{E}.monsters.some(m => m.index === {big['index']})"
+            for _ in range(8):                # il patrouille : on vise là où il est maintenant
+                now = foe(page, big["index"])
+                if now is None:
+                    break
+                fights_until(f"{gone} || Math.hypot({E}.player.gx - {round(now['gx'])}, {E}.player.gy - {round(now['gy'])}) < 0.3",
+                             round(now["gx"]), round(now["gy"]))
+            check(page.evaluate(gone), f"étage {index} : le plus grand groupe ({big['group']}) rencontré à pied et vaincu", failures)
+            stage(f"étage {index}, grand groupe")
         met = fights_until(guard_met, f["guard"]["gx"], f["guard"]["gy"])
         check(met, f"étage {index} : marche au joystick de l'entrée au gardien, qui voit le chevalier et vient", failures)
         if not met:
             break
         stage(f"étage {index}, marche jusqu'au gardien")
-        snap(page, args, f"e{index + 1}-gardien-etage-{index}")
+        snap(page, args, f"{tag}{index + 1}-gardien-etage-{index}")
         page.wait_for_function(f"{E}.paused", timeout=20000)
         page.wait_for_function(f"!!{E}.battle", timeout=120000)
+        same_foes(f"étage {index}, gardien")
         foes = page.evaluate(f"{E}.partie.guard.encounter.foes")
         check(foes == ([{"id": "king", "boss": True}] if index == 2 else [{"id": "jailer", "elite": True}]),
               f"étage {index} : combat du gardien ({foes})", failures)
-        finish_fight(page, touch, args, quick=index == 1, shots={"fin": "e7-fin"})
+        finish_fight(page, touch, args, quick=hunt or index == 1, shots={"fin": f"{tag}7-fin"})
         stage(f"étage {index}, combat du gardien")
         if index == 2:
             break
@@ -1279,7 +1315,7 @@ def check_run(pw, base: str, args, failures: list, errors: list) -> None:
         near = f"Math.hypot({E}.player.gx - {s['gx']}, {E}.player.gy - {s['gy']}) < 1.6"
         fights_until(near, s["gx"], s["gy"])
         page.wait_for_timeout(300)
-        snap(page, args, f"e{index + 4}-escalier-ouvert-{index}")
+        snap(page, args, f"{tag}{index + 4}-escalier-ouvert-{index}")
         hp = page.evaluate(f"{E}.run")
         fights_until(f"{E}.partie.floorIndex === {index + 1}", s["gx"], s["gy"])
         page.wait_for_function(f"!{E}.paused && !{E}.transition.visible", timeout=30000)
@@ -1291,19 +1327,22 @@ def check_run(pw, base: str, args, failures: list, errors: list) -> None:
               f"escalier : étage {index + 1}, vie et niveau gardés ({run['hp']} PV, niveau {run['level']}), "
               f"chevalier à l'entrée, {len(foes)} monstres calmes et hors de vue", failures)
         page.wait_for_timeout(300)
-        snap(page, args, f"e{index + 4}b-arrivee-etage-{index + 1}")
+        snap(page, args, f"{tag}{index + 4}b-arrivee-etage-{index + 1}")
         stage(f"escalier vers l'étage {index + 1}")
     g = page.evaluate(f"""({{ floor: {E}.partie.floorIndex, run: {E}.run, gold: {E}.partie.gold, seed: {E}.partie.seed,
         owned: [...{E}.partie.owned].sort(), worn: {E}.partie.worn, alive: {E}.partie.guardAlive }})""")
-    check(g["floor"] == 0 and g["run"]["level"] == 1 and g["gold"] > 150 and g["seed"] != 2 and g["alive"]
+    check(g["floor"] == 0 and g["run"]["level"] == 1 and (hunt or g["gold"] > 150) and g["seed"] != seed and g["alive"]
           and set(HEAVIEST.split(",")) <= set(g["owned"]) and sorted(g["worn"]) == sorted(HEAVIEST.split(",")),
           f"roi vaincu : nouvelle partie à l'étage 0, niveau 1, {g['gold']} or et {len(g['owned'])} pièces gardés", failures)
     page.wait_for_timeout(300)
-    snap(page, args, "e8-nouvelle-partie")
+    snap(page, args, f"{tag}8-nouvelle-partie")
     w = page.evaluate("({ ...window.__veille, sheets: [...window.__veille.sheets] })")
     check(not w["hidden"], f"aucun monstre dessiné sur une case jamais vue ({w['hidden'][:3]})", failures)
     check(not w["missing"], f"aucun monstre manquant dans un lieu éclairé (planche pas chargée : {w['missing'][:3]})", failures)
     check(all(x >= 2400 for x in w["gaps"]), f"aucune rencontre moins de 2,5 s après la reprise ({[round(x) for x in w['gaps']]} ms)", failures)
+    check(w["chases"] and all(c["ok"] for c in w["chases"]),
+          f"chaque poursuite commence à l'écran, sur une case éclairée ({len(w['chases'])} poursuites, fautes : {[c for c in w['chases'] if not c['ok']]})", failures)
+    check(not hunt or max(len(x) for x in fought) == 3, f"combats de la partie, dont un groupe de 3 : {fought}", failures)
     check(max(peaks.values()) < GPU_BUDGET_MB, f"mémoire GPU réelle, partie entière, tenue la plus lourde (pics en Mo, < {GPU_BUDGET_MB}) : {peaks}", failures)
     up = page.evaluate("__mem.uploads")
     ms = sorted(u["ms"] for u in up)
@@ -1353,6 +1392,10 @@ def check_death(pw, base: str, args, failures: list, errors: list) -> None:
     page.wait_for_function(f"{E}.endScreen === 'mort'", timeout=300000)
     page.wait_for_timeout(500)
     snap(page, args, "d10-mort")
+    box = page.evaluate("(() => { const b = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };"
+                        " return [b(document.getElementById('niveau')), b(document.querySelector('#niveau .n-go'))]; })()")
+    check(box[0] == [0, 0, W, H] and abs(box[1][3] - (H - SAFE["bottom"] - 12)) < 1,
+          f"voile de fin sur tout l'écran {box[0]}, bouton dans la zone sûre (bas à {box[1][3]:.0f})", failures)
     txt = " ".join(page.inner_text("#niveau").split())
     check("Tu es mort" in txt and "étage 3 sur 3" in txt, f"écran de mort ({txt})", failures)
     tap_el(page, touch, "#niveau .n-go")
@@ -1394,8 +1437,57 @@ def check_missing_sheet(pw, base: str, args, failures: list) -> None:
           f"réseau revenu : toucher la salle recharge la goule, message effacé, calme {m['calm']:.1f} s", failures)
     page.wait_for_function(f"{E}.battle && {E}.battle.mode !== 'end'", timeout=60000)
     check(sorted(page.evaluate(f"{E}.battle.clips")) == ["0", "hero"], "après le nouvel essai, la goule engage et le combat s'ouvre", failures)
-    check(not [e for e in errs404 if "404" not in e and "monstre" not in e and "ghoul" not in e and "[object Event]" not in e and "Event" not in e],
+    check(not [e for e in errs404 if "404" not in e and "monstre" not in e and "ghoul" not in e],
           f"404 : aucune autre erreur ({errs404})", failures)
+    browser.close()
+
+
+def check_silent_network(pw, base: str, args, failures: list) -> None:
+    """Planches dont la requête ne reçoit jamais de réponse : après un combat, l'écran se découvre quand même (3 s au
+    plus d'attente), le jeu continue, un message le dit ; la requête abandonnée (30 s), le réseau revenu, tout reprend.
+    Puis une planche de combat introuvable : message clair, effacé au combat suivant."""
+    errs: list = []
+    browser, page, touch = open_page(pw, base, args, "auto&graine=11", errs)
+    stand_near(page, 0)
+    # Le monstre 1 attend dans la même salle, à plus de 3 cases : sa planche sera demandée après le combat.
+    page.evaluate(f"""(() => {{ const e = {E}, [a, b] = e.partie.monsters, p = a.ai.patrol[0], f = e.floor;
+        const r = f.rooms.find(r => p.gx >= r.x && p.gx < r.x + r.w && p.gy >= r.y && p.gy < r.y + r.h);
+        const free = []; for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (!e.blocked(x, y)) free.push({{ gx: x, gy: y }});
+        const far = free.sort((m, n) => Math.hypot(n.gx - p.gx, n.gy - p.gy) - Math.hypot(m.gx - p.gx, m.gy - p.gy))[0];
+        a.ai = {{ ...a.ai, gx: p.gx, gy: p.gy, calm: 0 }}; b.ai = {{ ...b.ai, ...far, patrol: [far], wp: 0, calm: 999 }};
+        const q = free.find(c => Math.hypot(c.gx - p.gx, c.gy - p.gy) === 1); e.teleport(q.gx, q.gy); }})()""")
+    page.wait_for_function(f"{E}.battle && {E}.battle.mode !== 'intro'", timeout=60000)
+    held: list = []
+    page.route("**/monstres/*/exploration/corps.png", lambda r: held.append(r))        # jamais de réponse
+    page.evaluate(f"window.__noir = 0; (function c(t) {{ const n = performance.now(), v = {E}.transition; if (v.cover >= 1) __noir += n - t; requestAnimationFrame(() => c(n)); }})(performance.now())")
+    finish_fight(page, touch, args, quick=True, timeout_s=30)
+    page.wait_for_timeout(300)
+    st = page.evaluate(f"({{ paused: {E}.paused, cover: {E}.transition.visible, noir: __noir, foe: {E}.monsters.find(m => m.index === 1), texte: document.getElementById('erreur').textContent, ui: !document.getElementById('ui').hidden }})")
+    snap(page, args, "g1-reseau-muet")
+    check(held and not st["paused"] and not st["cover"] and st["ui"] and st["noir"] < 6000 and not st["foe"]["awake"] and "tarde à charger" in st["texte"],
+          f"requête sans réponse : écran découvert après {st['noir'] / 1000:.1f} s de noir, monstre endormi, message ({st['texte']!r})", failures)
+    page.wait_for_function("document.getElementById('erreur').textContent.includes('pas de réponse')", timeout=45000)
+    page.unroute("**/monstres/*/exploration/corps.png")
+    tap_at(page, touch, W / 2, H * 0.25)
+    page.wait_for_function(f"{E}.monsters.find(m => m.index === 1).awake && getComputedStyle(document.getElementById('erreur')).display === 'none'", timeout=15000)
+    check(True, "requête abandonnée après 30 s, réseau revenu : le monstre arrive, message effacé", failures)
+    # Planche de combat introuvable.
+    page.route("**/monstres/*/corps.png", lambda r: r.fulfill(status=404, body="absent"))
+    meet = f"""(() => {{ const e = {E}, b = e.partie.monsters[1], c = b.ai.patrol[0];
+        b.ai = {{ ...b.ai, gx: c.gx, gy: c.gy, calm: 0 }};
+        const q = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(d => [c.gx + d[0], c.gy + d[1]]).find(q => !e.blocked(...q)); e.teleport(...q); }})()"""
+    page.evaluate(meet)
+    page.wait_for_function("document.getElementById('erreur').textContent.includes('Le combat')", timeout=30000)
+    page.wait_for_function(f"!{E}.paused", timeout=30000)
+    text = page.evaluate("document.getElementById('erreur').textContent")
+    check("introuvable" in text and "undefined" not in text and "Impossible de lancer" not in text, f"planche de combat introuvable : retour à l'étage, message ({text!r})", failures)
+    page.unroute("**/monstres/*/corps.png")
+    page.wait_for_function(f"{E}.sheets.length > 0 || {E}.monsters.every(m => !m.awake)", timeout=10000)
+    page.evaluate(meet)
+    page.wait_for_function(f"!!{E}.battle", timeout=60000)
+    check(page.evaluate("getComputedStyle(document.getElementById('erreur')).display === 'none'"), "combat suivant ouvert : message effacé", failures)
+    bad = [e for e in errs if "404" not in e and "pas de réponse" not in e and "introuvable" not in e]
+    check(not bad, f"réseau muet : aucune autre erreur ({bad})", failures)
     browser.close()
 
 
