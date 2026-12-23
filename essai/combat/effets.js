@@ -3,6 +3,7 @@
 // en pixels du monde (un effet zoomé grossit avec la caméra, en blocs nets), aux couleurs de la palette,
 // non éclairé (les étincelles et les chiffres brillent ; le sang au sol est sombre de lui-même).
 // D'après les effets de La Crypte (src/render/fx.js), redessinés en pixels.
+// La caméra reste en arrière (zoom 1) : chiffres, anneau et étincelles sont en gros pixels (BIG), lisibles au pouce.
 import * as THREE from 'three';
 
 // Couleurs de la palette (assets/palette.json).
@@ -38,6 +39,18 @@ const FONT = {
   v: ['00000', '00000', '10001', '10001', '10001', '01010', '00100'],
   ' ': ['000', '000', '000', '000', '000', '000', '000'],
 };
+
+const BIG = 2;                    // pixels du monde par pixel de dessin
+
+/** Le même canvas, chaque pixel en bloc de BIG × BIG. */
+function enlarged(cv) {
+  const out = document.createElement('canvas');
+  out.width = cv.width * BIG; out.height = cv.height * BIG;
+  const g = out.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.drawImage(cv, 0, 0, out.width, out.height);
+  return out;
+}
 
 /** Dessine `text` en police pixel, contour 1 px de la couleur la plus sombre ; renvoie un canvas. */
 export function pixelText(text, color) {
@@ -148,6 +161,7 @@ class Flat {
   dispose() { this.mesh.parent?.remove(this.mesh); this.mat.dispose(); }
 }
 
+const SPREAD = 1.5;               // gerbes : vitesse et gravité, pour qu'elles se voient de loin
 const MAX_PARTICLES = 700, MAX_DECALS = 240;
 
 export class Effects {
@@ -193,11 +207,11 @@ export class Effects {
   burst(x, y, { n = 10, colors = [C.spark], speed = 60, up = 0.5, gravity = 260, life = 0.5, floor = null, size = 1, stain = 0 }) {
     const r = this.random;
     for (let i = 0; i < n && this.particles.length < MAX_PARTICLES; i++) {
-      const a = r() * Math.PI * 2, s = speed * (0.35 + 0.65 * r());
+      const a = r() * Math.PI * 2, s = speed * SPREAD * (0.35 + 0.65 * r());
       this.particles.push({
-        x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6 - speed * up * r(), g: gravity,
+        x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6 - speed * SPREAD * up * r(), g: gravity * SPREAD,
         life: life * (0.6 + 0.6 * r()), age: 0, color: colors[Math.floor(r() * colors.length)],
-        size: size > 1 && r() < 0.4 ? size : 1, floor, stain,
+        size: r() < 0.4 ? size + 1 : r() < 0.7 ? 2 : 1, floor, stain,
       });
     }
   }
@@ -219,11 +233,11 @@ export class Effects {
 
   /** Chiffre de dégâts ou mot (« Paré ») qui monte au-dessus de (x, y). */
   text(x, y, text, color) {
-    const tex = this.tex(`t:${text}:${color}`, () => pixelText(text, color));
+    const tex = this.tex(`t:${text}:${color}`, () => enlarged(pixelText(text, color)));
     const f = new Flat(this.scene, this.topOrder + 6);
     f.set(tex);
     const r = this.random;
-    this.labels.push({ f, x: x + (r() - 0.5) * 10, y, age: 0, life: 0.95 });
+    this.labels.push({ f, x: x + (r() - 0.5) * 16, y, age: 0, life: 0.95 });
   }
 
   /** Onde (ellipse au sol si `flat`) ou éclat (cercle plein qui grandit) en (x, y). */
@@ -236,8 +250,8 @@ export class Effects {
     const n = Math.round(10 * k);
     for (let i = 0; i < 4; i++) {
       const a = i * Math.PI / 2;
-      for (let d = 1; d < 6 + 5 * k; d++) {
-        this.particles.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: 0, vy: 0, g: 0, life: 0.12 + 0.02 * d, age: 0, color: d < 4 ? C.sparkHot : C.spark, size: 1, floor: null });
+      for (let d = 1; d < 9 + 8 * k; d++) {
+        this.particles.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: 0, vy: 0, g: 0, life: 0.12 + 0.02 * d, age: 0, color: d < 4 ? C.sparkHot : C.spark, size: 2, floor: null });
       }
     }
     this.burst(x, y, { n, colors: [C.sparkHot, C.spark], speed: 40 * k, up: 0, gravity: 0, life: 0.18 });
@@ -248,8 +262,8 @@ export class Effects {
     const r = this.random;
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2 + r() * 0.3;
-      for (let d = 6; d < 10 + 8 * k; d += 1) {
-        this.particles.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d * 0.7, vx: Math.cos(a) * 30, vy: Math.sin(a) * 20, g: 0, life: 0.08 + 0.01 * (d - 6), age: 0, color: C.sparkHot, size: 1, floor: null });
+      for (let d = 9; d < 16 + 13 * k; d += 1) {
+        this.particles.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d * 0.7, vx: Math.cos(a) * 30, vy: Math.sin(a) * 20, g: 0, life: 0.08 + 0.006 * (d - 9), age: 0, color: C.sparkHot, size: d < 16 ? 2 : 1, floor: null });
       }
     }
   }
@@ -301,14 +315,14 @@ export class Effects {
       for (let s = 0; s < 6; s++) {
         const a = a0 + (a1 - a0) * Math.max(0, k - s * 0.04);
         const rr = 34 + s % 2;
-        this.particles.push({ x: c.x + Math.cos(a) * rr * c.face, y: c.y + Math.sin(a) * rr * 0.8, vx: 0, vy: 0, g: 0, life: 0.09, age: 0, color: s < 2 ? C.sparkHot : C.boneDim, size: 1, floor: null });
+        this.particles.push({ x: c.x + Math.cos(a) * rr * c.face, y: c.y + Math.sin(a) * rr * 0.8, vx: 0, vy: 0, g: 0, life: 0.09, age: 0, color: s < 2 ? C.sparkHot : C.boneDim, size: 2, floor: null });
       }
     }
     // Chiffres.
     for (const l of this.labels) {
       l.age += dt;
       const k = l.age / l.life;
-      l.f.at(l.x, l.y - 6 - 22 * (1 - (1 - k) ** 2), 1);
+      l.f.at(l.x, l.y - 8 - 30 * (1 - (1 - k) ** 2), 1);
       if (l.age > l.life) l.f.dispose();
     }
     this.labels = this.labels.filter(l => l.age <= l.life);
@@ -317,7 +331,7 @@ export class Effects {
       s.age += dt;
       const k = Math.min(1, s.age / s.life);
       const r = Math.max(2, Math.round(s.r * (0.3 + 0.7 * k)));
-      s.f.set(this.tex(`w:${r}:${s.color}:${s.flat}`, () => ringCanvas(r, s.color, { flat: s.flat, t: 1 })));
+      s.f.set(this.tex(`w:${r}:${s.color}:${s.flat}`, () => ringCanvas(r, s.color, { flat: s.flat, t: 2 })));
       s.f.at(s.x, s.y);
       if (s.age > s.life) s.f.dispose();
     }
@@ -339,7 +353,7 @@ export class Effects {
     if (!cue || !rg.at) return;
     const p = rg.at();
     const foe = cue.kind === 'foe';
-    const RIN = 10;
+    const RIN = 20;
     // L'anneau extérieur se resserre jusqu'à l'anneau de la cible à l'instant idéal (La Crypte :
     // échelle max(0,8 ; 1 + 1,9 k), k = temps restant / délai).
     const k = cue.T > 0 ? (cue.T - cue.t) / cue.T : 0;
@@ -349,14 +363,14 @@ export class Effects {
       rg.resT += dt;
       color = rg.res === 'perfect' ? C.sparkHot : rg.res === 'good' ? C.bone : C.bloodLit;
     }
-    rg.flat.set(this.tex(`r:${RIN}:${color}:2`, () => ringCanvas(RIN, color, { t: 2 })));
+    rg.flat.set(this.tex(`r:${RIN}:${color}:2`, () => ringCanvas(RIN, color, { t: 3 })));
     rg.flat.at(p.x, p.y);
     if (!rg.res && k > -0.3) {
-      rg.outer.set(this.tex(`r:${r}:${color}:1`, () => ringCanvas(r, color, { t: 1 })));
+      rg.outer.set(this.tex(`r:${r}:${color}:1`, () => ringCanvas(r, color, { t: 2 })));
       rg.outer.at(p.x, p.y);
     } else rg.outer.hide();
     if (cue.g !== 'tap') {
-      rg.icon.set(this.tex(`a:${cue.g}:${color}`, () => arrowCanvas(cue.g, color)));
+      rg.icon.set(this.tex(`a:${cue.g}:${color}`, () => enlarged(arrowCanvas(cue.g, color))));
       rg.icon.at(p.x, p.y);
     } else rg.icon.hide();
   }

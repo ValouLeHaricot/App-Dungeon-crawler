@@ -22,8 +22,7 @@ import { icon } from './icones.js';
 import { Bag } from './niveau/sac.js';
 import { Hud } from './niveau/hud.js';
 import { newGame, enterFloor, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
-import { makeBattleScreen } from './combat/scene.js';
-import { ARENA_DECOR_NAMES } from './combat/arene.js';
+import { makeBattleScreen, prefetchBackdrop } from './combat/scene.js';
 import { Transition } from './combat/transition.js';
 import { LevelScreens } from './combat/niveau-ui.js';
 import { makeRng } from './regles/util.js';
@@ -55,9 +54,9 @@ const WAIT_MS = 1000;             // écran noir depuis plus longtemps : « Char
 const MAX_FAULTS = 10;            // images de suite en erreur : le jeu ne reprendra pas
 const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus d'aide au premier pas
 
-// Pièces de décor de l'étage et de l'arène de combat. Leur placement (`place`), leur ancre et leurs
+// Pièces de décor de l'étage. Leur placement (`place`), leur ancre et leurs
 // flammes cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
-const DECOR_NAMES = [...new Set([...FLOOR_DECOR_NAMES, ...ARENA_DECOR_NAMES])];
+const DECOR_NAMES = FLOOR_DECOR_NAMES;
 
 // --- chargement ------------------------------------------------------------------------------
 /**
@@ -416,7 +415,7 @@ async function main() {
   // coupé, et les planches d'exploration (héros, monstres) quittent le GPU (budget R32 : seules la tenue de
   // combat et les créatures y sont) ; celles du héros y reviennent à la sortie, celles des monstres proches ensuite.
   const battleLayer = document.getElementById('combat');
-  battle = makeBattleScreen({ renderer, gameTarget, decor, layer: battleLayer, view: () => view, present });
+  battle = makeBattleScreen({ renderer, gameTarget, layer: battleLayer, view: () => view, present });
   // De la mise en place à la fermeture, la salle n'est pas dessinée (elle renverrait au GPU les planches
   // qui viennent d'en sortir).
   let inBattle = false;
@@ -505,6 +504,14 @@ async function main() {
     });
   }
 
+  // Décor de combat de l'étage, demandé une fois l'étage affiché.
+  let backdropAsked = null;
+  function askBackdrop() {
+    if (backdropAsked === game.floorIndex) return;
+    backdropAsked = game.floorIndex;
+    void adventure.creatures.pool.settled().then(() => prefetchBackdrop(backdropAsked));
+  }
+
   const cost = { frames: 0, total: 0, max: 0, draws: 0 };   // temps CPU des images de l'étage (ms), appels de dessin
   let sheetCount = 0;   // planches de monstres comptées dans la ligne de débogage
   let frames = 0;       // images affichées (la vérification s'assure que la page s'anime)
@@ -541,6 +548,7 @@ async function main() {
     }
     transition.update(dt);
     if (!launchScreen.hidden && (battle.active || !inBattle)) firstImage();
+    if (!inBattle) askBackdrop();
     // Écran noir qui dure (planches en route) : le dire.
     dark = transition.closed ? dark || now : 0;
     waiting.hidden = !dark || now - dark < WAIT_MS;
@@ -667,11 +675,12 @@ async function main() {
     get ready() { return launchScreen.hidden; },
   };
 
-  // `#combat=ghoul,skeleton` (test) : combat isolé, hors de la partie (ids ; `elite`/`boss` déduits des règles).
+  // `#combat=ghoul,skeleton` (test) : combat isolé, hors de la partie (ids ; `elite`/`boss` déduits des règles) ;
+  // avec `#etage=N`, à cet étage-là.
   const direct = /(?:^#|&)combat=([^&]*)/.exec(location.hash);
   if (direct) {
     const foes = decodeURIComponent(direct[1]).split(',').filter(Boolean);
-    openBattle({ foes, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: hashNumber('graine') ?? 7 })
+    openBattle({ foes, floorIndex: game.floorIndex, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: hashNumber('graine') ?? 7 })
       .then(r => { window.__essai.battleResult = r; }, err => { console.error(err); showNotice(`Combat impossible : ${err.message}`); });
   }
 }

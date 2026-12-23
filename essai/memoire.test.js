@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import './niveau/faux-three.js';
 import { GPU_BUDGET, MAX_TEXTURE_SIDE, textureBytes, heaviestOutfit, slotOf, SLOT_OF } from './memoire.js';
 
 // Planches réelles du héros (assets/hero ; HERO_DIR pour en vérifier d'autres). Taille lue dans l'en-tête
@@ -58,10 +59,9 @@ test('R32 : planches du héros ≤ 4096 px de côté, tenue complète la plus lo
 
 // Combat (Review Focus 5) : tenue de combat la plus lourde (assets/hero-combat) + tous les groupes de
 // 1 à 3 monstres permis (ruling C9 : le roi avec au plus un autre), atlas partagés entre monstres de
-// même espèce, décor de l'arène et cibles de composition (une par acteur, plus l'image de jeu).
+// même espèce, décor de l'étage (il reste sur le GPU), image peinte et cibles de composition (une par acteur, plus l'image de jeu).
 test('combat : tenue complète + 3 monstres < 120 Mo de GPU, côtés ≤ 4096', async () => {
   const { battleBytes, allowedGroups } = await import('./memoire.js');
-  const { ARENA_DECOR_NAMES } = await import('./combat/arene.js');
   const root = new URL('../assets/', import.meta.url);
   const size = path => {
     const b = readFileSync(new URL(path, root));
@@ -78,7 +78,10 @@ test('combat : tenue complète + 3 monstres < 120 Mo de GPU, côtés ≤ 4096', 
     const { w, h } = size(`monstres/${id}/corps.png`);
     return [id, { bytes: textureBytes(w, h), cell: cellOf(`monstres/${id}/corps.json`) }];
   }));
-  const decor = ARENA_DECOR_NAMES.reduce((s, n) => { const { w, h } = size(`decor/${n}.png`); return s + textureBytes(w, h); }, 0);
+  const { FLOOR_DECOR_NAMES } = await import('./niveau/rendu-etage.js');
+  const bytesOf = path => { const { w, h } = size(path); return textureBytes(w, h); };
+  const painted = Object.values(JSON.parse(readFileSync(new URL('fonds/index.json', root), 'utf8'))).map(b => bytesOf(`fonds/${b.file}`));
+  const decor = FLOOR_DECOR_NAMES.reduce((s, n) => s + bytesOf(`decor/${n}.png`), 0) + Math.max(...painted);
   const groups = allowedGroups(ids);
   assert.ok(groups.some(g => g.length === 3) && groups.some(g => g.includes('king')));
   assert.ok(!groups.some(g => g.includes('king') && g.length === 3), 'C9 : jamais le roi et deux autres');
