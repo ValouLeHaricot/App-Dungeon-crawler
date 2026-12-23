@@ -371,6 +371,12 @@ export const sfx = {
     // Discret : on passe des portes sans arrêt.
     this.p('door', 0.16, rnd(0.8, 0.9), { send: 0.35 });
   },
+  /** Grille de l'escalier qui se lève (gardien vaincu) : chaînes, fer, pierre. */
+  gate() {
+    this.chains(0.25);
+    this.p('creak', 0.5, 0.7, { send: 0.8, delay: 0.25 });
+    this.thud(1);
+  },
   chest() {
     this.p('unlock', 0.45, 0.9, { send: 0.5 });
     this.p('creak', 0.35, 1.25, { send: 0.6, delay: 0.35 });

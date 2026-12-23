@@ -23,7 +23,10 @@ ITEMS.plastron_templier = {
   stats: { hp: 30, armor: 0.05 }, perLevel: { hp: 8, armor: 0.01 }, look: 'templar',
 };
 
-/** Profil attendu par `heroStats` pour la tenue `worn` ; une case vide ne porte aucun objet. */
+/**
+ * Profil attendu par `heroStats` pour la tenue `worn` ; une case vide ne porte aucun objet, sauf l'armure :
+ * torse nu = Haillons de pèlerin (+1 souffle, spec niveau section 6).
+ */
 export function profileFor(worn) {
   const items = {};
   const equipped = {};
@@ -32,6 +35,10 @@ export function profileFor(worn) {
     if (!id) continue;
     items[id] = { lvl: 1 };
     equipped[ITEMS[id].slot] = id;
+  }
+  if (!equipped.armor) {
+    items.haillons = { lvl: 1 };
+    equipped.armor = 'haillons';
   }
   return { items, equipped };
 }

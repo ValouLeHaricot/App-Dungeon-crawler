@@ -1,0 +1,188 @@
+// Une partie (spec niveau, section 6) : 3 étages, leurs monstres, le gardien, l'escalier, la mort, la fin.
+// Fonctions pures, sans rendu ; `game` est modifié en place.
+//
+//   game { seed, floorIndex, floor, monsters: [{ id, ai, encounter, alive }], guard: { id, ai, encounter },
+//          guardAlive, run: { level, xp, hp, skills }, gold, owned: Set<pièce>, worn: [pièce] }
+//   Un combat se désigne par l'index du monstre dans `monsters`, ou GUARD.
+import { generateFloor } from './etage.js';
+import { newMonster, spawnFarFrom, sees } from '../monstre.js';
+import { GPU_BUDGET, slotOf } from '../memoire.js';
+import { heroStats } from '../regles/regles.js';
+import { profileFor } from '../regles/equipement.js';
+import { newDescent } from '../regles/niveaux.js';
+import { winBattle } from '../combat/descente.js';
+
+export const GUARD = -1;
+export const LAST_FLOOR = 2;
+export const FLOOR_COUNT = LAST_FLOOR + 1;
+export const SPAWN_CALM = 2.5;    // s : à l'arrivée sur un étage et après un combat, aucun monstre n'engage
+const STARTING_PIECES = ['epee_1'];
+
+export const maxHpOf = game => heroStats(profileFor(game.worn), game.run.skills).maxHp;
+
+/** Nouvelle partie. `seed` : entier 32 bits ; les étages et la partie suivante en découlent. */
+export function newGame(seed) {
+  const game = { gold: 0, owned: new Set(STARTING_PIECES), worn: [...STARTING_PIECES] };
+  return begin(game, seed);
+}
+
+/** Étage 0, niveau 1, vie pleine ; or et pièces de `game` gardés, tenue ramenée à une tenue valide. */
+function begin(game, seed) {
+  game.seed = seed >>> 0;
+  game.worn = game.worn.filter((n, i, all) => game.owned.has(n) && all.findIndex(m => game.owned.has(m) && slotOf(m) === slotOf(n)) === i);
+  game.run = { level: 1, xp: 0, hp: 0, skills: {} };
+  restHero(game);
+  return enterFloor(game, 0);
+}
+
+/** Arrivée sur l'étage `floorIndex` : ses monstres au bout de leur ronde le plus loin de l'entrée, calmes. */
+export function enterFloor(game, floorIndex, seed = game.seed) {
+  const floor = generateFloor(seed, floorIndex), { guard } = floor;
+  Object.assign(game, {
+    floorIndex, floor, guardAlive: true,
+    monsters: floor.monsters.map(({ patrol, encounter }) => (
+      { id: encounter.foes[0].id, ai: spawnFarFrom(patrol, floor.start, SPAWN_CALM), encounter, alive: true })),
+    // Le gardien : une « ronde » d'un seul point.
+    guard: { id: guard.encounter.foes[0].id, ai: { ...newMonster([{ gx: guard.gx, gy: guard.gy }]), calm: SPAWN_CALM }, encounter: guard.encounter },
+  });
+  return game;
+}
+
+export const foeAt = (game, index) => (index === GUARD ? game.guard : game.monsters[index]);
+
+/** Monstres vivants de l'étage, gardien compris : { index, id, ai, encounter }. */
+export function living(game) {
+  const all = game.monsters.flatMap((m, index) => (m.alive ? [{ index, id: m.id, ai: m.ai, encounter: m.encounter }] : []));
+  if (game.guardAlive) all.push({ index: GUARD, ...game.guard });
+  return all;
+}
+
+/** Gardien vaincu : l'escalier est ouvert. */
+export const stairsOpen = game => !game.guardAlive;
+/** Roi vaincu : la partie est finie. */
+export const isOver = game => game.floorIndex === LAST_FLOOR && !game.guardAlive;
+
+/**
+ * Victoire contre le monstre `index` (résultat de `openBattle`) : il disparaît, les autres gardent leur
+ * place et restent calmes un moment ; vie, expérience et or (combat/descente.js). Renvoie { drops: pièces
+ * trouvées, levelsGained, regen }.
+ */
+export function onVictory(game, index, result) {
+  if (index === GUARD) game.guardAlive = false;
+  else game.monsters[index].alive = false;
+  game.floor.stairs.open = stairsOpen(game);
+  calmDown(game);
+  const { run, levelsGained, regen } = winBattle(game.run, result, maxHpOf(game));
+  game.run = run;
+  game.gold += result.gold;
+  return { drops: [], levelsGained, regen };
+}
+
+/** Aucun monstre n'engage avant SPAWN_CALM secondes. */
+export function calmDown(game) {
+  for (const { index, ai } of living(game)) {
+    foeAt(game, index).ai = { ...ai, contact: false, calm: Math.max(ai.calm, SPAWN_CALM) };
+  }
+}
+
+/** Mort : retour à l'étage 0 d'un autre donjon ; niveau et compétences perdus, or et pièces gardés. */
+export const onDefeat = game => begin(game, nextSeed(game.seed));
+/** Le roi est tombé : autre donjon, mêmes règles qu'après une mort. */
+export const onKingFallen = onDefeat;
+
+const nextSeed = seed => (Math.imul(seed ^ 0x5bd1e995, 0x9e3779b1) + 1) >>> 0;
+
+/** Vie pleine. */
+export function restHero(game) {
+  game.run.hp = newDescent(maxHpOf(game)).hp;
+}
+
+/** Ajoute des pièces au sac. */
+export function grant(game, pieces) {
+  for (const p of pieces) game.owned.add(p);
+}
+
+/**
+ * Après un combat, le chevalier en `hero` : vrai si un monstre le verrait, il repart alors de l'entrée ;
+ * un poursuivant qui la verrait est ramené à sa ronde. `blocked` : cases infranchissables des monstres.
+ */
+export function settle(game, hero, blocked) {
+  if (!living(game).some(f => sees(f.ai, hero, blocked))) return false;
+  const { start } = game.floor;
+  for (const { index, ai } of living(game)) {
+    if (sees(ai, start, blocked)) foeAt(game, index).ai = spawnFarFrom(ai.patrol, start, SPAWN_CALM);
+  }
+  return true;
+}
+
+// --- planches d'exploration en mémoire --------------------------------------------------------------
+
+const LOAD_RANGE = 8;             // cases : la planche d'un monstre est chargée à cette distance au plus…
+const KEEP_RANGE = 11;            // … et gardée jusqu'à celle-ci (pas d'aller-retour sur la limite)
+
+const tile = v => Math.floor(v + 0.5);
+const maps = new WeakMap();       // étage → plan des lieux
+
+/** Lieux d'un étage : numéro de salle, ou de couloir (après les salles), de chaque case ; lieux qui se touchent. */
+function placesOf(floor) {
+  if (maps.has(floor)) return maps.get(floor);
+  const at = new Map(), touching = [...floor.rooms, ...floor.corridors].map(() => new Set());
+  floor.rooms.forEach((r, i) => {
+    for (let gy = r.y; gy < r.y + r.h; gy++) for (let gx = r.x; gx < r.x + r.w; gx++) at.set(`${gx},${gy}`, i);
+  });
+  floor.corridors.forEach((cells, c) => {
+    const id = floor.rooms.length + c;
+    for (const [gx, gy] of [cells[0], cells.at(-1)]) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const room = at.get(`${gx + dx},${gy + dy}`);
+        if (room < floor.rooms.length) { touching[id].add(room); touching[room].add(id); }
+      }
+    }
+    for (const [gx, gy] of cells) at.set(`${gx},${gy}`, id);
+  });
+  const map = { of: p => at.get(`${tile(p.gx)},${tile(p.gy)}`), touching };
+  maps.set(floor, map);
+  return map;
+}
+
+/**
+ * Espèces dont la planche doit être en place quand le chevalier est en `hero`, la plus proche d'abord :
+ * monstres à 8 cases au plus, ou dans le même lieu (salle, couloir) ou un lieu qui le touche ; le gardien
+ * (gros), dès que le chevalier est dans sa salle, une salle voisine ou un couloir qui y mène, ou s'il est sorti
+ * et tout près. `loaded` : espèces déjà chargées, gardées un peu plus loin.
+ */
+export function nearbyTypes(game, hero, loaded = []) {
+  const places = placesOf(game.floor), here = places.of(hero);
+  const beside = place => place === here || !!places.touching[here]?.has(place);
+  const best = new Map();
+  for (const { index, id, ai } of living(game)) {
+    const d = Math.hypot(ai.gx - hero.gx, ai.gy - hero.gy), place = places.of(ai), chasing = ai.mode === 'chase';
+    let wanted = chasing || beside(place) || (loaded.includes(id) && d <= KEEP_RANGE);
+    if (index !== GUARD) wanted ||= d <= LOAD_RANGE;
+    else if (place === game.floor.guard.room) wanted ||= [...(places.touching[place] ?? [])].some(beside);
+    else wanted ||= d <= LOAD_RANGE;
+    if (wanted) best.set(id, Math.min(best.get(id) ?? Infinity, chasing ? 0 : d));
+  }
+  return [...best].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+}
+
+/** Planches d'exploration permises en même temps. `sizes` : { espèce: octets GPU }. */
+export class AtlasBudget {
+  constructor(sizes, limit = GPU_BUDGET) {
+    this.sizes = sizes;
+    this.limit = limit;
+  }
+
+  /**
+   * Espèces à avoir en place parmi `types` (les plus pressées d'abord) sans dépasser la limite avec
+   * `heroBytes`, tout le reste de ce qui est sur le GPU ; une espèce refusée laisse sa chance aux suivantes.
+   */
+  want(types, heroBytes) {
+    let bytes = heroBytes;
+    return types.filter(id => {
+      if (bytes + this.sizes[id] >= this.limit) return false;
+      bytes += this.sizes[id];
+      return true;
+    });
+  }
+}

@@ -12,11 +12,16 @@ test('équipement visible → statistiques', () => {
 });
 
 test('profil La Crypte : un objet de niveau 1 par case portée', () => {
-  assert.deepEqual(profileFor(['casque_2', 'bouclier_1']), {
-    items: { heaume_crete: { lvl: 1 }, ecu_croise: { lvl: 1 } },
-    equipped: { helmet: 'heaume_crete', shield: 'ecu_croise' },
+  assert.deepEqual(profileFor(['casque_2', 'bouclier_1', 'plastron_2']), {
+    items: { heaume_crete: { lvl: 1 }, ecu_croise: { lvl: 1 }, cotte_mailles: { lvl: 1 } },
+    equipped: { helmet: 'heaume_crete', shield: 'ecu_croise', armor: 'cotte_mailles' },
   });
-  assert.deepEqual(profileFor([]), { items: {}, equipped: {} });
+});
+
+test('torse nu = Haillons de pèlerin : +1 souffle, aucun PV', () => {
+  assert.deepEqual(profileFor([]), { items: { haillons: { lvl: 1 } }, equipped: { armor: 'haillons' } });
+  const bare = heroStats(profileFor(['epee_1'])), mail = heroStats(profileFor(['epee_1', 'plastron_2']));
+  assert.deepEqual([bare.maxHp, bare.breath - mail.breath], [BASE_HP, 1]);
 });
 
 test('chaque pièce visible désigne un objet existant', () => {

@@ -1,9 +1,8 @@
-// Monstre de la salle d'essai (spec 6.5) : il patrouille entre deux points ; s'il voit le chevalier
-// (à 3 cases au plus, sans mur ni objet entre eux), il vient vers lui ; au contact, la rencontre est
-// signalée (main.js lance la transition et le combat). Fonctions pures, sans Three.js (testées).
-//
-// Ruling C13 : en exploration, une seule planche de monstre est chargée à la fois (geôlier et roi
-// ≈ 45–47 Mo chacun) : AtlasSlot libère la précédente avant d'en charger une autre.
+// Monstre de l'étage (spec combat 6.5, spec niveau 6) : il patrouille entre deux points ; s'il voit le
+// chevalier (à 3 cases au plus, sans mur ni objet entre eux), il vient vers lui ; au contact, la rencontre
+// est signalée (niveau/aventure.js lance la transition et le combat) ; s'il le perd, il retourne à sa ronde
+// en contournant les murs. Un gardien est un monstre dont la ronde n'a qu'un point. Fonctions pures, sans
+// Three.js (testées), et AtlasPool, les planches chargées par proximité.
 import { moveWithCollision, directionIndex } from './iso.js';
 
 export const SIGHT = 3;           // cases : il voit le chevalier à cette distance au plus
@@ -32,13 +31,47 @@ export function sees(monster, hero, blocked, range = SIGHT) {
   return Math.hypot(hero.gx - monster.gx, hero.gy - monster.gy) <= range && lineOfSight(monster, hero, blocked);
 }
 
+/** Vrai si un disque de rayon RADIUS va de a à b en ligne droite sans toucher une case infranchissable. */
+function clearWay(a, b, blocked) {
+  const n = Math.max(1, Math.ceil(Math.hypot(b.gx - a.gx, b.gy - a.gy) / 0.1));
+  for (let i = 0; i <= n; i++) {
+    const x = a.gx + (b.gx - a.gx) * i / n, y = a.gy + (b.gy - a.gy) * i / n;
+    for (const dx of [-RADIUS, RADIUS]) for (const dy of [-RADIUS, RADIUS]) if (blocked(tileOf(x + dx), tileOf(y + dy))) return false;
+  }
+  return true;
+}
+
+/** Points à suivre de `from` à `to` (centres de cases voisines, puis `to`) ; direct si rien ne gêne. */
+export function wayBack(from, to, blocked) {
+  if (clearWay(from, to, blocked)) return [to];
+  const key = (x, y) => `${x},${y}`;
+  const sx = tileOf(from.gx), sy = tileOf(from.gy), goal = key(tileOf(to.gx), tileOf(to.gy));
+  const parent = new Map([[key(sx, sy), null]]), queue = [[sx, sy]];
+  for (const [x, y] of queue) {
+    if (key(x, y) === goal) break;
+    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const k = key(x + dx, y + dy);
+      if (parent.has(k) || blocked(x + dx, y + dy)) continue;
+      parent.set(k, key(x, y));
+      queue.push([x + dx, y + dy]);
+    }
+  }
+  if (!parent.has(goal)) return [to];
+  const way = [to];
+  for (let k = parent.get(goal); k; k = parent.get(k)) {
+    const [gx, gy] = k.split(',').map(Number);
+    if (!blocked(gx, gy)) way.unshift({ gx, gy });
+  }
+  return way;
+}
+
 /** Monstre au premier point de sa patrouille, en route vers le second. */
 export function newMonster(patrol) {
-  return { gx: patrol[0].gx, gy: patrol[0].gy, patrol, wp: 1, mode: 'patrol', dir: 0, anim: 'idle', contact: false, calm: 0 };
+  return { gx: patrol[0].gx, gy: patrol[0].gy, patrol, wp: 1 % patrol.length, way: null, mode: 'patrol', dir: 0, anim: 'idle', contact: false, calm: 0 };
 }
 
 /**
- * Monstre qui apparaît (le suivant de la descente) : au point de patrouille le plus loin du chevalier,
+ * Monstre qui apparaît (arrivée sur un étage) : au point de patrouille le plus loin du chevalier,
  * en route vers l'autre, calme pendant `calm` secondes (il patrouille sans le voir).
  */
 export function spawnFarFrom(patrol, hero, calm = 0) {
@@ -53,11 +86,15 @@ export function stepMonster(m, hero, dt, blocked) {
   m = { ...m, calm };
   const range = m.mode === 'chase' ? LOSE : SIGHT;
   const mode = calm === 0 && sees(m, hero, blocked, range) ? 'chase' : 'patrol';
+  // Poursuite finie : retour à la ronde par un chemin libre, point par point.
+  let way = mode === 'chase' ? null : m.mode === 'chase' ? wayBack(m, m.patrol[m.wp], blocked) : m.way ?? null;
+  if (way && Math.hypot(way[0].gx - m.gx, way[0].gy - m.gy) <= ARRIVED) way = way.length > 1 ? way.slice(1) : null;
+  m = { ...m, way };
   let wp = m.wp;
-  let target = mode === 'chase' ? hero : m.patrol[wp];
+  let target = mode === 'chase' ? hero : way ? way[0] : m.patrol[wp];
   let dist = Math.hypot(target.gx - m.gx, target.gy - m.gy);
   if (mode === 'chase' && dist <= CONTACT + 1e-9) return { ...m, mode, anim: 'idle', contact: true };
-  if (mode === 'patrol' && dist <= ARRIVED) {
+  if (mode === 'patrol' && !way && dist <= ARRIVED) {
     wp = (wp + 1) % m.patrol.length;
     target = m.patrol[wp];
     dist = Math.hypot(target.gx - m.gx, target.gy - m.gy);
@@ -78,34 +115,58 @@ export function stepMonster(m, hero, dt, blocked) {
   };
 }
 
-/** Créature montrée dans la salle pour un combat : la première du groupe. */
-export const roomMonsterOf = encounter => encounter?.foes[0]?.id ?? null;
-
 /**
- * Une place pour une seule planche de monstre (C13). `load(id)` → Promise<planche>, `dispose(planche)`.
- * Une nouvelle demande libère tout de suite la planche en place ; une planche arrivée après une demande
- * plus récente est libérée à son arrivée (sa promesse rend null).
+ * Planches de monstres sur le GPU, une par espèce, partagée par ses monstres (ruling C13 : AtlasBudget
+ * décide lesquelles). `request(ids)` : libère tout de suite les autres, charge celles qui manquent.
+ *   load(id) → Promise<données> (réseau et décodage, rien sur le GPU) ;
+ *   attach(id, données) → planche, envoyée au GPU : une seule par `turn()` (une image de jeu), et seulement si
+ *   elle est encore demandée ; dispose(planche) la retire du GPU.
+ * Un échec reste dans `failed` : l'espèce n'est retentée qu'après `retry()`.
  */
-export class AtlasSlot {
-  constructor(load, dispose) {
-    this.loadFn = load;
-    this.disposeFn = dispose;
-    this.current = null;
-    this.ticket = 0;
+export class AtlasPool {
+  constructor({ load, attach, dispose, turn = () => Promise.resolve(), onFail = () => {} }) {
+    Object.assign(this, { load, attach, dispose, turn, onFail });
+    this.atlases = new Map();
+    this.pending = new Map();     // espèce → promesse de son chargement
+    this.wanted = new Set();
+    this.failed = new Map();      // espèce → erreur
+    this.line = Promise.resolve();
   }
 
-  async load(id) {
-    this.unload();
-    const ticket = this.ticket;
-    const atlas = await this.loadFn(id);
-    if (ticket !== this.ticket) { this.disposeFn(atlas); return null; }
-    this.current = atlas;
-    return atlas;
+  get loaded() { return [...this.atlases.keys()]; }
+  get(id) { return this.atlases.get(id) ?? null; }
+
+  request(ids) {
+    this.wanted = new Set(ids);
+    for (const [id, atlas] of this.atlases) {
+      if (this.wanted.has(id)) continue;
+      this.atlases.delete(id);
+      this.dispose(atlas);
+    }
+    for (const id of ids) if (!this.atlases.has(id) && !this.pending.has(id) && !this.failed.has(id)) this.start(id);
   }
 
-  unload() {
-    this.ticket++;
-    if (this.current) this.disposeFn(this.current);
-    this.current = null;
+  start(id) {
+    const arrival = this.load(id).then(data => {
+      this.line = this.line.catch(() => {}).then(this.turn).then(() => {
+        if (this.wanted.has(id)) this.atlases.set(id, this.attach(id, data));
+      });
+      return this.line;
+    }).catch(err => {
+      this.failed.set(id, err);
+      this.onFail(id, err);
+    }).finally(() => this.pending.delete(id));
+    this.pending.set(id, arrival);
   }
+
+  /** Une fois arrivées (ou en échec) toutes les planches demandées jusque-là. */
+  async settled() {
+    while (this.pending.size) await Promise.all(this.pending.values());
+  }
+
+  retry() {
+    this.failed.clear();
+  }
+
+  clear() { this.request([]); }
 }
