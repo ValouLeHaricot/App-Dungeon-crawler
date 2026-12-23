@@ -4,7 +4,8 @@ déjà nettoyé et de la palette, en attendant de vraies images :
 - `escalier` : trémie dans une dalle, marches qui descendent vers le mur du fond, de plus en plus sombres ;
 - `arche_ouverte` : passage ouvert dans un mur du fond (entrée de couloir), le héros y passe debout ;
 - `mur_arriere_nu` : le mur du fond sans sa bannière ;
-- `coffre_ouvert` : le coffre, couvercle relevé, vide.
+- `coffre_ouvert` : le coffre, couvercle relevé, vide ;
+- `mur_bout` : le pilier d'angle sans son aile droite, au bout nu d'un mur (en miroir : sans la gauche).
 
     cd tools && python -m pixel.decor_niveau [--out ../assets/decor]
 
@@ -40,6 +41,10 @@ BAY = (12, 68)
 SPRING, RISE = 104, 34                  # naissance de l'arc, flèche
 VOUSSOIR, REVEAL = 8, 10                # largeur des claveaux, épaisseur visible du mur dans la baie
 ARCH_STONE = (19, 20, 16, 20)
+
+# Bout de mur : première colonne de l'aile droite du pilier d'angle, bas du chapiteau à cette colonne
+# (il remonte ensuite de 1 px sur 2 vers la droite).
+WING, CAPITAL = 40, 29
 
 # Coffre ouvert : ligne de jonction couvercle / caisse (px depuis le haut, pente 1 pour 2), relevé.
 LID_LIFT = 15
@@ -203,6 +208,16 @@ def open_chest(chest: np.ndarray, palette: np.ndarray) -> np.ndarray:
     return _outline(out, palette)
 
 
+def wall_end(corner: np.ndarray, palette: np.ndarray) -> np.ndarray:
+    """Pilier d'angle dont l'aile droite est retirée : le chapiteau garde son débord, le fût un bord net."""
+    out = corner.copy()
+    for x in range(WING, corner.shape[1]):
+        out[CAPITAL - (x - WING) // 2:, x] = 0
+    outlined = _outline(out, palette)
+    out[:, WING - 1:] = outlined[:, WING - 1:]
+    return out
+
+
 def _outline(rgba: np.ndarray, palette: np.ndarray) -> np.ndarray:
     """Contour de 1 px : les pixels du bord de la silhouette prennent la couleur d'encre."""
     solid = np.pad(rgba[..., 3] > 0, 1)
@@ -235,6 +250,7 @@ def build(out: Path) -> list[str]:
         "mur_arriere_nu": (wall, index["mur_arriere_droit_c"], {}),
         "arche_ouverte": (open_arch(wall, palette), index["mur_arriere_droit_c"], {}),
         "coffre_ouvert": (open_chest(load_piece(out, "coffre"), palette), chest, {"anchor_y": chest["anchor_y"] + LID_LIFT}),
+        "mur_bout": (wall_end(load_piece(out, "mur_arriere_coin"), palette), index["mur_arriere_coin"], {}),
     }
     written = []
     for name, (image, model, changes) in pieces.items():

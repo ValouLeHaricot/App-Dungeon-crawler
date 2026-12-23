@@ -44,7 +44,6 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -490,7 +489,8 @@ def check_fog(page, failures: list, shot, thumb_down, touch) -> None:
           f"({after['room']}), {after['seen']} cases vues, rien de dessiné ailleurs", failures)
     check(0 < walk["torches"] <= 4, f"en marchant : {walk['torches']} torche(s) allumée(s) au plus (≤ 4)", failures)
     mean = walk["total"] / walk["frames"]
-    check(walk["draws"] <= 200 and mean < 8, f"en marchant : {mean:.2f} ms de CPU par image en moyenne ({walk['max']:.1f} au plus, "
+    # Au plus : 33 ms (deux images à 60 Hz), la machine de test pouvant être chargée.
+    check(walk["draws"] <= 100 and mean < 8 and walk["max"] < 33, f"en marchant : {mean:.2f} ms de CPU par image en moyenne ({walk['max']:.1f} au plus, "
           f"{walk['frames']} images), {walk['draws']} appels de dessin au plus ({after['pieces']} pièces dans l'étage)", failures)
     # Escalier : le chevalier devant lui, sans pouvoir y entrer tant qu'il est fermé.
     page.evaluate("""(() => { const f = __essai.floor, s = f.stairs, back = !f.floor[(s.gy - 1) * f.w + s.gx];
@@ -501,17 +501,18 @@ def check_fog(page, failures: list, shot, thumb_down, touch) -> None:
 
 
 def check_see_through(page, args, failures: list, shot) -> None:
-    """R35 : un décor qui passe devant le héros devient translucide (mur avant en ruine, pilier) ; aucun
-    mur du fond ne le cache, même collé contre."""
+    """R35 : un décor qui passe devant le héros devient translucide : mur haut d'un couloir (0,2), pilier
+    (0,3), mur avant en ruine (0,45). Les murs du fond de sa propre salle ne passent jamais devant lui, même
+    collé contre."""
     ruin = page.evaluate("""(() => { const f = __essai.floor, free = (x, y) => !__essai.blocked(x, y);
         const low = __essai.placed.front.find(p => !p.flip && free(p.gx, p.gy) && f.rooms.some(r => p.gx >= r.x && p.gx < r.x + r.w && p.gy === r.y + r.h - 1));
         return low && [low.gx, low.gy + 0.25]; })()""")
     # Case cachée par le mur haut d'un couloir qui part vers l'avant.
     hidden = page.evaluate("""(() => { const w = __essai.placed.back.find(p => p.kind === 'wall' && p.flip
         && !__essai.blocked(p.gx - 1, p.gy - 1) && !__essai.blocked(p.gx, p.gy - 1)); return w && [w.gx - 1, w.gy - 1, w.gx, w.gy]; })()""")
-    cases = [(ruin, "front", "derrière un mur avant en ruine"), (hidden and hidden[:2], "back", "derrière le mur haut d'un couloir"),
-             (None, "inside", "derrière un pilier")]
-    for pos, group, label in cases:
+    cases = [(ruin, "front", 0.45, "derrière un mur avant en ruine"),
+             (hidden and hidden[:2], "back", 0.2, "derrière le mur haut d'un couloir"), (None, "inside", 0.3, "derrière un pilier")]
+    for pos, group, bound, label in cases:
         if group == "inside":           # la graine 1 n'a pas de pilier
             page.goto(page.url.replace("graine=1", "graine=3"))
             page.reload()
@@ -527,8 +528,8 @@ def check_see_through(page, args, failures: list, shot) -> None:
         page.evaluate(f"window.__essai.teleport({pos[0]}, {pos[1]})")
         page.wait_for_timeout(700)
         occ = page.evaluate("window.__essai.occluders")
-        check(any(o["group"] == group and o["opacity"] <= 0.451 for o in occ),
-              f"héros {label} : le décor devant lui est translucide ({occ})", failures)
+        over = [o["opacity"] for o in occ if o["group"] == group]
+        check(over and max(over) <= bound + 0.001, f"héros {label} : opacité ≤ {bound}, le décor devant lui est translucide ({occ})", failures)
         shot(f"10-{group}-translucide")
     for room in page.evaluate("window.__essai.floor.rooms"):
         x, y, w, h = (room[k] for k in "xywh")
@@ -881,13 +882,19 @@ window.__mem = { live: 0, peak: 0, log: [] };
 """
 # Son : contextes audio créés (et par quel évènement), reprises, oscillateurs (tambours de combat).
 AUDIO_PROBE = """
-window.__audio = { made: 0, by: [], resumes: 0, osc: 0 };
+window.__audio = { made: 0, by: [], resumes: 0, osc: 0, drums: [] };
 (() => {
   const A = window.AudioContext || window.webkitAudioContext;
   if (!A) return;
   const P = A.prototype;
   const r = P.resume; P.resume = function () { __audio.resumes++; return r.call(this); };
-  const o = P.createOscillator; P.createOscillator = function () { __audio.osc++; return o.call(this); };
+  const o = P.createOscillator; P.createOscillator = function () {
+    __audio.osc++;
+    const node = o.call(this), set = node.frequency.setValueAtTime;
+    // Coup grave de tambour (70 Hz) : heure du battement, dans la page.
+    node.frequency.setValueAtTime = function (f, t) { if (f === 70) __audio.drums.push(Math.round(performance.now())); return set.call(this, f, t); };
+    return node;
+  };
   window.AudioContext = class extends A {
     constructor(...a) { super(...a); __audio.made++; __audio.by.push(window.event?.type ?? null); }
   };
@@ -1234,11 +1241,14 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     # audio ; ils démarrent au premier toucher de la couche de combat.
     a0 = page.evaluate("__audio")
     tap_at(page, touch, W / 2, H * 0.3)
-    with contextlib.suppress(PlaywrightTimeout):   # 8 battements de 300 ms : 3 coups graves (oscillateurs)
-        page.wait_for_function("__audio.osc >= 3", timeout=10000)
+    page.wait_for_timeout(4000)
     a1 = page.evaluate("__audio")
-    check(a0["made"] == 0 and a1["made"] == 1 and a1["by"][0] in ("pointerup", "click") and a1["osc"] >= 3,
-          f"son débloqué au premier toucher du combat, tambours démarrés ensuite ({a0} → {a1})", failures)
+    # Coups graves aux battements 0, 3, 6 et 8 (300 ms chacun) : 900, 900 puis 600 ms entre eux, relevés dans la
+    # page ; jamais plus tôt, un peu plus tard quand la machine est chargée.
+    gaps = [b - a for a, b in zip(a1["drums"], a1["drums"][1:])][:3]
+    rhythm = len(gaps) == 3 and all(0.9 * want <= g <= 1.3 * want for g, want in zip(gaps, (900, 900, 600)))
+    check(a0["made"] == 0 and a1["made"] == 1 and a1["by"][0] in ("pointerup", "click") and rhythm,
+          f"son débloqué au premier toucher du combat, tambours démarrés ensuite, au bon rythme (écarts {gaps} ms ; {a0} → {a1})", failures)
     b = page.evaluate(f"{E}.battle")
     name = page.inner_text("#combat .c-nom")
     check(page.evaluate(f"{E}.run.index") == 1 and sorted(b["clips"]) == ["0", "hero"] and "quelette" in name,

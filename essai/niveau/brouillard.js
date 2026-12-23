@@ -5,8 +5,27 @@ import { lineOfSight } from '../monstre.js';
 
 export const DIM = 0.45;          // éclat d'une case vue, hors de vue
 const CORRIDOR_SIGHT = 4;         // cases vues autour de soi dans un couloir
+const EXIT_GLIMPSE = 2;           // cases de chaque couloir devinées depuis la salle qu'il touche
 
 const key = (gx, gy) => `${gx},${gy}`;
+
+const roomAt = (floor, x, y) => floor.rooms.find(r => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h);
+
+/**
+ * Depuis une salle : les 2 premières cases "gx,gy" de chaque couloir qui la touche, montrées assombries
+ * pour que ses sorties se voient (ruling N15). Vide en couloir.
+ */
+export function exitCells(floor, pos) {
+  const room = roomAt(floor, Math.floor(pos.gx + 0.5), Math.floor(pos.gy + 0.5)), out = new Set();
+  if (!room) return out;
+  const touches = ([x, y]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => roomAt(floor, x + dx, y + dy) === room);
+  for (const cells of floor.corridors) {
+    for (const from of [cells, [...cells].reverse()]) {
+      if (touches(from[0])) for (const [x, y] of from.slice(0, EXIT_GLIMPSE)) out.add(key(x, y));
+    }
+  }
+  return out;
+}
 
 /**
  * Cases "gx,gy" vues depuis `pos` : la salle courante entière ; en couloir, le sol à 4 cases au plus en
@@ -14,7 +33,7 @@ const key = (gx, gy) => `${gx},${gy}`;
  */
 export function visibility(floor, pos) {
   const x = Math.floor(pos.gx + 0.5), y = Math.floor(pos.gy + 0.5), out = new Set();
-  const room = floor.rooms.find(r => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h);
+  const room = roomAt(floor, x, y);
   if (room) {
     for (let gy = room.y; gy < room.y + room.h; gy++) for (let gx = room.x; gx < room.x + room.w; gx++) out.add(key(gx, gy));
     return out;
@@ -36,9 +55,10 @@ export class Fog {
     this.visible = new Set();
   }
 
-  update(visible) {
+  /** `visible` : cases en vue ; `glimpsed` : cases seulement devinées (assombries dès maintenant). */
+  update(visible, glimpsed = []) {
     this.visible = visible;
-    for (const c of visible) this.seen.add(c);
+    for (const c of [...visible, ...glimpsed]) this.seen.add(c);
   }
 
   shade(gx, gy) {

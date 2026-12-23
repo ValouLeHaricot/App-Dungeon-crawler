@@ -22,7 +22,7 @@ registerHooks({
   resolve: (name, context, next) => (name === 'three'
     ? { url: `data:text/javascript,${encodeURIComponent(FAKE_THREE)}`, shortCircuit: true } : next(name, context)),
 });
-const { Scene } = await import('three');
+const { Scene, Vector4 } = await import('three');
 const { makeLightUniforms } = await import('../rendu.js');
 const { buildFloor, floorPieces, collision, isBehind, FLOOR_DECOR_NAMES, MAX_TORCHES } = await import('./rendu-etage.js');
 
@@ -59,6 +59,29 @@ test('murs bas : seulement sur des arêtes sud et est de bord', () => {
     const low = floorPieces(f).filter(p => p.kind === 'low');
     assert.ok(low.length > 0);
     for (const p of low) assert.ok(!(p.flip ? isFloor(f, p.gx + 1, p.gy) : isFloor(f, p.gx, p.gy + 1)), `${p.gx},${p.gy}`);
+  }
+});
+
+test('salle : une arête avant sans mur bas est toujours une sortie, et une sortie n\'en a jamais', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const f = generateFloor(seed, seed % 3);
+    const low = new Set(floorPieces(f).filter(p => p.kind === 'low').map(p => `${p.gx},${p.gy},${p.flip}`));
+    for (const r of f.rooms) {
+      for (let x = r.x; x < r.x + r.w; x++) assert.equal(low.has(`${x},${r.y + r.h - 1},false`), !isFloor(f, x, r.y + r.h), `graine ${seed}`);
+      for (let y = r.y; y < r.y + r.h; y++) assert.equal(low.has(`${r.x + r.w - 1},${y},true`), !isFloor(f, r.x + r.w, y), `graine ${seed}`);
+    }
+  }
+});
+
+test('un pilier d\'angle ferme le début de chaque rangée de murs, sauf contre une arche', () => {
+  for (const f of FLOORS) {
+    const pieces = floorPieces(f), posts = new Set(pieces.filter(p => p.kind === 'corner').map(p => `${p.gx},${p.gy}`));
+    const at = new Set(pieces.filter(p => p.kind === 'wall' || p.kind === 'arch').map(p => `${p.gx},${p.gy},${p.flip}`));
+    assert.equal(posts.size, pieces.filter(p => p.kind === 'corner').length);
+    for (const p of pieces.filter(q => q.kind === 'wall')) {
+      const before = p.flip ? `${p.gx},${p.gy - 1},true` : `${p.gx - 1},${p.gy},false`;
+      assert.ok(at.has(before) || posts.has(`${p.gx},${p.gy}`), `${p.gx},${p.gy}`);
+    }
   }
 });
 
@@ -170,7 +193,7 @@ test('ordre du peintre : décor derrière ou devant un acteur selon le sol, part
         for (const p of standing) {
           const b = p.box;
           if (!p.sprite.mesh.visible || !overlap(p.sprite, hero.sprite)) continue;
-          if (collision(f, decor)(x, y) || p.kind === 'corner') continue;
+          if (collision(f, decor)(x, y)) continue;
           const front = b.x0 >= hero.gx || b.y0 >= hero.gy, back = b.x1 <= hero.gx || b.y1 <= hero.gy;
           if (front === back) continue;
           assert.equal(p.sprite.mesh.renderOrder > hero.sprite.mesh.renderOrder, front,
@@ -191,11 +214,11 @@ test('un mur haut devant le chevalier ou un monstre devient translucide, puis re
   const hidden = actorAt(wall.gx - 1, wall.gy - 1);
   view.fog.seen.add(`${wall.gx},${wall.gy}`);
   view.update(hidden, { dt: Infinity, actors: [hidden] });
-  assert.ok(piece.sprite.opacity <= 0.45 + 1e-9);
+  assert.ok(piece.sprite.opacity <= 0.2 + 1e-9);
   view.update(f.start, { dt: Infinity, actors: [actorAt(f.start.gx, f.start.gy)] });
   assert.equal(piece.sprite.opacity, 1);
   view.update(f.start, { dt: Infinity, actors: [actorAt(f.start.gx, f.start.gy), hidden] });
-  assert.ok(piece.sprite.opacity <= 0.45 + 1e-9, 'aussi pour un monstre visible');
+  assert.ok(piece.sprite.opacity <= 0.2 + 1e-9, 'aussi pour un monstre visible');
   view.update(f.start, { dt: Infinity, actors: [{ ...hidden, sprite: { ...hidden.sprite, mesh: { visible: false } } }] });
   assert.equal(piece.sprite.opacity, 1, 'pas pour un monstre caché par le brouillard');
 });
@@ -210,13 +233,42 @@ test('plusieurs murs devant le chevalier : ensemble, ils ne le cachent pas plus 
       const planes = new Map(view.pieces.filter(p => (p.kind === 'wall' || p.kind === 'arch') && p.fade < 1 && p.sprite.mesh.visible)
         .map(p => [p.flip ? `x${p.gx}` : `y${p.gy}`, p.fade]));
       if (planes.size > 1) stacked++;
-      if (planes.size) assert.ok(Math.abs([...planes.values()].reduce((t, o) => t * (1 - o), 1) - 0.55) < 1e-9);
+      if (planes.size) assert.ok(Math.abs([...planes.values()].reduce((t, o) => t * (1 - o), 1) - 0.8) < 1e-9);
     }
   }
   assert.ok(stacked > 0);
 });
 
-test('collision : empreinte des accessoires, squelette franchissable, escalier fermé, coffre ouvert libre', () => {
+test('opacité selon le décor : pilier 0,3, tonneau et mur bas 0,45', () => {
+  for (const [name, want] of [['pilier', 0.3], ['tonneau', 0.45], ['mur_avant_ruine', 0.45]]) {
+    const [f, p] = FLOORS.flatMap(o => floorPieces(o).filter(q => q.name === name && !q.flip
+      && collision(o, decor)(q.gx, q.gy - 1) === false).map(q => [o, q]))[0];
+    const view = buildFloor(decor, new Scene(), makeLightUniforms(), f);
+    const hero = name === 'mur_avant_ruine' ? actorAt(p.gx, p.gy + 0.25) : actorAt(p.gx, p.gy - 0.45);
+    view.update(hero, { dt: Infinity, actors: [hero] });
+    const piece = view.pieces.find(q => q.name === name && q.gx === p.gx && q.gy === p.gy && !q.flip);
+    assert.equal(piece.sprite.opacity, want, name);
+  }
+});
+
+test('le halo d\'une torche s\'efface avec son mur', () => {
+  let faded = 0;
+  for (const f of FLOORS) {
+    const uniforms = makeLightUniforms(), view = buildFloor(decor, new Scene(), uniforms, f), flicker = [1, 1, 1, 1];
+    for (const [gx, gy] of cellsOf(f)) {
+      if (collision(f, decor)(gx, gy)) continue;
+      const hero = actorAt(gx, gy), glows = uniforms.lights.value.map(() => new Vector4());
+      view.update(hero, { dt: Infinity, actors: [hero], glows, flicker });
+      view.torches.active.forEach(({ flame, level }, i) => {
+        assert.ok(Math.abs(glows[i].w - 0.9 * level * view.levelAt(flame.gx, flame.gy) * flame.piece.fade) < 1e-9);
+        if (flame.piece.fade <= 0.2 + 1e-9) faded++;
+      });
+    }
+  }
+  assert.ok(faded > 0);
+});
+
+test('collision : empreinte des accessoires, squelette franchissable, escalier fermé, coffre même ouvert', () => {
   const f = generateFloor(1, 1), blocked = collision(f, decor);
   for (const p of f.props) {
     const want = f.props.find(o => o.gx === p.gx && o.gy === p.gy && o.name !== 'banniere_rouge' && o.name !== 'squelette_sol');
@@ -229,7 +281,7 @@ test('collision : empreinte des accessoires, squelette franchissable, escalier f
   const c = f.chests[0];
   assert.equal(blocked(c.gx, c.gy), index.coffre.footprint);
   c.open = true;
-  assert.equal(blocked(c.gx, c.gy), false);
+  assert.equal(blocked(c.gx, c.gy), index.coffre.footprint, 'on ne se tient pas dans un coffre ouvert');
 });
 
 test('coffre ouvert : son image change', () => {

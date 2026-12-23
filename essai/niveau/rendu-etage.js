@@ -11,10 +11,13 @@ import * as THREE from 'three';
 import { gridToScreen } from '../iso.js';
 import { placeDecor, lightFlames, torchFlicker } from '../rendu.js';
 import { isBlocked } from './etage.js';
-import { visibility, Fog, DIM } from './brouillard.js';
+import { visibility, exitCells, Fog, DIM } from './brouillard.js';
 
 export const MAX_TORCHES = 4;             // torches allumées en même temps
-export const SEE_THROUGH = 0.45;          // opacité d'un décor devant un acteur (R35)
+// Opacité d'un décor devant un acteur (R35 ; rulings N13, N16) : plus il est haut, plus il s'efface.
+export const SEE_THROUGH = 0.45;          // murs bas, tonneaux, coffres
+export const WALL_SEE_THROUGH = 0.2;      // murs du fond et arches
+export const PILLAR_SEE_THROUGH = 0.3;
 const FOG_TIME = 0.35;                    // s : une case passe du noir à l'éclairé
 const TORCH_TIME = 0.4;                   // s : une torche s'allume ou s'éteint
 const FADE_TIME = 0.15;                   // s : un mur devient translucide
@@ -22,13 +25,14 @@ const DIM_TORCH_PENALTY = 3;              // cases : une torche en vue passe ava
 const TORCH_STICKINESS = 0.75;            // cases : avantage d'une torche déjà allumée (pas d'aller-retour)
 const FACE = 81;                          // px : longueur de la face d'un mur (au-delà, son chant)
 const WALL_DEPTH = 0.35, LOW_DEPTH = 0.12;   // cases : épaisseur des murs
-const ROOM_RUINS = 60, HALL_RUINS = 35;   // % des arêtes avant qui gardent un mur bas
+const HALL_RUINS = 35;                    // % des arêtes avant d'un couloir qui gardent un mur bas (salle : toutes,
+                                          // une arête avant nue y est donc toujours une sortie)
 
 const BARE = 'mur_arriere_nu', BANNER = 'mur_arriere_droit_c';
 const TORCH_WALLS = ['mur_arriere_droit', 'mur_arriere_droit_b'];
 export const FLOOR_DECOR_NAMES = [
   'sol_dalles_a', 'sol_dalles_b', 'escalier', BARE, BANNER, ...TORCH_WALLS, 'arche_ouverte',
-  'mur_arriere_coin', 'mur_avant_ruine', 'pilier', 'tonneau', 'coffre', 'coffre_ouvert', 'squelette_sol',
+  'mur_arriere_coin', 'mur_bout', 'mur_avant_ruine', 'pilier', 'tonneau', 'coffre', 'coffre_ouvert', 'squelette_sol',
 ];
 
 const key = (gx, gy) => `${gx},${gy}`;
@@ -49,6 +53,10 @@ export function floorPieces(floor) {
   const west = (x, y) => isFloor(floor, x, y) && !isFloor(floor, x - 1, y);
   const archNorth = (x, y) => rooms.has(key(x, y)) && isFloor(floor, x, y - 1) && !rooms.has(key(x, y - 1));
   const archWest = (x, y) => rooms.has(key(x, y)) && isFloor(floor, x - 1, y) && !rooms.has(key(x - 1, y));
+  // Un mur qui commence juste après une ouverture (ni mur ni arche avant lui, pas d'angle) : son bout nu est
+  // coupé net, un pilier le ferme.
+  const northStarts = (x, y) => north(x, y) && !west(x, y) && !north(x - 1, y) && !archNorth(x - 1, y);
+  const westStarts = (x, y) => west(x, y) && !north(x, y) && !west(x, y - 1) && !archWest(x, y - 1);
   // Le chant d'un mur ne se voit qu'au bout de sa rangée (murs et arches).
   const northGoesOn = (x, y) => north(x + 1, y) || archNorth(x + 1, y), westGoesOn = (x, y) => west(x, y + 1) || archWest(x, y + 1);
   const out = [];
@@ -72,11 +80,12 @@ export function floorPieces(floor) {
       }
       backWall(false);
       backWall(true);
-      if (north(gx, gy) && west(gx, gy)) {
-        out.push({ group: 'back', kind: 'corner', name: 'mur_arriere_coin', ...cell, flip: false,
+      const bare = northStarts(gx, gy) || westStarts(gx, gy);
+      if (bare || (north(gx, gy) && west(gx, gy))) {
+        out.push({ group: 'back', kind: 'corner', name: bare ? 'mur_bout' : 'mur_arriere_coin', ...cell, flip: northStarts(gx, gy),
           box: { x0: gx - 0.5, x1: gx - 0.45, y0: gy - 0.5, y1: gy - 0.45 } });
       }
-      const ruins = inRoom ? ROOM_RUINS : HALL_RUINS;
+      const ruins = inRoom ? 100 : HALL_RUINS;
       if (!isFloor(floor, gx, gy + 1) && hash(gx, gy, 1) < ruins) {
         out.push({ group: 'front', kind: 'low', name: 'mur_avant_ruine', ...cell, flip: false,
           box: { x0: gx - 0.5, x1: gx + 0.5, y0: gy + 0.5 - LOW_DEPTH, y1: gy + 0.5 } });
@@ -106,7 +115,7 @@ const backBox = ({ gx, gy }, flip) => (flip
 
 /**
  * Case infranchissable pour moveWithCollision : `true` (case entière : hors sol, escalier), l'empreinte
- * au sol d'un accessoire ou d'un coffre fermé (R36), ou `false`.
+ * au sol d'un accessoire ou d'un coffre, même ouvert (R36), ou `false`.
  */
 export function collision(floor, decor) {
   const blocked = isBlocked(floor), sizes = new Map();
@@ -114,7 +123,7 @@ export function collision(floor, decor) {
   for (const c of floor.chests) sizes.set(key(c.gx, c.gy), decor.coffre.meta.footprint);
   return (gx, gy) => {
     if (gx === floor.stairs.gx && gy === floor.stairs.gy) return true;
-    return blocked(gx, gy) && (!isFloor(floor, gx, gy) || (sizes.get(key(gx, gy)) ?? true));
+    return isFloor(floor, gx, gy) ? sizes.get(key(gx, gy)) ?? blocked(gx, gy) : true;
   };
 }
 
@@ -231,8 +240,9 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
     sprite.mesh.matrixAutoUpdate = false;
     sprite.mesh.updateMatrix();
     group.add(sprite.mesh);
-    flames.push(...lit.map(f => ({ ...f, gx: p.gx, gy: p.gy })));
-    return { ...p, sprite, fade: 1 };
+    const piece = { ...p, sprite, fade: 1 };
+    flames.push(...lit.map(f => ({ ...f, gx: p.gx, gy: p.gy, piece })));
+    return piece;
   });
   scene.add(group);
 
@@ -250,7 +260,7 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
   /** Brouillard : cases vues depuis `hero`, éclat des cases rapproché de sa valeur. */
   function updateFog(hero, dt) {
     const cell = key(Math.floor(hero.gx + 0.5), Math.floor(hero.gy + 0.5));
-    if (cell !== here) { here = cell; fog.update(visibility(floor, hero)); }
+    if (cell !== here) { here = cell; fog.update(visibility(floor, hero), exitCells(floor, hero)); }
     for (let i = 0; i < levels.length; i++) {
       if (!floor.floor[i]) continue;
       const target = fog.shade(i % floor.w, Math.floor(i / floor.w));
@@ -294,7 +304,8 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
       // Murs l'un derrière l'autre : chacun plus transparent, pour que l'ensemble laisse voir autant qu'un seul.
       const planes = new Set(over.filter(isBackWall).map(p => (p.flip ? `x${p.gx}` : `y${p.gy}`))).size;
       for (const p of over) {
-        const opacity = isBackWall(p) ? 1 - (1 - SEE_THROUGH) ** (1 / planes) : SEE_THROUGH;
+        const opacity = isBackWall(p) || p.kind === 'corner' ? 1 - (1 - WALL_SEE_THROUGH) ** (1 / Math.max(1, planes))
+          : p.name === 'pilier' ? PILLAR_SEE_THROUGH : SEE_THROUGH;
         covering.set(p, Math.min(opacity, covering.get(p) ?? 1));
       }
     }
@@ -304,11 +315,11 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
       p.sprite.opacity = p.fade * p.veil;
     }
 
-    // Une torche n'éclaire qu'une fois sa case vue ; son halo s'assombrit avec elle.
+    // Une torche n'éclaire qu'une fois sa case vue ; son halo s'assombrit avec elle, et s'efface avec son mur.
     const lights = lightUniforms.lights.value;
     const burning = torches.active.map(({ flame, level }) => {
       const seen = levelAt(flame.gx, flame.gy);
-      return { ...flame, level: level * Math.min(1, seen / DIM), haze: level * seen };
+      return { ...flame, level: level * Math.min(1, seen / DIM), haze: level * seen * (flame.piece?.fade ?? 1) };
     });
     lightFlames(burning, flicker ?? torchFlicker(Math.floor(time * 12), MAX_TORCHES), lightUniforms, glows, toScreen);
     for (let i = burning.length; i < lights.length; i++) { lights[i].set(0, 0, 0, 0); glows[i].set(0, 0, 0, 0); }

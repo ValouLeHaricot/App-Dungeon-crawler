@@ -9,8 +9,8 @@ from PIL import Image
 from pixel.decor_niveau import BAY, STEPS, build, load_piece
 from pixel.palette import ASSETS, load_palette
 
-NAMES = ["escalier", "mur_arriere_nu", "arche_ouverte", "coffre_ouvert"]
-SOURCES = ["sol_dalles_a", "mur_arriere_droit_c", "arche_grille", "coffre"]
+NAMES = ["escalier", "mur_arriere_nu", "arche_ouverte", "coffre_ouvert", "mur_bout"]
+SOURCES = ["sol_dalles_a", "mur_arriere_droit_c", "arche_grille", "coffre", "mur_arriere_coin"]
 
 
 @pytest.fixture
@@ -63,6 +63,14 @@ def test_arch_is_open_down_to_the_floor_and_high_enough_for_the_hero(folder):
     opening = np.nonzero((column == 0) & (wall[:, middle, 3] > 0))[0]
     assert len(opening) >= 125 and opening[-1] == np.nonzero(wall[:, middle, 3])[0][-1]
     assert np.array_equal(arch[:100], wall[:100])                    # le haut du mur ne change pas
+
+
+def test_wall_end_keeps_the_post_and_loses_one_wing(folder):
+    build(folder)
+    end, corner = load_piece(folder, "mur_bout"), load_piece(folder, "mur_arriere_coin")
+    assert end.shape == corner.shape
+    assert np.array_equal(end[:, :39], corner[:, :39])
+    assert not end[40:, 40:, 3].any() and end[:20, 40:, 3].any()     # plus d'aile, le chapiteau déborde
 
 
 def test_real_images_are_never_overwritten(folder):

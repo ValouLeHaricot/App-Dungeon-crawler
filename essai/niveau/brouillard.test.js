@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateFloor } from './etage.js';
-import { visibility, Fog, DIM } from './brouillard.js';
+import { visibility, exitCells, Fog, DIM } from './brouillard.js';
 
 const k = (gx, gy) => `${gx},${gy}`;
 const roomCells = r => {
@@ -62,6 +62,15 @@ test('en couloir, sur des étages générés : que du sol, à 4 cases au plus', 
       }
     }
   }
+});
+
+test('sorties : depuis une salle, les 2 premières cases de ses couloirs ; rien depuis un couloir', () => {
+  assert.deepEqual([...exitCells(BEND, { gx: 2, gy: 2 })].sort(), ['1,5', '1,6']);
+  assert.deepEqual([...exitCells(BEND, { gx: 8, gy: 3 })].sort(), ['8,5', '8,6']);
+  assert.equal(exitCells(BEND, { gx: 1, gy: 5 }).size, 0);
+  const fog = new Fog();
+  fog.update(visibility(BEND, { gx: 2, gy: 2 }), exitCells(BEND, { gx: 2, gy: 2 }));
+  assert.deepEqual([fog.shade(1, 4), fog.shade(1, 5), fog.shade(1, 6), fog.shade(1, 7)], [1, 0.45, 0.45, 0]);
 });
 
 test('brouillard : noir avant d\'être vu, éclairé en vue, 0,45 une fois quitté', () => {
