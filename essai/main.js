@@ -452,6 +452,7 @@ async function main() {
   clock = performance.now();
 
   const cost = { frames: 0, total: 0, max: 0, draws: 0 };   // temps CPU des images de l'étage (ms), appels de dessin
+  let sheetCount = 0;   // planches de monstres comptées dans la ligne de débogage
   let frames = 0;   // images affichées (la vérification s'assure que la page s'anime)
   function frame(now) {
     // L'horodatage de requestAnimationFrame est le début de l'image : il peut précéder `clock` (pris
@@ -471,6 +472,7 @@ async function main() {
     }
     transition.update(dt);
     frames++;
+    if (adventure.creatures.pool.loaded.length !== sheetCount) { sheetCount = adventure.creatures.pool.loaded.length; showDebug(); }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
