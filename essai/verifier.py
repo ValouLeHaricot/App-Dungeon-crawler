@@ -608,7 +608,7 @@ def check_memory(page, layers: list, failures: list) -> None:
               f"{other} envoyé au GPU hors du dessin d'une image, avant d'être affiché "
               f"({len(new)} envoi(s), pendant une image : {[e['inFrame'] for e in new]})", failures)
         print(f"     image la plus longue pendant le changement : {max(dts):.0f} ms")
-    page.evaluate("window.__essai.setWorn(window.__essai.hero.items.filter((n, i, a) => a.findIndex(m => m.split('_')[0] === n.split('_')[0]) === i))")
+    page.evaluate("window.__essai.setWorn(window.__essai.hero.items.filter((n, i, a) => a.findIndex(m => m.split('_')[0].replace('hache', 'epee') === n.split('_')[0].replace('hache', 'epee')) === i))")
 
 
 BATTLE = "window.__essai.battle"
