@@ -262,7 +262,7 @@
   #lancement > p { margin: -10px 0 0; font-size: 14px; letter-spacing: .04em; animation: attente 1.2s steps(2) infinite; }
   #recharger {
     position: fixed; inset: 0; z-index: 30; width: 100%; border: 0; padding: 0 24px; background: rgba(3, 3, 11, .88);
-    color: #f29936; font: inherit; font-size: 20px; font-weight: 700; line-height: 1.4; letter-spacing: .04em; cursor: pointer;
+    color: #f29936; font: inherit; font-size: 20px; font-weight: 700; line-height: 1.4; text-wrap: balance; letter-spacing: .04em; cursor: pointer;
   }
   #recharger > small { display: block; margin-top: 14px; font-size: 13px; font-weight: 600; letter-spacing: 0; color: #a48f8e; }
   #lancement[hidden], #attente[hidden], #recharger[hidden] { display: none; }
@@ -334,7 +334,7 @@
   // Le lancement et l'écran « toucher pour recharger », sans aucun module : ils marchent même si le jeu, ou Three.js
   // (CDN), ne se charge pas.
   (() => {
-    const WAIT = 30;          // s, page visible : au-delà, le programme ne viendra plus
+    const WAIT = 30;          // s, page visible, sans qu'aucun fichier n'arrive : le programme ne viendra plus
     const el = id => document.getElementById(id), button = el('recharger');
     let seconds = 0;
     const page = window.donjon = {
@@ -344,7 +344,10 @@
         button.children[1].textContent = detail;
         button.hidden = false;
       },
-      failed(detail) { page.reload('Chargement impossible — Toucher pour réessayer', detail); },
+      failed(detail) {
+        button.style.background = '#03030b';
+        page.reload('Chargement impossible — Toucher pour réessayer', detail);
+      },
       progress(part) {
         const percent = Math.round(4 + 96 * part), bar = document.querySelector('#lancement > div');
         bar.firstElementChild.style.width = `${percent}%`;
@@ -353,6 +356,7 @@
       /** Le programme est là : c'est lui qui signale les échecs, désormais. */
       started() {
         clearInterval(watch);
+        arrivals?.disconnect();
         removeEventListener('error', broken, true);
         button.hidden = true;
       },
@@ -361,6 +365,8 @@
     // Module introuvable (évènement sur sa balise) ou erreur en le lisant.
     const broken = e => { if (e.target === window || e.target.tagName === 'SCRIPT') lost(); };
     const watch = setInterval(() => { if (!document.hidden && ++seconds >= WAIT) lost(); }, 1000);
+    const arrivals = window.PerformanceObserver && new PerformanceObserver(() => { seconds = 0; });
+    arrivals?.observe({ type: 'resource' });
     button.addEventListener('click', () => location.reload());
     addEventListener('error', broken, true);
   })();

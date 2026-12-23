@@ -34,6 +34,12 @@ introuvable : ses monstres dorment, nouvel essai au toucher.
 Butin et sac (`check_loot`) : coffre ouvert en marchant contre lui, « Trouvé : … », pièce portée ou au sac (point sur
 l'icône), sac ouvert (tout est figé, ses touchers ne font ni marcher ni combattre), pièce équipée visible en
 exploration et en combat, pièce qui ne se charge pas, butin sur l'écran de victoire, planche lente mais vivante.
+Lancement (`check_launch`) : écran de chargement et commandes cachées jusqu'à la première image ; un fichier perdu une
+fois est redemandé ; perdu pour de bon, ou Three.js injoignable : « Chargement impossible », en français, un toucher
+recharge ; page cachée 33 s en plein transfert : le lancement va au bout. Incidents (`check_incidents`) : une erreur dans
+une image ne fige pas le jeu, dix de suite proposent de recharger ; page cachée doigt posé : le chevalier s'arrête et un
+nouveau toucher marche ; combat ouvert page cachée : en pause ; contexte WebGL perdu : combat et tambours arrêtés.
+Premier combat à 10 Mbit/s et 60 ms (`check_first_fight`) : durée d'écran noir ; planche de combat lente : « Chargement… ».
 `--three` sert Three.js depuis un fichier local quand le CDN n'est pas joignable.
 """
 from __future__ import annotations
@@ -132,6 +138,8 @@ def main() -> int:
             print(f"\n{len(failures)} échec(s) ({args.seulement} seulement)")
             return 1 if failures else 0
         if not args.combat_only and not args.partie_only:
+            check_launch(pw, base, args, failures)
+            check_incidents(pw, base, args, failures)
             check_page(pw, base, args, failures)
         if not args.partie_only:
             check_battle(pw, base, args, failures)
@@ -825,11 +833,11 @@ def check_battle(pw, base: str, args, failures: list) -> None:
           and state["gpu"] == before,
           f"échec de la mise en place : rejeté ({failed}), couche fermée, salle reprise, textures GPU {before} → {state['gpu']}", failures)
     # Une pièce de la tenue ne se charge pas pendant qu'une autre est encore en route : celle qui arrive
-    # après l'échec n'est ni ajoutée ni envoyée au GPU.
+    # après l'échec n'est ni ajoutée ni envoyée au GPU. (Pièces non portées : celles qui le sont ont été chargées d'avance.)
     page.evaluate("""(() => { const f = window.fetch; window.__fetch = f;
-        window.fetch = (u, o) => String(u).includes('hero-combat/plastron_2.json') ? new Promise(r => setTimeout(r, 1500)).then(() => f(u, o))
-          : String(u).includes('hero-combat/casque_1.json') ? Promise.reject(new Error('casque introuvable')) : f(u, o); })()""")
-    failed = page.evaluate("""window.__essai.openBattle({ foes: ['ghoul'], worn: ['casque_1', 'plastron_2'] })
+        window.fetch = (u, o) => String(u).includes('hero-combat/plastron_templier.json') ? new Promise(r => setTimeout(r, 1500)).then(() => f(u, o))
+          : String(u).includes('hero-combat/casque_2.json') ? Promise.reject(new Error('casque introuvable')) : f(u, o); })()""")
+    failed = page.evaluate("""window.__essai.openBattle({ foes: ['ghoul'], worn: ['casque_2', 'plastron_templier'] })
         .then(() => 'ouvert', e => e.message)""")
     page.wait_for_timeout(2500)
     leaked = page.evaluate("window.__essai.gpuTextures")
@@ -931,7 +939,8 @@ DARK = (3, 3, 11)        # volet : couleur la plus sombre de la palette
 WHITE = (250, 244, 222)  # flash : la plus claire
 
 
-def open_page(pw, base: str, args, hash_: str, errors: list):
+def new_page(pw, args, errors: list):
+    """Page vide d'un téléphone simulé, avec les relevés (mémoire, son)."""
     browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome",
                                  args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader",
                                        "--disable-background-networking", "--no-first-run"])
@@ -948,10 +957,18 @@ def open_page(pw, base: str, args, hash_: str, errors: list):
         document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
         document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
     }});""")
-    page.goto(f"{base}/essai/index.html#{hash_}")
-    page.wait_for_function("window.__essai && window.__essai.ready", timeout=30000)
     cdp = page.context.new_cdp_session(page)
     return browser, page, lambda kind, pts: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": pts})
+
+
+READY = "window.__essai && window.__essai.ready"
+
+
+def open_page(pw, base: str, args, hash_: str, errors: list):
+    browser, page, touch = new_page(pw, args, errors)
+    page.goto(f"{base}/essai/index.html#{hash_}")
+    page.wait_for_function(READY, timeout=30000)
+    return browser, page, touch
 
 
 def snap(page, args, name: str) -> np.ndarray:
@@ -1097,6 +1114,7 @@ WATCH = """window.__veille = { hidden: [], missing: [], gaps: [], chases: [], sh
 def check_adventure(pw, base: str, args, failures: list) -> None:
     """La partie (spec niveau) : étage → rencontre → combat → retour, gardien, escalier, étages, mort, fin."""
     errors: list = []
+    check_first_fight(pw, base, args, failures, errors)
     check_encounter(pw, base, args, failures, errors)
     check_neighbour(pw, base, args, failures, errors)
     check_run(pw, base, args, failures, errors)
@@ -1110,6 +1128,200 @@ def check_adventure(pw, base: str, args, failures: list) -> None:
     check_silent_network(pw, base, args, failures)
     check_direct_fights(pw, base, args, failures, errors)
     check(not errors, f"partie : aucune erreur console ({errors})", failures)
+
+
+HIDE = """hidden => { Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange')); }"""
+LAUNCH = """(() => { const seen = id => { const e = document.getElementById(id); return !!e && getComputedStyle(e).display !== 'none'; };
+    return { cover: seen('lancement'), ui: seen('ui'), button: seen('recharger') ? document.getElementById('recharger').innerText : null,
+        bar: parseFloat(document.querySelector('#lancement i').style.width) || 0 }; })()"""
+
+
+def check_launch(pw, base: str, args, failures: list) -> None:
+    """Premier chargement : écran de lancement, fichier perdu une fois, puis pour de bon, Three.js injoignable, page
+    cachée plus longtemps que le délai de 30 s en plein transfert."""
+    url = f"{base}/essai/index.html#sans-monstre&graine=1"
+    errs: list = []
+    browser, page, touch = new_page(pw, args, errs)
+    held: list = []
+    page.route("**/hero/corps.png", lambda r: held.append(r))
+    lost: list = []
+    page.route("**/decor/tonneau.png", lambda r: (lost.append(r), r.abort() if len(lost) == 1 else r.continue_()))
+    page.goto(url)
+    page.wait_for_function("parseFloat(document.querySelector('#lancement i').style.width) > 15", timeout=10000)
+    page.wait_for_timeout(1500)
+    st = page.evaluate(LAUNCH)
+    snap(page, args, "l1-lancement")
+    check(st["cover"] and not st["ui"] and st["button"] is None and 15 < st["bar"] < 100,
+          f"lancement : écran de chargement et sa barre, ni commandes ni sac ({st})", failures)
+    # Page cachée 33 s, le plus gros fichier en route : son délai ne court pas.
+    page.evaluate(HIDE, True)
+    page.wait_for_timeout(33000)
+    page.evaluate(HIDE, False)
+    page.wait_for_timeout(1500)
+    st, n = page.evaluate(LAUNCH), len(held)
+    held[0].continue_()
+    page.wait_for_function(READY, timeout=15000)
+    end = page.evaluate(LAUNCH)
+    check(st["cover"] and st["button"] is None and n == len(held) == 1 and not end["cover"] and end["ui"] and end["button"] is None,
+          f"page cachée 33 s en plein chargement : le transfert reprend, le jeu se lance ({n} requête, {end})", failures)
+    check(len(lost) == 2, f"fichier perdu une fois au lancement : redemandé, le jeu se lance ({len(lost)} requêtes)", failures)
+    check(not [e for e in errs if "ERR_FAILED" not in e], f"lancement : aucune autre erreur ({errs})", failures)
+
+    # Perdu pour de bon : un écran, un bouton ; le réseau revenu, le toucher relance.
+    page.unroute("**/hero/corps.png")
+    page.unroute("**/decor/tonneau.png")
+    page.route("**/decor/tonneau.png", lambda r: r.abort())
+    page.reload()
+    page.wait_for_function("!document.getElementById('recharger').hidden", timeout=20000)
+    st = page.evaluate(LAUNCH)
+    snap(page, args, "l2-echec")
+    check(st["button"].startswith("Chargement impossible — Toucher pour réessayer") and "tonneau.png : connexion coupée" in st["button"] and "fetch" not in st["button"] and not st["ui"],
+          f"fichier perdu pour de bon : écran d'échec en français ({st['button']!r})", failures)
+    page.unroute("**/decor/tonneau.png")
+    tap_at(page, touch, W / 2, H * 0.6)
+    page.wait_for_function(READY, timeout=20000)
+    check(page.evaluate(LAUNCH)["button"] is None, "toucher l'écran d'échec, réseau revenu : le jeu se lance", failures)
+    browser.close()
+
+    # Three.js (CDN) injoignable : aucun module ne s'exécute, l'écran d'échec vient quand même.
+    browser, page, touch = new_page(pw, args, [])
+    page.unroute(CDN)
+    page.route(CDN, lambda r: r.abort())
+    page.goto(url)
+    page.wait_for_function("!document.getElementById('recharger').hidden", timeout=15000)
+    st = page.evaluate(LAUNCH)
+    snap(page, args, "l3-echec-cdn")
+    check(st["button"].startswith("Chargement impossible — Toucher pour réessayer"), f"Three.js injoignable : écran d'échec ({st['button']!r})", failures)
+    page.unroute(CDN)
+    # Muet : l'écran d'échec vient du guet, au bout de 30 s ; la réponse enfin là, le jeu se lance quand même.
+    mute: list = []
+    page.route(CDN, lambda r: mute.append(r))
+    page.reload(wait_until="commit")
+    page.wait_for_timeout(20000)
+    early = page.evaluate(LAUNCH)["button"]
+    page.wait_for_function("!document.getElementById('recharger').hidden", timeout=20000)
+    for route in mute:
+        route.fulfill(path=str(args.three), content_type="text/javascript", headers={"access-control-allow-origin": "*"}) if args.three else route.continue_()
+    page.wait_for_function(READY, timeout=20000)
+    check(early is None and page.evaluate(LAUNCH)["button"] is None, "Three.js sans réponse : écran d'échec au bout de 30 s, retiré si le jeu arrive enfin", failures)
+    browser.close()
+
+
+def check_incidents(pw, base: str, args, failures: list) -> None:
+    """Erreur dans une image, page cachée doigt posé, combat ouvert page cachée, contexte WebGL perdu en combat."""
+    errs: list = []
+    browser, page, touch = open_page(pw, base, args, "sans-monstre&graine=1", errs)
+    # Page cachée pendant la marche : le lever du doigt n'arrive jamais.
+    for name, hide, show in (("cachée", f"({HIDE})(true)", f"({HIDE})(false)"),
+                             ("pagehide", "dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))", "0")):
+        touch("touchStart", [{"x": STICK_AT[0], "y": STICK_AT[1], "id": 1}])
+        touch("touchMove", [{"x": STICK_AT[0], "y": STICK_AT[1] + 45, "id": 1}])
+        page.wait_for_function(f"{E}.player.action === 'walk'", timeout=5000)
+        page.evaluate(hide)
+        page.evaluate(show)
+        page.wait_for_timeout(150)
+        still = page.evaluate(f"[{E}.player.action, {E}.stickVisible]")
+        touch("touchCancel", [])
+        touch("touchStart", [{"x": STICK_AT[0], "y": STICK_AT[1], "id": 2}])
+        touch("touchMove", [{"x": STICK_AT[0], "y": STICK_AT[1] - 45, "id": 2}])
+        page.wait_for_timeout(200)
+        again = page.evaluate(f"[{E}.player.action, {E}.stickVisible]")
+        touch("touchEnd", [])
+        check(still == ["idle", False] and again == ["walk", True], f"doigt posé, page {name} : le chevalier s'arrête ({still}) ; un nouveau toucher le fait marcher ({again})", failures)
+
+    # Combat ouvert page cachée : en pause dès l'ouverture, il reprend au retour.
+    page.evaluate(HIDE, True)
+    page.evaluate(f"void {E}.openBattle({{ foes: ['ghoul'] }})")
+    page.wait_for_function(f"!!{E}.battle", timeout=30000)
+    paused = page.evaluate(f"{E}.combat.paused")
+    page.evaluate(HIDE, False)
+    check(paused and not page.evaluate(f"{E}.combat.paused"), "combat ouvert page cachée : en pause, puis il reprend au retour", failures)
+    tap_at(page, touch, W / 2, H * 0.3)
+    page.wait_for_function(f"{E}.battle.mode === 'choose' && __audio.osc > 2", timeout=60000)
+    # Une image en erreur, en combat : la suivante se dessine.
+    throw = """n => { const h = window.__essai.%s, draw = h.draw; window.__fautes = 0;
+        h.draw = function (...a) { if (++window.__fautes > n) { h.draw = draw; return draw.apply(h, a); } throw new Error('image ratée'); }; }"""
+    page.evaluate(f"(() => {{ const c = {E}.combat, u = c.update; c.update = () => {{ c.update = u; throw new Error('image ratée'); }}; }})()")
+    page.wait_for_timeout(200)
+    n = page.evaluate(f"{E}.frames")
+    page.wait_for_timeout(600)
+    check(page.evaluate(f"{E}.frames") > n + 3 and len(errs) == 1 and "image ratée" in errs[0], f"une image en erreur pendant un combat : notée, le jeu continue ({errs})", failures)
+    # Contexte perdu : combat et tambours s'arrêtent derrière le bandeau.
+    page.evaluate("document.getElementById('jeu').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()")
+    page.wait_for_function("!document.getElementById('recharger').hidden", timeout=5000)
+    a = page.evaluate(f"[{E}.combat.paused, {E}.frames, __audio.osc]")
+    page.evaluate(HIDE, True)
+    page.evaluate(HIDE, False)
+    page.wait_for_timeout(1500)
+    b = page.evaluate(f"[{E}.combat.paused, {E}.frames, __audio.osc]")
+    check(a[0] and a == b, f"contexte WebGL perdu en combat : combat et tambours arrêtés ([pause, images, notes] {a} → {b})", failures)
+    browser.close()
+
+    errs = []
+    browser, page, touch = open_page(pw, base, args, "sans-monstre&graine=1", errs)
+    page.evaluate(throw % "hero", 1)
+    page.wait_for_timeout(700)
+    st, n = page.evaluate(LAUNCH), page.evaluate(f"{E}.frames")
+    page.wait_for_timeout(500)
+    check(st["button"] is None and page.evaluate(f"{E}.frames") > n + 3 and len(errs) == 1, f"une image en erreur dans la salle : notée, le jeu continue ({errs})", failures)
+    page.evaluate(throw % "hero", 10 ** 6)
+    page.wait_for_function("!document.getElementById('recharger').hidden", timeout=15000)
+    st = page.evaluate(LAUNCH)
+    snap(page, args, "l4-jeu-arrete")
+    check("Toucher pour recharger" in st["button"] and len(errs) == 2, f"erreur à chaque image : une seule trace, puis {st['button']!r}", failures)
+    tap_at(page, touch, W / 2, H / 2)
+    page.wait_for_function(f"{READY} && document.getElementById('recharger').hidden", timeout=20000)
+    check(True, "toucher : la page se recharge", failures)
+    browser.close()
+
+
+# Temps passé écran entièrement noir (volet fermé), et part de ce temps où « Chargement… » se lit.
+BLACK = """window.__noir = { total: 0, said: 0 }; (function c(last) { const now = performance.now(), t = window.__essai.transition;
+  if (t.visible && t.cover >= 1) { __noir.total += now - last; if (document.getElementById('attente')?.hidden === false) __noir.said += now - last; }
+  requestAnimationFrame(() => c(now)); })(performance.now());"""
+
+
+def check_first_fight(pw, base: str, args, failures: list, errors: list) -> None:
+    """À 10 Mbit/s et 60 ms, le premier combat, au plus tôt (chevalier posé contre un monstre dès la première image),
+    s'ouvre sans noir qui dure ; et si sa planche tarde, « Chargement… » se lit sur le noir."""
+    go = f"""(() => {{ const e = {E}; const iv = setInterval(() => {{ if (e.paused) return clearInterval(iv); const m = e.monsters[0];
+        const q = [[.8, 0], [-.8, 0], [0, .8], [0, -.8]].map(d => [m.gx + d[0], m.gy + d[1]]).find(q => !e.blocked(Math.floor(q[0] + .5), Math.floor(q[1] + .5)));
+        if (q) e.teleport(...q); }}, 150); }})()"""
+    browser, page, touch = new_page(pw, args, errors)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Network.enable")
+    cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 60, "downloadThroughput": 1.25e6, "uploadThroughput": 5e5})
+    page.goto(f"{base}/essai/index.html#graine=1&auto")
+    page.wait_for_function(READY, timeout=60000)
+    first = page.evaluate("performance.now()") / 1000
+    tap_at(page, touch, W / 2, H * 0.6)                     # son débloqué : les bruitages se chargent aussi
+    page.evaluate(BLACK)
+    page.evaluate(go)
+    page.wait_for_function(f"!!{E}.battle", timeout=60000)
+    page.wait_for_timeout(300)
+    dark = page.evaluate("__noir.total") / 1000
+    check(dark < 1.5, f"réseau à 10 Mbit/s : jeu prêt en {first:.1f} s ; premier combat ouvert après {dark:.1f} s de noir", failures)
+    snap(page, args, "l5-premier-combat")
+    browser.close()
+
+    browser, page, touch = new_page(pw, args, errors)
+    held: list = []
+    page.route("**/monstres/ghoul/corps.png", lambda r: held.append(r))
+    page.goto(f"{base}/essai/index.html#graine=1&auto")
+    page.wait_for_function(READY, timeout=30000)
+    page.evaluate(BLACK)
+    page.evaluate(go)
+    page.wait_for_function("__noir.total > 2500", timeout=60000)
+    img = snap(page, args, "l6-combat-en-chargement")
+    st = page.evaluate("({ ...__noir, text: document.getElementById('attente').textContent })")
+    lit = int((img[img.shape[0] // 2:].max(axis=2) > 90).sum())
+    for route in held:
+        route.continue_()
+    page.wait_for_function(f"!!{E}.battle && document.getElementById('attente').hidden && !{E}.transition.visible", timeout=30000)
+    check(st["said"] > 800 and 900 < st["total"] - st["said"] < 1500 and st["text"] == "Chargement…" and lit > 500,
+          f"planche de combat en retard : « Chargement… » visible sur le noir au bout de {(st['total'] - st['said']) / 1000:.1f} s ({lit} pixels clairs), parti à l'ouverture", failures)
+    browser.close()
 
 
 def check_encounter(pw, base: str, args, failures: list, errors: list) -> None:
@@ -1331,7 +1543,7 @@ def check_run(pw, base: str, args, failures: list, errors: list, seed: int = 2, 
         if index == 2:
             break
         check(page.evaluate(f"{E}.partie.guardAlive") is False
-              and page.evaluate("document.getElementById('indice').textContent") == "L’escalier s’ouvre",
+              and page.evaluate("document.getElementById('indice').textContent").startswith("L’escalier s’ouvre"),
               f"étage {index} : gardien vaincu, l'escalier s'ouvre", failures)
         s = f["stairs"]
         near = f"Math.hypot({E}.player.gx - {s['gx']}, {E}.player.gy - {s['gy']}) < 1.6"
@@ -1389,6 +1601,8 @@ def check_neighbour(pw, base: str, args, failures: list, errors: list) -> None:
     st = page.evaluate(f"""({{ foes: {E}.monsters.map(m => m.index), b: {E}.monsters.find(m => m.index === 1),
         at: [{E}.player.gx - {E}.floor.start.gx, {E}.player.gy - {E}.floor.start.gy] }})""")
     page.wait_for_timeout(1500)
+    hint = page.evaluate("document.getElementById('indice').textContent")
+    check(hint == "Tu te replies à l’entrée", f"le chevalier ramené à l'entrée : c'est dit ({hint!r})", failures)
     check(0 not in st["foes"] and st["at"] == [0, 0] and abs(st["b"]["gx"] - b0["gx"]) + abs(st["b"]["gy"] - b0["gy"]) < 1
           and st["b"]["calm"] > 1.5 and not page.evaluate(f"{E}.paused"),
           f"voisin en vue après la victoire : chevalier à l'entrée {st['at']}, l'autre monstre à sa place, calme {st['b']['calm']:.1f} s", failures)
@@ -1701,8 +1915,8 @@ def check_silent_network(pw, base: str, args, failures: list) -> None:
     tap_at(page, touch, W / 2, H * 0.25)
     page.wait_for_function(f"{E}.monsters.find(m => m.index === 1).awake && getComputedStyle(document.getElementById('erreur')).display === 'none'", timeout=15000)
     check(True, "requête abandonnée après 30 s, réseau revenu : le monstre arrive, message effacé", failures)
-    # Planche de combat introuvable (squelette : celle de la goule est déjà dans le cache d'images du navigateur).
-    page.evaluate(f"{E}.partie.monsters[1].encounter = {{ foes: [{{ id: 'skeleton' }}], floorIndex: 0 }}")
+    # Planche de combat introuvable (le roi, absent de cet étage : celles de l'étage sont chargées d'avance).
+    page.evaluate(f"{E}.partie.monsters[1].encounter = {{ foes: [{{ id: 'king' }}], floorIndex: 0 }}")
     page.route("**/monstres/*/corps.png", lambda r: r.fulfill(status=404, body="absent"))
     meet = f"""(() => {{ const e = {E}, b = e.partie.monsters[1], c = b.ai.patrol[0];
         b.ai = {{ ...b.ai, gx: c.gx, gy: c.gy, calm: 0 }};

@@ -166,6 +166,7 @@ class Actor {
 export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, present }) {
   let battle = null;
   let opening = false;   // mise en place en cours (chargements)
+  let halted = false;    // jeu arrêté pour de bon : la pause ne se lève plus
 
   async function load(base, name) {
     const [meta, texture] = await Promise.all([loadJSON(`${base}${name}.json`), loadTexture(`${base}${name}.png`, false)]);
@@ -420,6 +421,7 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       // Appli en arrière-plan (appel, verrouillage) : le combat se met en pause, sans « raté » au retour.
       // pagehide / pageshow aussi (Safari : changement d'onglet, retour arrière depuis le cache).
       const background = hidden => {
+        if (halted) return;
         if (hidden) { combat.pause(); sfx.suspend(true); } else { combat.resume(); sfx.suspend(false); }
       };
       const onVisibility = () => background(document.hidden);
@@ -548,7 +550,10 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
     openBattle,
     get active() { return !!battle; },
     /** Jeu arrêté pour de bon. */
-    halt() { battle?.combat.pause(); },
+    halt() {
+      halted = true;
+      battle?.combat.pause();
+    },
     frame(dt) { if (!battle) return; const b = battle; b.step(dt); if (battle === b) b.render(); },
     /** État pour la vérification automatique. */
     get debug() {
