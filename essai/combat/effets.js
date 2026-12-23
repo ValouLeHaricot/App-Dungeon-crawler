@@ -5,6 +5,7 @@
 // D'après les effets de La Crypte (src/render/fx.js), redessinés en pixels.
 // La caméra reste en arrière (zoom 1) : chiffres, anneau et étincelles sont en gros pixels (BIG), lisibles au pouce.
 import * as THREE from 'three';
+import { FLATNESS } from './arene.js';
 
 // Couleurs de la palette (assets/palette.json).
 export const C = {
@@ -72,9 +73,9 @@ export function pixelText(text, color) {
   return cv;
 }
 
-/** Ellipse en pixels (contour d'épaisseur `t`), rapport 2:1 si `flat` (au sol). */
+/** Ellipse en pixels (contour d'épaisseur `t`), vue en raccourci si `flat` (au sol). */
 function ringCanvas(r, color, { flat = false, t = 1 } = {}) {
-  const ry = flat ? Math.max(1, Math.round(r / 2)) : r;
+  const ry = flat ? Math.max(1, Math.round(r * FLATNESS)) : r;
   const w = 2 * r + 3, h = 2 * ry + 3;
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
@@ -222,7 +223,7 @@ export class Effects {
     const n = Math.round(6 + 10 * k);
     for (let i = 0; i < n; i++) {
       const a = r() * Math.PI * 2, d = Math.sqrt(r()) * (5 + 6 * k);
-      this.stain(x + Math.cos(a) * d, y + Math.sin(a) * d / 2, r() < 0.5 ? C.bloodDark : C.blood, r() < 0.3 ? 2 : 1);
+      this.stain(x + Math.cos(a) * d, y + Math.sin(a) * d * FLATNESS, r() < 0.5 ? C.bloodDark : C.blood, r() < 0.3 ? 2 : 1);
     }
   }
 

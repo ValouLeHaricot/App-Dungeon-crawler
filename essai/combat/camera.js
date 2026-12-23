@@ -10,7 +10,7 @@
 // Elle reste en arrière (façon Pokémon) : un seul plan large, fixe, pour tout le combat, sur le décor peint. Seuls le
 // coup final et le cri d'un monstre s'en rapprochent, deux fois. Elle ne montre jamais un bord de l'image, secousse
 // comprise ; sous l'image, le bas uni continue.
-import { HERO_FEET } from './arene.js';
+import { HERO_FEET, UNDER_HERO, BODY } from './arene.js';
 
 export const SHOTS = ['wide', 'push', 'foe', 'final', 'scream', 'dead', 'win'];
 
@@ -19,7 +19,6 @@ export const SHOTS = ['wide', 'push', 'foe', 'final', 'scream', 'dead', 'win'];
 export const STAGE = { top: 0.1, bottom: 0.64 };
 const CLOSER = 2;                  // coup final et cri : zoom, en fois celui du plan large
 const BASE_MIN = { w: 340, h: 500 };   // pixels du monde : plus petit cadre du plan large
-const UNDER_HERO = 22;             // pixels sous le point d'ancre du chevalier : sa jambe avancée
 const SNAP_ZOOM = 0.02, SNAP_POS = 0.25;
 
 /**
@@ -54,7 +53,8 @@ export function shotTarget(name, { view, backdrop, hero, target }) {
   if (!SHOTS.includes(name)) throw new Error(`plan inconnu : ${name}`);
   const { x0, y0, zoom } = wideView(view, backdrop);
   // Gros plan sur l'impact, entre le chevalier et sa cible.
-  if (name === 'final') return centerFor((hero.x + target.x) / 2, (hero.y - hero.h * 0.55 + target.y - target.h * 0.55) / 2, zoom * CLOSER, view);
+  const chest = a => a.y - a.h * BODY.Spine02;
+  if (name === 'final') return centerFor((hero.x + target.x) / 2, (chest(hero) + chest(target)) / 2, zoom * CLOSER, view);
   // Gros plan sur la créature qui crie, entière (le roi est grand).
   if (name === 'scream') return centerFor(target.x, target.y - target.h / 2, zoom * CLOSER, view);
   return { x: x0 + view.w / zoom / 2, y: y0 + view.h / zoom / 2, zoom };

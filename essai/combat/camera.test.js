@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Camera, SHOTS, STAGE, shotTarget, wideView, baseZoom } from './camera.js';
-import { PLAIN, homeOf } from './arene.js';
-import { gridToScreen, gameViewport } from '../iso.js';
+import { PLAIN, homeOf, toWorld } from './arene.js';
+import { gameViewport } from '../iso.js';
 
 const VIEW = { w: 393, h: 852 };                     // iPhone 15, facteur 3
 const VIEWS = [[360, 640], [360, 780], [393, 852], [440, 956], [360, 956], [440, 640], [540, 960]].map(([w, h]) => ({ w, h }));
 const CLOSE = ['final', 'scream'];
-const at = (who, box) => { const g = homeOf(who, 3), p = gridToScreen(g.gx, g.gy); return { x: p.x, y: p.y, ...box }; };
+const at = (who, box) => ({ ...toWorld(homeOf(who, 3)), ...box });
 const hero = at('hero', { w: 60, h: 96 });
 const foes = [at(0, { w: 70, h: 100 }), at(1, { w: 60, h: 95 }), at(2, { w: 60, h: 95 })];
 const king = at(0, { w: 120, h: 140 });
@@ -17,9 +17,9 @@ const camera = (view, extra = {}, random = () => 0.5) =>
   new Camera({ view, backdrop: PLAIN, plan: name => shotTarget(name, ctx({ view, ...extra })), random });
 
 /** Rectangle du monde qu'occupe l'idle d'une planche (toutes images confondues), pieds en `p`. */
-function silhouette(sheet, k, p) {
+function silhouette(sheet, p) {
   const { anchor: [ax, ay], anims } = JSON.parse(readFileSync(new URL(`../../assets/${sheet}.json`, import.meta.url), 'utf8'));
-  const r = anims.idle.rects[k].filter(q => q[2] > 0);
+  const r = anims.idle.rects.find(f => f?.length).filter(q => q[2] > 0);
   return {
     x0: p.x - ax + Math.min(...r.map(q => q[4])), x1: p.x - ax + Math.max(...r.map(q => q[4] + q[2])),
     y0: p.y - ay + Math.min(...r.map(q => q[5])), y1: p.y - ay + Math.max(...r.map(q => q[5] + q[3])),
@@ -45,9 +45,9 @@ test('écran que le facteur entier laisse très large (iPhone SE, petit Android)
 
 test('plan large : chevalier et 3 monstres (roi compris), épée comprise, dans la bande d’action', () => {
   const actors = [
-    silhouette('hero-combat/corps', 5, hero), silhouette('hero-combat/epee_longue', 5, hero), silhouette('hero-combat/bouclier_1', 5, hero),
-    ...['ghoul', 'skeleton', 'jailer', 'king'].map(id => silhouette(`monstres/${id}/corps`, 1, foes[0])),
-    ...['ghoul', 'skeleton'].flatMap(id => [1, 2].map(i => silhouette(`monstres/${id}/corps`, 1, foes[i]))),
+    silhouette('hero-combat/corps', hero), silhouette('hero-combat/epee_longue', hero), silhouette('hero-combat/bouclier_1', hero),
+    ...['ghoul', 'skeleton', 'jailer', 'king'].map(id => silhouette(`monstres/${id}/corps`, foes[0])),
+    ...['ghoul', 'skeleton'].flatMap(id => [1, 2].map(i => silhouette(`monstres/${id}/corps`, foes[i]))),
   ];
   for (const view of VIEWS) {
     const v = wideView(view, PLAIN);
