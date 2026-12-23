@@ -46,6 +46,7 @@ const ACTOR_BOX = { half: 26, h: 112 };
 const SEEN_MARGIN = 12;           // px : un monstre n'engage que s'il est à l'écran, avec cette marge
 const HINT_MS = 2400;             // indice affiché (« Le gardien tient encore l'escalier »)
 const FOUND_MS = 1500;            // « Trouvé : … »
+const RETRY_MS = 4000;            // arme pas chargée : nouvel essai
 const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus d'aide au premier pas
 
 // Pièces de décor de l'étage et de l'arène de combat. Leur placement (`place`), leur ancre et leurs
@@ -199,9 +200,10 @@ async function main() {
 
   const { mesh: post, scene: postScene } = makePost(gameTarget, GAME);
 
-  // Tenue `game.worn` sur le chevalier ; la précédente reste affichée jusqu'à ce que ses pièces soient chargées et
-  // sur le GPU. Une pièce qui ne se charge pas : celle d'avant est gardée, dans la partie aussi.
+  // Tenue `game.worn` sur le chevalier ; chaque pièce s'affiche dès qu'elle arrive. Une pièce qui ne se charge pas :
+  // celle d'avant est gardée, dans la partie aussi ; sans arme d'avant, on réessaie (il en faut toujours une).
   let outfit = 0;
+  let fight = null;               // combat ouvert : la tenue de la partie n'y change pas
   async function applyWorn() {
     const mine = ++outfit;
     try {
@@ -210,8 +212,14 @@ async function main() {
       return done;
     } catch (err) {
       console.error(err);
+      await fight;
       if (mine !== outfit || !err.piece) return false;
-      const before = hero.worn.filter(n => slotOf(n) === slotOf(err.piece));
+      const slot = slotOf(err.piece), before = hero.worn.filter(n => slotOf(n) === slot);
+      if (slot === 'epee' && !before.length) {
+        showHint(`${NAMES[err.piece]} : chargement impossible, nouvel essai…`);
+        setTimeout(() => { if (mine === outfit) void applyWorn(); }, RETRY_MS);
+        return false;
+      }
       game.worn = [...game.worn.filter(n => n !== err.piece), ...before];
       showHint(`${NAMES[err.piece]} : chargement impossible, tenue d’avant gardée`);
       bag.mark();                   // elle attend au sac : point sur l'icône s'il est fermé
@@ -396,13 +404,17 @@ async function main() {
     release({ pointerId: stick.id });
     inBattle = true;
     adventure.creatures.pool.clear();
-    // Pièce de tenue encore en chargement : elle arrive (et part au GPU) avant le combat, pas pendant.
-    await Promise.allSettled(hero.loading.values());
-    for (const l of Object.values(hero.layers)) l.texture.dispose();
+    // Une pièce de tenue encore en chargement n'est pas attendue : le combat a ses propres planches, et celle-ci
+    // reste hors du GPU jusqu'à la fin.
+    hero.park();
+    let over;
+    fight = new Promise(resolve => { over = resolve; });
     try {
       return await battle.openBattle({ worn: game.worn, ...opts });
     } finally {
-      for (const l of Object.values(hero.layers)) renderer.initTexture(l.texture);
+      hero.unpark();
+      fight = null;
+      over();
       inBattle = false;
       ui.hidden = adventure.paused;
     }

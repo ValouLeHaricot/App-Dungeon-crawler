@@ -9,9 +9,10 @@
 // d'exploration), sans profondeur à droite des couleurs.
 //
 // Mémoire (R32) : seuls le corps et les pièces portées sont chargés ; une pièce retirée est libérée
-// (texture et matériau) ; une pièce choisie est chargée et envoyée au GPU (renderer.initTexture) avant
-// d'être affichée — l'ancienne tenue reste à l'écran pendant ce temps, l'animation continue.
+// (texture et matériau) ; une pièce choisie s'affiche dès qu'elle est chargée, sans attendre les autres : celle
+// qu'elle remplace reste à l'écran jusque-là, puis quitte le GPU juste avant qu'elle y entre (jamais les deux).
 import * as THREE from 'three';
+import { slotOf } from './memoire.js';
 
 const VERTEX = /* glsl */`
 void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -86,6 +87,8 @@ export class HeroLayers {
     this.quad = new THREE.PlaneGeometry(2, 2);
     this.layers = {};
     this.loading = new Map();
+    this.waiting = new Map();     // pièces arrivées, pas encore sur le GPU
+    this.parked = false;
     this.wanted = [];
     this.request = 0;
     this.addLayer('corps', corps);
@@ -110,7 +113,6 @@ export class HeroLayers {
   }
 
   addLayer(name, { meta, texture }) {
-    if (name !== 'corps') checkLayers({ corps: { meta: this.meta }, [name]: { meta } });
     texture.magFilter = texture.minFilter = THREE.NearestFilter;
     texture.generateMipmaps = false;
     const material = new THREE.ShaderMaterial({
@@ -145,7 +147,7 @@ export class HeroLayers {
 
   /**
    * Libère tout ce que ce héros a mis sur le GPU : calques (matériaux et planches), cible de composition,
-   * rectangle de dessin. Une pièce encore en chargement est libérée à son arrivée (ensure) ; un
+   * rectangle de dessin. Une pièce encore en chargement est libérée à son arrivée (settle) ; un
    * setWorn en cours résout à faux. Une planche partagée (créatures d'une même espèce en combat) peut
    * être libérée plusieurs fois sans dommage.
    */
@@ -158,38 +160,74 @@ export class HeroLayers {
       layer.texture.dispose();
     }
     this.layers = {};
+    this.worn = [];
+    this.settle();
     this.target.dispose();
     this.quad.dispose();
   }
 
-  /** Charge un calque s'il ne l'est pas (un seul chargement à la fois par calque). */
+  /** Charge un calque s'il ne l'est pas (un seul chargement à la fois par calque) ; il s'affiche en arrivant (settle). */
   ensure(name) {
-    if (this.layers[name]) return Promise.resolve();
+    if (this.layers[name] || this.waiting.has(name)) return Promise.resolve();
     if (!this.loading.has(name)) {
       this.loading.set(name, this.load(name).then(sheet => {
+        try {
+          checkLayers({ corps: { meta: this.meta }, [name]: sheet });
+        } catch (err) {
+          sheet.texture.dispose();
+          throw err;
+        }
         this.loading.delete(name);
-        if (this.wanted.includes(name)) this.addLayer(name, sheet);
-        else sheet.texture.dispose();        // plus demandé entre-temps
+        this.waiting.set(name, sheet);
+        this.settle();
       }).catch(err => { this.loading.delete(name); throw Object.assign(err, { piece: name }); }));
     }
     return this.loading.get(name);
   }
 
   /**
-   * Porte les pièces `names` (les autres sont libérées). Résout à vrai une fois la tenue affichée, à
-   * faux si une demande plus récente l'a remplacée ; d'ici là, la tenue précédente reste affichée. Une pièce
-   * pas chargée : rejette (`err.piece`), et la tenue précédente reste.
+   * Accorde calques et GPU à la tenue voulue : chaque pièce prête est affichée, une pièce en retard laisse à l'écran
+   * celle qu'elle remplace, tout le reste est libéré — avant d'envoyer les nouvelles au GPU.
+   */
+  settle() {
+    if (this.parked) return;
+    for (const [name, { texture }] of this.waiting) {
+      if (this.wanted.includes(name)) continue;
+      texture.dispose();
+      this.waiting.delete(name);
+    }
+    const ready = this.wanted.filter(n => this.layers[n] || this.waiting.has(n));
+    const late = this.wanted.filter(n => !ready.includes(n)).map(slotOf);
+    const shown = [...this.worn.filter(n => !this.wanted.includes(n) && late.includes(slotOf(n))), ...ready];
+    for (const name of Object.keys(this.layers)) if (!shown.includes(name)) this.removeLayer(name);
+    for (const [name, sheet] of this.waiting) this.addLayer(name, sheet);
+    this.waiting.clear();
+    this.worn = shown;
+    this.show(shown);
+  }
+
+  /** Retire toutes les planches du GPU (combat) ; une pièce qui arrive d'ici `unpark` attend, hors du GPU. */
+  park() {
+    this.parked = true;
+    for (const { texture } of Object.values(this.layers)) texture.dispose();
+  }
+
+  unpark() {
+    this.parked = false;
+    this.settle();
+    for (const { texture } of Object.values(this.layers)) this.renderer.initTexture(texture);
+  }
+
+  /**
+   * Porte les pièces `names` ; `worn` : ce qui est à l'écran. Résout à vrai une fois toute la tenue arrivée, à faux
+   * si une demande plus récente l'a remplacée. Une pièce pas chargée : rejette (`err.piece`) ; celle d'avant reste.
    */
   async setWorn(names) {
-    const wanted = names.filter(n => this.items.includes(n));
     const request = ++this.request;
-    this.wanted = wanted;
-    await Promise.all(wanted.map(n => this.ensure(n)));
-    if (request !== this.request) return false;
-    for (const name of Object.keys(this.layers)) if (name !== 'corps' && !wanted.includes(name)) this.removeLayer(name);
-    this.worn = wanted;
-    this.show(wanted);
-    return true;
+    this.wanted = names.filter(n => this.items.includes(n));
+    this.settle();
+    await Promise.all(this.wanted.map(n => this.ensure(n)));
+    return request === this.request;
   }
 
   /** Affiche le corps et les calques chargés de `names` (sans rien charger ni libérer). */

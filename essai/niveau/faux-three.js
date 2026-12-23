@@ -11,7 +11,7 @@ export class Group { constructor() { this.children = []; } add(o) { this.childre
 export class Scene extends Group {}
 export class Mesh { constructor(geometry, material) { Object.assign(this, { geometry, material, visible: true, renderOrder: 0, position: new Vec(), scale: new Vec() }); } updateMatrix() {} }
 export class ShaderMaterial { constructor(o) { Object.assign(this, o); this.disposed = false; } dispose() { this.disposed = true; } }
-export class PlaneGeometry {} export class TextureLoader {}
+export class PlaneGeometry { dispose() {} } export class OrthographicCamera {} export class WebGLRenderTarget { constructor() { this.texture = {}; } dispose() {} } export class TextureLoader {}
 export const GLSL3 = '300 es', NearestFilter = 0;`;
 registerHooks({
   resolve: (name, context, next) => (name === 'three'
