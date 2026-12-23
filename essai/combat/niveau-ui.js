@@ -1,6 +1,6 @@
-// Écrans de fin de combat de la descente (DOM, dans la zone sûre, au-dessus de la couche de combat) :
+// Écrans de fin de combat (DOM, dans la zone sûre, au-dessus de la couche de combat) :
 // victoire (expérience, or, « Prière des morts »), « Niveau ! » avec 3 compétences au choix (cartes
-// empilées dans le bas de l'écran, sous le pouce), mort, descente terminée. D'après La Crypte
+// empilées dans le bas de l'écran, sous le pouce), mort, partie gagnée. D'après La Crypte
 // (src/ui/ui.js : skillPick, death, victory).
 import { SKILLS } from '../regles/data.js';
 import { xpToNext } from '../regles/niveaux.js';
@@ -45,7 +45,7 @@ export class LevelScreens {
     const next = xpToNext(level);
     const lines = [
       `<li><b>+${xp}</b> exp</li>`,
-      `<li><b>+${gold}</b> or <small>(${totalGold} dans la descente)</small></li>`,
+      `<li><b>+${gold}</b> or <small>(${totalGold} en tout)</small></li>`,
       regen ? `<li><b>+${regen}</b> PV <small>Prière des morts</small></li>` : '',
     ].join('');
     return this.show('victoire', `
@@ -68,19 +68,19 @@ export class LevelScreens {
       <div class="n-bas n-cartes" role="group" aria-label="Compétences">${cards}</div>`);
   }
 
-  /** Mort : retour au début de la descente (niveaux et compétences perdus, or et équipement gardés). */
-  death({ level, fight, total }) {
+  /** Mort : retour au premier étage (niveaux et compétences perdus, or et équipement gardés). */
+  death({ level, floor, floors }) {
     return this.show('mort', `
       <div class="n-haut"><h2 class="n-mort">Tu es mort</h2>
-        <p class="n-sous">Niveau ${level} · combat ${fight} sur ${total}.<br>Niveaux et compétences sont perdus ; l’or et l’équipement restent.</p></div>
-      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Nouvelle descente</button></div>`);
+        <p class="n-sous">Niveau ${level} · étage ${floor} sur ${floors}.<br>Niveaux et compétences sont perdus ; l’or et l’équipement restent.</p></div>
+      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Redescendre</button></div>`);
   }
 
-  /** Le roi est vaincu : la descente recommence. */
+  /** Le roi est vaincu : la partie est finie. */
   complete({ level, gold }) {
     return this.show('fin', `
-      <div class="n-haut"><h2>Le roi est tombé</h2>
-        <p class="n-sous">Descente terminée au niveau ${level} · ${gold} or.<br>Les morts se relèvent…</p></div>
-      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Nouvelle descente</button></div>`);
+      <div class="n-haut"><h2>Le Roi sans tombe est tombé</h2>
+        <p class="n-sous">Donjon vaincu au niveau ${level} · ${gold} or.<br>L’or et l’équipement restent. Les morts se relèvent…</p></div>
+      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Nouvelle partie</button></div>`);
   }
 }

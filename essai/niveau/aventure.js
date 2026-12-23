@@ -1,0 +1,249 @@
+// Le fil de la partie dans la page : étage courant (décor, collisions, monstres), rencontres, combats et
+// leurs écrans de fin, escalier, changement d'étage, mort, fin. Les règles sont dans partie.js ; main.js
+// garde le chevalier, la caméra, les commandes et le dessin.
+import { buildFloor, collision } from './rendu-etage.js';
+import { Creatures, creatureSizes } from './creatures.js';
+import {
+  enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, calmDown, maxHpOf,
+  nearbyTypes, AtlasBudget, GUARD, SPAWN_CALM, FLOOR_COUNT,
+} from './partie.js';
+import { stepMonster, sees } from '../monstre.js';
+import { offerFor, chooseSkill } from '../combat/descente.js';
+import { sfx } from '../sons/audio.js';
+
+const RETRY_MS = 4000;            // planche de monstre pas chargée : nouvel essai (ms)
+const TOUCH = 0.06;               // cases : le chevalier touche l'escalier à cette distance de son bord au plus
+
+const tile = v => Math.floor(v + 0.5);
+
+export class Adventure {
+  /**
+   * `game` (partie.js) ; `player` : { gx, gy } du chevalier, `radius` son rayon ; `rng` : tirages des combats ;
+   * `auto` : gestes joués par le moteur (test) ; `noMonsters` : étages sans monstres (test).
+   * `page` : ce que main.js fournit —
+   *   openBattle(opts) (libère d'abord les planches d'exploration : budget de 120 Mo), transition, screens (LevelScreens), freeze(oui) (commandes cachées ou rendues),
+   *   arrive() (chevalier à l'entrée, caméra posée), floorBuilt() (nouvel étage en place), wornChanged() → Promise,
+   *   otherBytes() (GPU hors monstres), notice(texte), hideNotice(texte), hint(texte), error(texte).
+   */
+  constructor({ game, renderer, scene, lightUniforms, decor, sheets, player, radius, rng, auto = null, noMonsters = false, page }) {
+    Object.assign(this, { game, scene, lightUniforms, decor, player, radius, rng, auto, noMonsters, page });
+    this.budget = new AtlasBudget(creatureSizes(sheets));
+    this.creatures = new Creatures({
+      renderer, scene, lightUniforms, sheets,
+      onFail: (id, err) => this.sheetFailed(err),
+      onArrive: id => this.wake(id),
+    });
+    this.paused = false;          // rencontre, combat ou changement d'étage : la salle est figée
+    this.reveal = false;          // écran couvert jusqu'à l'ouverture du combat
+    this.level = null;
+    this.retryTimer = 0;
+    this.sheetNotice = null;
+    this.hinted = false;
+    this.build();
+  }
+
+  /** Décor, brouillard et collisions de l'étage de `game`, à la place du précédent. */
+  build() {
+    this.creatures.pool.clear();
+    this.level?.dispose();
+    const { floor } = this.game;
+    this.level = buildFloor(this.decor, this.scene, this.lightUniforms, floor);
+    this.blocked = collision(floor, this.decor);
+    // Les monstres ne descendent jamais l'escalier, même ouvert.
+    this.blockedForFoes = (gx, gy) => (gx === floor.stairs.gx && gy === floor.stairs.gy) || this.blocked(gx, gy);
+    this.hinted = false;
+    this.page.floorBuilt?.();
+  }
+
+  get foes() { return this.noMonsters ? [] : living(this.game); }
+
+  // --- planches ------------------------------------------------------------------------------------
+
+  /** Demande les planches des monstres proches ; libère les autres. */
+  requestSheets() {
+    const { pool } = this.creatures;
+    const near = this.noMonsters ? [] : nearbyTypes(this.game, this.player, pool.loaded);
+    pool.request(this.budget.want(near, this.page.otherBytes()));
+  }
+
+  /** Écran couvert : planches des monstres proches en place avant de rendre la main (ou en échec, signalé). */
+  async loadSheets() {
+    this.creatures.pool.retry();
+    this.requestSheets();
+    await this.creatures.pool.settled();
+  }
+
+  /** Planche arrivée en retard, le chevalier déjà en vue : ses monstres apparaissent, mais n'engagent pas aussitôt. */
+  wake(id) {
+    for (const f of this.foes) {
+      if (f.id === id && sees(f.ai, this.player, this.blockedForFoes)) foeAt(this.game, f.index).ai = { ...f.ai, calm: Math.max(f.ai.calm, SPAWN_CALM) };
+    }
+  }
+
+  // Planche pas chargée (réseau coupé…) : ses monstres dorment, et on réessaie au prochain toucher ou dans
+  // RETRY_MS. Sans le gardien, la partie ne pourrait pas continuer.
+  sheetFailed(err) {
+    console.error(err);
+    this.sheetNotice = `Un monstre n'a pas pu être chargé (${err.message}). Touchez l'écran pour réessayer.`;
+    this.page.notice(this.sheetNotice);
+    this.retryLater();
+  }
+
+  retryLater() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => this.retrySheets(), RETRY_MS);
+  }
+
+  async retrySheets() {
+    const { pool } = this.creatures;
+    if (!pool.failed.size) return;
+    if (this.paused) { this.retryLater(); return; }
+    clearTimeout(this.retryTimer);
+    await this.loadSheets();
+    if (!pool.failed.size) this.page.hideNotice(this.sheetNotice);
+  }
+
+  // --- une image -----------------------------------------------------------------------------------
+
+  step(dt) {
+    if (this.paused) return;
+    this.requestSheets();
+    for (const f of this.foes) {
+      if (!this.creatures.awake(f.id)) continue;
+      const ai = foeAt(this.game, f.index).ai = stepMonster(f.ai, this.player, dt, this.blockedForFoes);
+      if (ai.contact) { void this.encounter(f.index); return; }
+    }
+    this.checkStairs();
+  }
+
+  /**
+   * Pose les monstres (`dt` infini : tout de suite dans leur état final) ; renvoie ceux qui se voient, pour
+   * `level.update` : [{ gx, gy, sprite }]. Hors de vue du chevalier, un monstre est caché, sauf s'il le poursuit.
+   */
+  draw(dt) {
+    const actors = [];
+    for (const f of this.foes) {
+      const { ai } = f;
+      const visible = ai.mode === 'chase' || this.level.fog.shade(tile(ai.gx), tile(ai.gy)) === 1;
+      const sprite = this.creatures.draw(f, visible, dt);
+      if (sprite) actors.push({ gx: ai.gx, gy: ai.gy, sprite });
+    }
+    return actors;
+  }
+
+  checkStairs() {
+    const { stairs } = this.game.floor, { gx, gy } = this.player;
+    if (stairsOpen(this.game)) {
+      if (tile(gx) === stairs.gx && tile(gy) === stairs.gy) void this.descend();
+      return;
+    }
+    const gap = Math.hypot(Math.max(0, Math.abs(gx - stairs.gx) - 0.5), Math.max(0, Math.abs(gy - stairs.gy) - 0.5)) - this.radius;
+    if (gap <= TOUCH && !this.hinted) {
+      this.hinted = true;
+      sfx.chains(0.15);
+      this.page.hint('Le gardien tient encore l’escalier');
+    } else if (gap > 1) this.hinted = false;
+  }
+
+  // --- rencontres ----------------------------------------------------------------------------------
+
+  /** Contact : la salle se fige, flash et volet, puis le combat. */
+  async encounter(index) {
+    if (this.paused) return;
+    this.pause();
+    const foe = foeAt(this.game, index);
+    foe.ai = { ...foe.ai, anim: 'idle' };
+    await this.page.transition.play('enter');
+    await this.fight(index);
+  }
+
+  pause() {
+    this.paused = true;
+    this.page.freeze(true);
+  }
+
+  /** Combat contre le monstre `index`, puis retour à l'étage (volet qui se retire). */
+  async fight(index) {
+    const { game, page } = this, { encounter } = foeAt(game, index);
+    this.reveal = page.transition.active;
+    let result = null;
+    try {
+      result = await page.openBattle({
+        foes: encounter.foes, floorIndex: encounter.floorIndex, auto: this.auto, seed: this.rng.int(1, 1e9),
+        hero: { hp: Math.min(game.run.hp, maxHpOf(game)), skills: game.run.skills },
+        exit: r => this.battleEnd(index, r),
+      });
+    } catch (err) {
+      console.error(err);
+      page.error(`combat : ${err.message}`);
+      await page.transition.play('cover');
+    }
+    this.reveal = false;
+    try {
+      if (result && !result.won) await this.restart(onDefeat);
+      else if (isOver(game)) await this.restart(onKingFallen);
+      else if (!result) {               // combat pas ouvert : le monstre est toujours là
+        calmDown(game);
+        settle(game, game.floor.start, this.blockedForFoes);
+        page.arrive();
+      } else if (settle(game, this.player, this.blockedForFoes)) page.arrive();
+      await this.loadSheets();
+    } finally {
+      await this.resume();
+    }
+    if (index === GUARD && result?.won && stairsOpen(game)) {
+      sfx.gate();
+      page.hint('L’escalier s’ouvre');
+    }
+  }
+
+  /** Écrans de fin, sur l'écran de combat, puis volet. */
+  async battleEnd(index, r) {
+    const { game } = this, { screens, transition } = this.page;
+    if (r.won) {
+      const { levelsGained, regen } = onVictory(game, index, r);
+      await screens.victory({ xp: r.xp, gold: r.gold, totalGold: game.gold, regen, level: game.run.level, xpNow: game.run.xp });
+      for (let i = levelsGained - 1; i >= 0; i--) {
+        const offer = offerFor(game.run, this.rng);
+        if (!offer.length) break;
+        game.run = chooseSkill(game.run, await screens.chooseSkill({ level: game.run.level - i, offer, skills: game.run.skills }));
+      }
+      if (isOver(game)) await screens.complete({ level: game.run.level, gold: game.gold });
+    } else {
+      await screens.death({ level: game.run.level, floor: game.floorIndex + 1, floors: FLOOR_COUNT });
+    }
+    await transition.play('cover');
+  }
+
+  /** Autre partie (`rule` : onDefeat ou onKingFallen), écran couvert. */
+  async restart(rule) {
+    rule(this.game);
+    this.build();
+    this.page.arrive();
+    await this.page.wornChanged();
+  }
+
+  /** L'escalier ouvert : volet, étage suivant. */
+  async descend() {
+    if (this.paused) return;
+    this.pause();
+    sfx.step();
+    await this.page.transition.play('cover');
+    try {
+      enterFloor(this.game, this.game.floorIndex + 1);
+      this.build();
+      this.page.arrive();
+      await this.loadSheets();
+    } finally {
+      await this.resume();
+    }
+    this.page.hint(`Étage ${this.game.floorIndex + 1}`);
+  }
+
+  /** Le volet se retire, puis la salle reprend (le calme des monstres ne court qu'à partir d'ici). */
+  async resume() {
+    await this.page.transition.play('uncover');
+    this.paused = false;
+    this.page.freeze(false);
+  }
+}
