@@ -33,11 +33,6 @@ export function gameViewport(physW, physH, min = GAME_MIN) {
   return { scale, w: Math.ceil(pw / scale - 1e-9), h: Math.ceil(ph / scale - 1e-9) };
 }
 
-// Ordre du peintre : de l'arrière (gx + gy petit) vers l'avant, puis par calque.
-export function drawOrder(items) {
-  return [...items].sort((a, b) => (a.gx + a.gy) - (b.gx + b.gy) || a.layer - b.layer);
-}
-
 // Convention d'ancre, la même pour le héros (`anchor` des planches) et le décor (`anchor_x`,
 // `anchor_y` de decor/index.json) : un COIN de pixel (x vers la droite, y vers le bas, depuis le coin
 // haut-gauche de l'image), le point au sol de la pièce. Poser une image = mettre ce coin sur le point

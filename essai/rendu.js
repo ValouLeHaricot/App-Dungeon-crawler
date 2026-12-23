@@ -261,15 +261,15 @@ export function torchFlicker(step, count) {
 }
 
 // Lumières des flammes (sol au pied du mur) et halo dans l'air ; `toScreen` : pixels du monde → pixels de
-// la fenêtre de jeu, `zoom` : pixels de jeu par pixel du monde. Une flamme peut porter `level` (0 à 1 : elle
+// la fenêtre de jeu. Une flamme peut porter `level` (0 à 1 : elle
 // s'allume ou s'éteint) et `haze` (idem pour son halo ; par défaut `level`).
-export function lightFlames(flames, flicker, lightUniforms, glows, toScreen, zoom = 1) {
+export function lightFlames(flames, flicker, lightUniforms, glows, toScreen) {
   const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
   flames.forEach((f, i) => {
     const level = f.level ?? 1;
     lights[i].set(f.x, f.ground !== undefined ? f.ground - 6 * DK : f.y + 14 * DK, 92 * DK * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i] * level);
     colors[i].copy(TORCH);
     const s = toScreen(f.x, f.y);
-    glows[i].set(s.x, s.y, (16 + 3 * flicker[i]) * DK * zoom, 0.9 * flicker[i] * (f.haze ?? level));
+    glows[i].set(s.x, s.y, (16 + 3 * flicker[i]) * DK, 0.9 * flicker[i] * (f.haze ?? level));
   });
 }

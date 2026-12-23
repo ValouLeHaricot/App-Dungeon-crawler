@@ -56,7 +56,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 CDN = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
@@ -851,8 +851,12 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     state = page.evaluate("""({ battle: window.__essai.battle, gpu: window.__essai.gpuTextures,
         layer: document.getElementById('combat').hidden, ui: !document.getElementById('ui').hidden,
         frames: window.__essai.frames })""")
-    page.wait_for_timeout(400)
-    moving = page.evaluate("window.__essai.frames") > state["frames"] + 3
+    # La salle s'anime : 4 images de plus (sans carte graphique, une image de la salle prend plus de 100 ms).
+    try:
+        page.wait_for_function(f"window.__essai.frames > {state['frames']} + 3", timeout=3000)
+        moving = True
+    except PlaywrightTimeout:
+        moving = False
     check(failed == "échec simulé" and state["battle"] is None and state["layer"] and state["ui"] and moving
           and state["gpu"] == before,
           f"échec de la mise en place : rejeté ({failed}), couche fermée, salle reprise, textures GPU {before} → {state['gpu']}", failures)
