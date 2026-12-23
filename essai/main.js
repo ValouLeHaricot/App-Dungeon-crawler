@@ -668,6 +668,7 @@ async function main() {
     get battle() { return battle.debug; },
     get combat() { return battle.combat; },
     battleLuminance: () => battle.luminance,
+    battleBoxes: () => battle.boxes,
     /** Textures vivantes sur le GPU (Three.js). */
     get gpuTextures() { return renderer.info.memory.textures; },
     /** Géométries vivantes sur le GPU (Three.js). */

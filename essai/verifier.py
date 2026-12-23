@@ -143,6 +143,7 @@ def main() -> int:
             check_page(pw, base, args, failures)
         if not args.partie_only:
             check_battle(pw, base, args, failures)
+            check_backdrops(pw, base, args, failures)
         check_adventure(pw, base, args, failures)
     print("\n" + ("TOUT EST BON" if not failures else f"{len(failures)} échec(s)"))
     return 1 if failures else 0
@@ -622,11 +623,11 @@ def check_memory(page, layers: list, failures: list) -> None:
 BATTLE = "window.__essai.battle"
 
 
-def open_battle(pw, base: str, args, hash_: str, errors: list):
+def open_battle(pw, base: str, args, hash_: str, errors: list, size: tuple = (W, H, DPR), setup=lambda page: None):
     browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome",
                                  args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader",
                                        "--disable-background-networking", "--no-first-run"])
-    ctx = browser.new_context(viewport={"width": W, "height": H}, device_scale_factor=DPR,
+    ctx = browser.new_context(viewport={"width": size[0], "height": size[1]}, device_scale_factor=size[2],
                               is_mobile=True, has_touch=True)
     page = ctx.new_page()
     if args.three:
@@ -637,6 +638,7 @@ def open_battle(pw, base: str, args, hash_: str, errors: list):
         document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
         document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
     }});""")
+    setup(page)
     page.goto(f"{base}/essai/index.html#{hash_}")
     page.wait_for_function(f"window.__essai && window.__essai.ready && {BATTLE}", timeout=30000)
     return browser, page
@@ -662,14 +664,36 @@ def interface_top(page) -> float:
         .filter(e => !e.hidden && e.offsetParent !== null).map(e => e.getBoundingClientRect().top))""")
 
 
-def check_wide(page, game: np.ndarray, label: str, failures: list) -> None:
-    """Plan large : aucune rangée entièrement noire au-dessus de l'interface, et le chevalier pas trop
-    sombre à l'écran : au moins 85 % de la luminance moyenne des créatures (sur ≈ 2 s ; plus lumineux
-    est permis)."""
-    top = round(interface_top(page) * DPR)
-    rows = game[:top].max(axis=2).max(axis=1)
-    black = int((rows <= 8).sum())
-    check(black == 0, f"{label} : aucune rangée noire au-dessus de l'interface ({black} rangée(s) sur {top})", failures)
+def check_backdrop(page, game: np.ndarray, label: str, failures: list, name: str = "crypte") -> None:
+    """Le décor peint de l'étage est à l'écran tel quel (ni éclairé, ni assombri) jusqu'aux bords : l'image de jeu
+    au-dessus de l'interface, comparée pixel à pixel au fichier. Les personnages, leurs ombres et le halo des torches le
+    recouvrent en partie ; rien n'en recouvre la rangée du haut ni les bords."""
+    b, view = page.evaluate(BATTLE), page.evaluate("window.__essai.view")
+    entry = json.loads((ROOT / "assets/fonds/index.json").read_text())[name]
+    with Image.open(ROOT / "assets/fonds" / entry["file"]) as im:
+        painted = np.array(im.convert("RGB")).astype(int)
+    k, z = view["scale"], round(b["zoom"])
+    top = int(interface_top(page) * view["dpr"])
+    js, is_ = np.arange(-(view["oy"] // k), (top - view["oy"]) // k), np.arange(-(view["ox"] // k), (game.shape[1] - view["ox"]) // k)
+    seen = game[np.ix_(js * k + view["oy"] + k // 2, is_ * k + view["ox"] + k // 2)].astype(int)
+    y, x = np.floor(b["topLeft"]["y"] + (js + 0.5) / z).astype(int), np.floor(b["topLeft"]["x"] + (is_ + 0.5) / z).astype(int)
+    inside = x.min() >= 0 and x.max() < painted.shape[1] and y.min() >= 0
+    check(b["backdrop"] == name and inside, f"{label} : décor « {name} » ({b['backdrop']}), aucun bord de l'image dans la fenêtre "
+          f"(colonnes {x.min()} à {x.max()} sur {painted.shape[1]}, rangées depuis {y.min()})", failures)
+    if not inside:
+        return
+    fill = [int(entry["fill"][i:i + 2], 16) for i in (1, 3, 5)]
+    want = np.vstack([painted, np.full((max(0, y.max() + 1 - len(painted)), painted.shape[1], 3), fill)])[np.ix_(y, x)]
+    same = np.abs(seen - want).max(axis=2) <= 2
+    edges = np.concatenate([same[:, :6].ravel(), same[:, -6:].ravel(), same[0]]).mean()
+    check(same.mean() >= 0.8 and edges >= 0.97, f"{label} : décor peint à l'écran, pixel pour pixel, jusqu'aux bords "
+          f"({same.mean():.0%} de la vue, {edges:.1%} des bords)", failures)
+
+
+def check_wide(page, game: np.ndarray, label: str, failures: list, name: str = "crypte") -> None:
+    """Plan large : le décor peint jusqu'aux bords, et le chevalier pas trop sombre à l'écran : au moins 85 % de la
+    luminance moyenne des créatures (sur ≈ 2 s ; plus lumineux est permis)."""
+    check_backdrop(page, game, label, failures, name)
     # Luminance moyenne sur ≈ 2 s (les poses d'attente des créatures la font varier d'une image à
     # l'autre) ; seul un chevalier trop sombre est une faute.
     page.evaluate("window.__essai.combat.resume()")
@@ -696,13 +720,13 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     b = page.evaluate(BATTLE)
     game = battle_shot(page, args, "c1-poussee")
     sharp = blocks_uniform(game[: game.shape[0] * 2 // 3 // SCALE * SCALE], SCALE)
-    check(b["zoom"] == 2 and sharp == 1.0, f"poussée : zoom entier {b['zoom']}, rendu net ({sharp:.4%} en blocs {SCALE}×{SCALE})", failures)
+    check(b["zoom"] == 1 and sharp == 1.0, f"attaque : caméra en arrière, zoom {b['zoom']}, rendu net ({sharp:.4%} en blocs {SCALE}×{SCALE})", failures)
     hero, foe = b["screen"]["hero"], b["screen"]["0"]
-    check(0 < hero["x"] < 393 and 0 < foe["x"] < 393, f"poussée : chevalier et goule à l'écran ({hero['x']:.0f}, {foe['x']:.0f})", failures)
-    wait("b.shot === 'final' && b.zoom === 3")
+    check(0 < hero["x"] < 393 and 0 < foe["x"] < 393, f"attaque : chevalier et goule à l'écran ({hero['x']:.0f}, {foe['x']:.0f})", failures)
+    wait("b.shot === 'final' && b.zoom === 2")
     page.wait_for_timeout(250)
     battle_shot(page, args, "c2-coup-final")
-    check(page.evaluate(f"{BATTLE}.zoom") == 3, "coup final : gros plan au zoom 3", failures)
+    check(page.evaluate(f"{BATTLE}.zoom") == 2, "coup final : gros plan au zoom 2", failures)
     wait("b.clips.hero === 'parry' && b.effects.particles > 20", 90000)
     page.evaluate("window.__essai.combat.pause()")
     b = page.evaluate(BATTLE)
@@ -735,7 +759,7 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     check(b["effects"]["marker"], "groupe : la créature visée est marquée", failures)
     gpu = b["gpu"]
     check(gpu["bytes"] / 2 ** 20 < GPU_BUDGET_MB and gpu["maxSide"] <= MAX_TEXTURE,
-          f"mémoire du combat (tenue + 3 monstres + arène) : {gpu['bytes'] / 2 ** 20:.1f} Mo < {GPU_BUDGET_MB}, côté max {gpu['maxSide']}", failures)
+          f"mémoire du combat (tenue + 3 monstres + décor) : {gpu['bytes'] / 2 ** 20:.1f} Mo < {GPU_BUDGET_MB}, côté max {gpu['maxSide']}", failures)
     buttons = page.evaluate("""[...document.querySelectorAll('#combat .c-actions button')].map(b => {
         const r = b.getBoundingClientRect(); return {t: b.dataset.act, w: r.width, h: r.height, y: r.y, x: r.x}; })""")
     third = SAFE["top"] + (H - SAFE["top"] - SAFE["bottom"]) * 2 / 3
@@ -803,8 +827,8 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     page.evaluate("window.__essai.combat.pause()")
     zoom = page.evaluate(f"{BATTLE}.zoom")
     full = battle_shot(page, args, "c0c-large-goule")
-    check(zoom in (1, 2) and blocks_uniform(full[:full.shape[0] * 2 // 3 // SCALE * SCALE], SCALE) == 1.0,
-          f"plan large, goule seule : zoom entier {zoom} (au plus 2), rendu net", failures)
+    check(zoom == 1 and blocks_uniform(full[:full.shape[0] * 2 // 3 // SCALE * SCALE], SCALE) == 1.0,
+          f"plan large, goule seule : zoom {zoom}, rendu net", failures)
     check_wide(page, full, "plan large, goule seule", failures)
     browser.close()
 
@@ -874,6 +898,72 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     check(page.evaluate("document.getElementById('recharger').hidden"), "toucher le bandeau recharge la page (bandeau caché, salle prête)", failures)
     browser.close()
     check(not errors, f"combat : aucune erreur console ({errors})", failures)
+
+
+def check_backdrops(pw, base: str, args, failures: list) -> None:
+    """Décor de chaque étage, tailles d'écran, gardiens entiers ; décor demandé d'avance, en retard ou perdu."""
+    choose = f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose' && !b.moving; }})()"
+    # Étage et gardien ; écrans de 360 × 640 à 440 × 956, et iPhone SE (fenêtre de jeu de 750 × 1334 px).
+    for hash_, size, name in (("combat=ghoul,skeleton,ghoul&etage=1", (360, 640, 3), "geoles"),
+                              ("combat=jailer&etage=1", (440, 956, 3), "geoles"),
+                              ("combat=king&etage=2", (360, 780, 3), "trone"),
+                              ("combat=king&etage=2", (440, 956, 3), "trone"),
+                              ("combat=skeleton,ghoul,ghoul", (375, 667, 2), "crypte")):
+        errors: list = []
+        browser, page = open_battle(pw, base, args, f"{hash_}&tenue={HEAVIEST}", errors, size)
+        page.wait_for_function(choose, timeout=60000)
+        page.wait_for_timeout(200)
+        label = f"{hash_.split('&')[0]}, {size[0]} × {size[1]}"
+        game = battle_shot(page, args, f"c4-{name}-{size[0]}x{size[1]}")
+        check_wide(page, game, label, failures, name)
+        # Personnages entiers, sous la barre de vie et au-dessus de l'interface (boîte de leurs pixels à l'écran).
+        view, boxes = page.evaluate("window.__essai.view"), page.evaluate("window.__essai.battleBoxes()")
+        bar = page.evaluate("document.querySelector('#combat .c-ennemi').getBoundingClientRect().bottom") * view["dpr"]
+        k, low = view["scale"], interface_top(page) * view["dpr"]
+        box = [[v * k + o for v, o in zip(r, (view["ox"], view["oy"], view["ox"], view["oy"]))] for r in boxes.values()]
+        check(all(x0 >= 0 and x1 <= size[0] * size[2] and y0 >= bar and y1 <= low for x0, y0, x1, y1 in box),
+              f"{label} : personnages entiers, entre la barre de vie ({bar:.0f}) et l'interface ({low:.0f}) "
+              f"({[[round(v) for v in r] for r in box]})", failures)
+        check(not errors, f"{label} : aucune erreur console ({errors})", failures)
+        browser.close()
+
+    # Demandé d'avance, une fois l'étage affiché : le combat ne le redemande pas.
+    asked: list = []
+    errors = []
+    browser, page, _ = new_page(pw, args, errors)
+    page.on("request", lambda r: "/fonds/" in r.url and asked.append(r.url.split("/")[-1]))
+    page.goto(f"{base}/essai/index.html#sans-monstre&etage=1")
+    page.wait_for_function(READY, timeout=30000)
+    page.wait_for_timeout(1500)
+    before = list(asked)
+    shown = page.evaluate("""(() => { const all = part => performance.getEntriesByType('resource').filter(e => e.name.includes(part));
+        return Math.min(...all('/fonds/').map(e => e.startTime)) > Math.max(...all('/decor/').map(e => e.responseEnd)); })()""")
+    page.evaluate("void window.__essai.openBattle({ foes: ['ghoul'], floorIndex: 1 })")
+    page.wait_for_function(f"!!{BATTLE}", timeout=30000)
+    check(before == ["index.json", "geoles.png"] and asked == before and shown and page.evaluate(f"{BATTLE}.backdrop") == "geoles",
+          f"décor de l'étage demandé d'avance, après son affichage ({before}) ; rien de plus au combat ({asked[len(before):]})", failures)
+    check(not errors, f"décor d'avance : aucune erreur console ({errors})", failures)
+    browser.close()
+
+    # En retard : le combat s'ouvre sans lui, sur un fond uni ; il se montre en arrivant. Perdu : le combat se joue.
+    held: list = []
+    browser, page = open_battle(pw, base, args, "combat=ghoul", [], setup=lambda p: p.route("**/fonds/crypte.png", lambda r: held.append(r)))
+    page.wait_for_function(choose, timeout=60000)
+    game = battle_shot(page, args, "c5-decor-en-retard").reshape(-1, 3)
+    plain = float((game == [13, 8, 10]).all(axis=1).mean())
+    late = page.evaluate(f"{BATTLE}.backdrop")
+    for r in held:
+        r.continue_()
+    page.wait_for_function(f"{BATTLE}.backdrop === 'crypte'", timeout=10000)
+    page.wait_for_timeout(300)
+    check(late is None and plain > 0.85, f"décor en retard : combat ouvert sur un fond uni ({plain:.0%} de l'écran)", failures)
+    check_backdrop(page, battle_shot(page, args, "c5b-decor-arrive"), "décor arrivé en cours de combat", failures)
+    browser.close()
+    for lost in ("crypte.png", "index.json"):
+        browser, page = open_battle(pw, base, args, "combat=ghoul&auto", [], setup=lambda p, lost=lost: p.route(f"**/fonds/{lost}", lambda r: r.abort()))
+        page.wait_for_function("window.__essai.battleResult", timeout=120000)
+        check(page.evaluate("window.__essai.battleResult.won"), f"{lost} perdu : le combat se joue jusqu'au bout", failures)
+        browser.close()
 
 
 # Mémoire GPU réelle : octets des textures vivantes (niveau 0, RGBA 8 bits), relevés à chaque envoi et

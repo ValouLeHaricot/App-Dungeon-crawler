@@ -615,8 +615,17 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         return out;
       };
 
+      /** Boîte des pixels de chaque acteur à l'écran, pièces portées comprises : [x0, y0, x1, y1] (pixels de jeu). */
+      const boxes = () => Object.fromEntries(Object.entries(actors).map(([k, a]) => {
+        const { state, frame } = a.layers;
+        const rects = Object.values(a.layers.layers).map(l => l.meta.anims[state.name].rects[state.dir][frame]).filter(r => r[2] > 0);
+        const from = camera.toScreen(a.sprite.x + Math.min(...rects.map(r => r[4])), a.sprite.y + Math.min(...rects.map(r => r[5])));
+        const to = camera.toScreen(a.sprite.x + Math.max(...rects.map(r => r[4] + r[2])), a.sprite.y + Math.max(...rects.map(r => r[5] + r[3])));
+        return [k, [from.x, from.y, to.x, to.y]];
+      }));
+
       battle = {
-        step, render, combat, camera, actors, effects, ui, gpu, luminance,
+        step, render, combat, camera, actors, effects, ui, gpu, luminance, boxes,
         get backdrop() { return backdrop?.name ?? null; },
         get result() { return result; },
       };
@@ -657,5 +666,6 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
     get combat() { return battle?.combat ?? null; },
     /** Luminance à l'écran du chevalier et des créatures vivantes (vérification). */
     get luminance() { return battle?.luminance() ?? null; },
+    get boxes() { return battle?.boxes() ?? null; },
   };
 }
