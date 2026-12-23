@@ -129,6 +129,32 @@ test('AtlasPool : une planche arrivée trop tard n’est jamais envoyée au GPU'
   assert.deepEqual(f.gpu, ['jailer']);
 });
 
+test('AtlasPool : image envoyée par morceaux, un par image de jeu ; plus demandée en route, elle est libérée aussitôt', async () => {
+  const gpu = [], arrived = [], turns = [];
+  let sent = 0;
+  const pool = new AtlasPool({
+    load: () => Promise.resolve({}),
+    attach: id => { gpu.push(id); return { id, * steps() { for (let i = 0; i < 3; i++) { sent++; yield; } } }; },
+    dispose: a => gpu.splice(gpu.indexOf(a.id), 1),
+    turn: () => new Promise(r => turns.push(r)),
+    onArrive: id => arrived.push(id),
+  });
+  const frame = async () => { const before = sent; turns.splice(0).forEach(r => r()); await new Promise(r => setTimeout(r)); assert.ok(sent - before <= 1); };
+  const start = () => new Promise(r => setTimeout(r));
+  pool.request(['king']);
+  await start(); await frame(); await frame();
+  assert.deepEqual([gpu, sent, pool.loaded], [['king'], 2, []]);          // pas prête : pas utilisable
+  pool.clear();
+  assert.deepEqual(gpu, []);                                              // place rendue tout de suite
+  // Redemandée avant la fin de l'arrêt : `settled` attend qu'elle soit vraiment là.
+  pool.request(['king']);
+  let done = false;
+  const all = pool.settled().then(() => { done = true; });
+  for (let i = 0; i < 8 && !done; i++) await frame();
+  await all;
+  assert.deepEqual([gpu, pool.loaded, arrived, sent], [['king'], ['king'], ['king'], 5]);
+});
+
 test('AtlasPool : un échec est signalé une fois, n’arrête pas les autres, et se retente sur demande', async () => {
   const f = fakePool();
   f.pool.request(['ghoul', 'skeleton']);

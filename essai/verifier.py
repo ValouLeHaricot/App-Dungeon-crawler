@@ -881,10 +881,10 @@ window.__mem = { live: 0, peak: 0, log: [], uploads: [] };
     if (t === this.TEXTURE_2D) set(bound.get(unit), w * h * 4);
     return ts.call(this, t, levels, f, w, h);
   };
-  // Durée des gros envois d'image (la page est figée pendant ce temps).
+  // Durée des envois de bandes de planches de monstres (la page est figée pendant ce temps).
   const sub = P.texSubImage2D; P.texSubImage2D = function (...a) {
-    const t = performance.now(), r = sub.apply(this, a), img = a.at(-1), px = (img?.naturalWidth ?? 0) * (img?.naturalHeight ?? 0);
-    if (px > 1e6) __mem.uploads.push({ bytes: px * 4, ms: performance.now() - t, sheet: img.src.includes('/exploration/') });
+    const t = performance.now(), r = sub.apply(this, a);
+    if (a.at(-1) instanceof ImageBitmap) __mem.uploads.push({ bytes: a[4] * a[5] * 4, ms: performance.now() - t });
     return r;
   };
   const dt = P.deleteTexture; P.deleteTexture = function (tex) {
@@ -1103,8 +1103,9 @@ def check_encounter(pw, base: str, args, failures: list, errors: list) -> None:
     check(0 <= m2["screen"]["x"] <= W and 0 <= m2["screen"]["y"] <= H, f"goule à l'écran ({m2['screen']})", failures)
     snap(page, args, "d0-salle-goule")
     # Yeux de la goule émissifs aussi en exploration : autour de chaque point `glow` (rayon émissif de
-    # 2,5 pixels), l'œil garde la couleur de flamme de la planche (#f29936) ; éclairé, il serait assombri.
-    eyes = page.wait_for_function(f"""(() => {{ const g = {E}.monsters.find(m => m.index === 0).glow; if (!g.length) return null;
+    # 2,5 pixels), l'œil garde la couleur de flamme de la planche (#f29936) ; éclairé, il serait assombri. La ronde
+    # de cette goule touche le bord de l'écran : on attend que ses yeux soient dans la fenêtre.
+    eyes = page.wait_for_function(f"""(() => {{ const g = {E}.monsters.find(m => m.index === 0).glow; if (!g.length || g.some(p => p.x < 2 || p.x > {E}.game.w - 3)) return null;
         return g.map(p => [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => {E}.gamePixel(p.x + dx, p.y + dy).join(',')))); }})()""",
                                   timeout=20000).json_value()
     check(len(eyes) > 0 and all("242,153,54" in near for near in eyes),
@@ -1305,7 +1306,10 @@ def check_run(pw, base: str, args, failures: list, errors: list) -> None:
     check(all(x >= 2400 for x in w["gaps"]), f"aucune rencontre moins de 2,5 s après la reprise ({[round(x) for x in w['gaps']]} ms)", failures)
     check(max(peaks.values()) < GPU_BUDGET_MB, f"mémoire GPU réelle, partie entière, tenue la plus lourde (pics en Mo, < {GPU_BUDGET_MB}) : {peaks}", failures)
     up = page.evaluate("__mem.uploads")
-    print(f"     envois de planches de monstres : {[(round(u['bytes'] / MB, 1), round(u['ms'])) for u in up if u['sheet']]} (Mo, ms)")
+    ms = sorted(u["ms"] for u in up)
+    check(max(u["bytes"] for u in up) <= 3 * MB and ms[int(len(ms) * 0.95)] < 33,
+          f"planches de monstres envoyées au GPU par bandes de 3 Mo au plus, une par image : {len(ms)} bandes, "
+          f"{ms[len(ms) // 2]:.0f} ms en médiane, 95 % sous {ms[int(len(ms) * 0.95)]:.0f} ms, {ms[-1]:.0f} au plus", failures)
     browser.close()
 
 
@@ -1378,7 +1382,7 @@ def check_missing_sheet(pw, base: str, args, failures: list) -> None:
     st = page.evaluate(f"""({{ foe: {E}.monsters[0], paused: {E}.paused, ui: !document.getElementById('ui').hidden,
         erreur: document.getElementById('erreur').textContent, frames: {E}.frames }})""")
     check(not st["foe"]["awake"] and not st["foe"]["drawn"] and not st["paused"] and st["ui"] and st["frames"] > f0 + 3
-          and "pas pu être chargé" in st["erreur"] and "Impossible de lancer" not in st["erreur"],
+          and "pas pu être chargé" in st["erreur"] and "ghoul/exploration/corps.png introuvable" in st["erreur"] and "Impossible de lancer" not in st["erreur"],
           f"planche de la goule en 404 : elle dort, aucune rencontre, message affiché ({st['erreur']!r})", failures)
     page.unroute("**/monstres/ghoul/exploration/corps.png")
     tap_at(page, touch, W / 2, H * 0.25)

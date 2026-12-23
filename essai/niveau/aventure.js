@@ -66,11 +66,15 @@ export class Adventure {
     pool.request(this.budget.want(near, this.page.otherBytes()));
   }
 
-  /** Écran couvert : planches des monstres proches en place avant de rendre la main (ou en échec, signalé). */
+  /** (Re)demande les planches des monstres proches ; résout une fois en place, ou en échec (signalé). */
   async loadSheets() {
     this.creatures.pool.retry();
     this.requestSheets();
     await this.creatures.pool.settled();
+    if (this.sheetNotice && !this.creatures.pool.failed.size) {
+      this.page.hideNotice(this.sheetNotice);
+      this.sheetNotice = null;
+    }
   }
 
   /** Planche arrivée en retard, le chevalier déjà en vue : ses monstres apparaissent, mais n'engagent pas aussitôt. */
@@ -100,7 +104,6 @@ export class Adventure {
     if (this.paused) { this.retryLater(); return; }
     clearTimeout(this.retryTimer);
     await this.loadSheets();
-    if (!pool.failed.size) this.page.hideNotice(this.sheetNotice);
   }
 
   // --- une image -----------------------------------------------------------------------------------
@@ -124,8 +127,9 @@ export class Adventure {
     const actors = [];
     for (const f of this.foes) {
       const { ai } = f;
-      const visible = ai.mode === 'chase' || this.level.fog.shade(tile(ai.gx), tile(ai.gy)) === 1;
-      const sprite = this.creatures.draw(f, visible, dt);
+      const shade = this.level.fog.shade(tile(ai.gx), tile(ai.gy)), visible = ai.mode === 'chase' || shade === 1;
+      // Sur une case jamais vue, il disparaît d'un coup (poursuite finie dans le noir) ; ailleurs, en fondu.
+      const sprite = this.creatures.draw(f, visible, !visible && shade === 0 ? Infinity : dt);
       if (sprite) actors.push({ gx: ai.gx, gy: ai.gy, sprite });
     }
     return actors;

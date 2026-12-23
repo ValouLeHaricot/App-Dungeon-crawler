@@ -127,6 +127,44 @@ export async function loadTexture(path, flipY = true) {
   return t;
 }
 
+/** Image décodée hors du fil de la page (rien sur le GPU), pour `sheetTexture`. */
+export async function loadBitmap(path) {
+  const res = await fetch(new URL(path, ASSETS));
+  if (!res.ok) throw new Error(`${path} introuvable (${res.status})`);
+  return createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+}
+
+const STRIP_BYTES = 3 * 2 ** 20;                    // ≈ ce qui s'envoie au GPU sans faire sauter une image
+
+/**
+ * Grande planche envoyée au GPU par bandes, sans figer la page (22 Mo d'un coup : plusieurs images de
+ * retard). Renvoie { texture, steps } : place prise tout de suite, une bande par `next()` de `steps()`.
+ */
+export function sheetTexture(renderer, bitmap) {
+  const { width, height } = bitmap;
+  const texture = new THREE.DataTexture(null, width, height);
+  texture.source.dataReady = false;                 // place seulement : les bandes la remplissent
+  texture.unpackAlignment = 4;
+  texture.needsUpdate = true;
+  renderer.initTexture(texture);
+  const rows = Math.max(1, Math.floor(STRIP_BYTES / (4 * width)));
+  return {
+    texture,
+    * steps() {
+      const source = new THREE.Texture(bitmap);
+      try {
+        for (let y = 0; y < height; y += rows) {
+          const strip = new THREE.Box2(new THREE.Vector2(0, y), new THREE.Vector2(width, Math.min(height, y + rows)));
+          renderer.copyTextureToTexture(source, texture, strip, new THREE.Vector2(0, y));
+          yield;
+        }
+      } finally {
+        bitmap.close();
+      }
+    },
+  };
+}
+
 // `flames` : flammes cuites de l'image [[x, y], …] (pixel central de chaque flamme : colonne, rangée de
 // l'image non mirrorée).
 export function makeSpriteMaterial(texture, w, h, lightUniforms, flip = false, flames = []) {

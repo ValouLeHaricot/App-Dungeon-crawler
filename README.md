@@ -4,7 +4,7 @@ Dungeon crawler dark fantasy pour mobile, en pixel art vu en biais façon Diablo
 
 ## Contenu
 
-- `essai/` — page d'essai Three.js : étage de donjon généré (`essai/niveau/` : générateur, rendu, brouillard), héros équipable (casques, plastrons, épée, bouclier), joystick flottant, caméra qui suit le héros. Tests : `node --test essai/*.test.js essai/*/*.test.js` ; vérification visuelle : `python3 essai/verifier.py`.
+- `essai/` — page d'essai Three.js : une partie de 3 étages générés (`essai/niveau/` : générateur, rendu, brouillard, règles de la partie dans `partie.js`, monstres, combats et escalier dans `aventure.js`), héros équipable (casques, plastrons, épée, bouclier), joystick flottant, caméra qui suit le héros. Tests : `node --test essai/*.test.js essai/*/*.test.js` ; vérification visuelle : `python3 essai/verifier.py`.
 - `tools/pixel/` — palette 32 couleurs tirée du concept art, nettoyage des images de décor ChatGPT (`decor_clean`), allongement des murs (`wall_stretch`), pièces provisoires de l'étage (`decor_niveau` : escalier, arche ouverte, mur nu, bout de mur, coffre ouvert).
 - `tools/factory/` — fabrique de sprites : modèles Meshy (GLB) rendus en pixel art dans 8 directions avec Blender (`bpy`), calques couleur + profondeur, atlas serrés. `tools/fabriquer_heros.sh` refait le héros ; `tools/fabriquer_heros.sh monstres` (ou `tools/fabriquer_monstres.sh`) refait les 4 monstres de La Crypte (`assets/monstres/`, GLB et JPG dans `incoming/crypte/`).
 - `tools/decor_essai.py` — reconstruit `assets/decor/` à partir des images sources ; relancer ensuite `python -m pixel.decor_niveau`.
@@ -12,6 +12,8 @@ Dungeon crawler dark fantasy pour mobile, en pixel art vu en biais façon Diablo
 - `docs/superpowers/` — conception (spec), plan, prompts de génération et concept art de référence.
 
 Les images et modèles sources (ChatGPT, Meshy) ne sont pas versionnés (`incoming/`, ignoré).
+
+Options de test, dans l'adresse (`essai/#graine=11&etage=1&auto`) : `graine=N` (partie reproductible), `etage=0|1|2`, `tenue=casque_1,plastron_1,…` (pièces données et portées), `pv=N`, `auto` ou `auto=mal` (gestes joués), `sans-monstre`, `combat=ghoul,skeleton` (combat isolé), `lent=N` (transitions ralenties), `flammes=N`, `fond=test`.
 
 ## Lancer les outils
 

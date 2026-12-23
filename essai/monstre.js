@@ -116,52 +116,72 @@ export function stepMonster(m, hero, dt, blocked) {
 }
 
 /**
- * Planches de monstres sur le GPU, une par espèce, partagée par ses monstres (ruling C13 : AtlasBudget
- * décide lesquelles). `request(ids)` : libère tout de suite les autres, charge celles qui manquent.
+ * Planches de monstres sur le GPU, une par espèce, partagée par ses monstres (AtlasBudget décide lesquelles).
+ * `request(ids)`, à chaque image : libère tout de suite les autres, charge celles qui manquent.
  *   load(id) → Promise<données> (réseau et décodage, rien sur le GPU) ;
- *   attach(id, données) → planche, envoyée au GPU : une seule par `turn()` (une image de jeu), et seulement si
- *   elle est encore demandée ; dispose(planche) la retire du GPU.
+ *   attach(id, données) → planche { steps? } : place prise sur le GPU ; `steps()` est un itérateur, un morceau
+ *   de l'image envoyé par `next()`. Tout ce travail se fait par petits pas, un par `turn()` (une image de jeu),
+ *   une planche à la fois ; une planche qui n'est plus demandée s'arrête là et est libérée ;
+ *   dispose(planche) la retire du GPU ; onArrive(id) : elle est en place.
  * Un échec reste dans `failed` : l'espèce n'est retentée qu'après `retry()`.
  */
 export class AtlasPool {
-  constructor({ load, attach, dispose, turn = () => Promise.resolve(), onFail = () => {} }) {
-    Object.assign(this, { load, attach, dispose, turn, onFail });
+  constructor({ load, attach, dispose, turn = () => Promise.resolve(), onArrive = () => {}, onFail = () => {} }) {
+    Object.assign(this, { load, attach, dispose, turn, onArrive, onFail });
     this.atlases = new Map();
+    this.filling = new Map();     // espèce → planche dont l'image est en cours d'envoi
     this.pending = new Map();     // espèce → promesse de son chargement
     this.wanted = new Set();
     this.failed = new Map();      // espèce → erreur
     this.line = Promise.resolve();
   }
 
+  /** Espèces en place, prêtes à dessiner. */
   get loaded() { return [...this.atlases.keys()]; }
   get(id) { return this.atlases.get(id) ?? null; }
 
   request(ids) {
     this.wanted = new Set(ids);
-    for (const [id, atlas] of this.atlases) {
-      if (this.wanted.has(id)) continue;
-      this.atlases.delete(id);
-      this.dispose(atlas);
+    for (const set of [this.atlases, this.filling]) {
+      for (const [id, atlas] of set) {
+        if (this.wanted.has(id)) continue;
+        set.delete(id);
+        this.dispose(atlas);
+      }
     }
     for (const id of ids) if (!this.atlases.has(id) && !this.pending.has(id) && !this.failed.has(id)) this.start(id);
   }
 
   start(id) {
     const arrival = this.load(id).then(data => {
-      this.line = this.line.catch(() => {}).then(this.turn).then(() => {
-        if (this.wanted.has(id)) this.atlases.set(id, this.attach(id, data));
-      });
+      this.line = this.line.catch(() => {}).then(() => this.fill(id, data));
       return this.line;
     }).catch(err => {
+      if (this.filling.has(id)) this.dispose(this.filling.get(id));
+      this.filling.delete(id);
       this.failed.set(id, err);
       this.onFail(id, err);
     }).finally(() => this.pending.delete(id));
     this.pending.set(id, arrival);
   }
 
-  /** Une fois arrivées (ou en échec) toutes les planches demandées jusque-là. */
+  async fill(id, data) {
+    await this.turn();
+    if (!this.wanted.has(id)) return;
+    const atlas = this.attach(id, data), steps = atlas.steps?.();
+    this.filling.set(id, atlas);
+    while (steps && !steps.next().done) {
+      await this.turn();
+      if (this.filling.get(id) !== atlas) { steps.return(); return; }      // plus demandée : déjà libérée
+    }
+    this.filling.delete(id);
+    this.atlases.set(id, atlas);
+    this.onArrive(id);
+  }
+
+  /** Une fois en place (ou en échec) toutes les planches demandées. */
   async settled() {
-    while (this.pending.size) await Promise.all(this.pending.values());
+    for (this.request([...this.wanted]); this.pending.size; this.request([...this.wanted])) await Promise.all(this.pending.values());
   }
 
   retry() {

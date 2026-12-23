@@ -4,7 +4,7 @@ import { HeroLayers } from '../hero.js';
 import { gridToScreen, topLeftFor } from '../iso.js';
 import { AtlasPool } from '../monstre.js';
 import { textureBytes } from '../memoire.js';
-import { loadJSON, loadTexture, Sprite } from '../rendu.js';
+import { loadJSON, loadBitmap, sheetTexture, Sprite } from '../rendu.js';
 
 const FADE = 0.25;                // s : un monstre sort du brouillard ou y rentre
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels émissifs autour de chaque point (comme en combat)
@@ -28,17 +28,9 @@ export class Creatures {
   constructor({ renderer, scene, lightUniforms, sheets, onFail, onArrive }) {
     Object.assign(this, { renderer, scene, lightUniforms, sheets });
     this.pool = new AtlasPool({
-      load: async id => {
-        const texture = await loadTexture(`${folder(id)}corps.png`, false);
-        await texture.image.decode?.();                    // décodée hors du fil de la page, avant l'envoi au GPU
-        return texture;
-      },
+      load: id => loadBitmap(`${folder(id)}corps.png`),
       turn: () => new Promise(resolve => requestAnimationFrame(resolve)),
-      attach: (id, texture) => {
-        renderer.initTexture(texture);
-        onArrive(id);
-        return { texture, views: new Map() };
-      },
+      attach: (id, bitmap) => ({ ...sheetTexture(renderer, bitmap), views: new Map() }),
       dispose: atlas => {
         for (const { layers, sprite } of atlas.views.values()) {
           scene.remove(sprite.mesh);
@@ -47,7 +39,7 @@ export class Creatures {
         }
         atlas.texture.dispose();
       },
-      onFail,
+      onArrive, onFail,
     });
   }
 
@@ -55,7 +47,7 @@ export class Creatures {
 
   /** Textures sur le GPU, pour la ligne de débogage : [{ w, h }]. */
   get textureSizes() {
-    return [...this.pool.atlases.values()].flatMap(({ texture, views }) => (
+    return [...this.pool.atlases.values(), ...this.pool.filling.values()].flatMap(({ texture, views }) => (
       [{ w: texture.image.width, h: texture.image.height }, ...[...views.values()].map(v => v.layers.cell)]));
   }
 
