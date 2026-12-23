@@ -223,6 +223,28 @@ test('un mur haut devant le chevalier ou un monstre devient translucide, puis re
   assert.equal(piece.sprite.opacity, 1, 'pas pour un monstre caché par le brouillard');
 });
 
+test('escalier et coffres en vue : aucun mur haut opaque devant eux', () => {
+  let cases = 0;
+  for (const f of FLOORS) {
+    const view = buildFloor(decor, new Scene(), makeLightUniforms(), f);
+    for (const [gx, gy] of cellsOf(f)) view.fog.seen.add(`${gx},${gy}`);
+    for (const g of [f.stairs, ...f.chests]) {
+      view.update(g, { dt: Infinity });
+      const c = gridToScreen(g.gx, g.gy);
+      // Mur dont la face passe devant le centre de la case : il est plus près de nous, et le recouvre.
+      for (const p of view.pieces.filter(q => q.kind === 'wall' || q.kind === 'arch')) {
+        const { x, y, w, h } = p.sprite, col = p.flip ? x + w - c.x : c.x - x;
+        const covers = col > 0 && col < 81 && c.y < y + h - (81 - col) / 2 && c.y > y + 45 - col / 2 + 45
+          && (p.flip ? p.gx - 0.5 >= g.gx : p.gy - 0.5 >= g.gy);
+        if (!covers) continue;
+        cases++;
+        assert.ok(p.sprite.opacity <= 0.2 + 1e-9, `${p.kind} ${p.gx},${p.gy} devant ${g.gx},${g.gy}`);
+      }
+    }
+  }
+  assert.ok(cases > 0);
+});
+
 test('plusieurs murs devant le chevalier : ensemble, ils ne le cachent pas plus qu\'un seul', () => {
   let stacked = 0;
   for (const f of FLOORS.slice(0, 9)) {

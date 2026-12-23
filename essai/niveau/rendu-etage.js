@@ -251,6 +251,12 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
   const standing = paintOrder(placed.filter(p => p.box));
   const pieces = [...flat, ...standing];
 
+  // Escalier et coffres : le mur haut d'un couloir voisin ne doit pas les cacher quand ils sont en vue.
+  const goals = [floor.stairs, ...floor.chests].map(({ gx, gy }) => {
+    const c = gridToScreen(gx, gy), shape = { x: c.x - 50, y: c.y - 30, w: 100, h: 60 }, box = { x0: gx, x1: gx, y0: gy, y1: gy };
+    return { gx, gy, walls: standing.filter(p => p.group === 'back' && drawnBefore(box, p.box) && hides(p, shape)) };
+  });
+
   const fog = new Fog(), torches = new Torches(flames);
   const levels = new Float64Array(floor.w * floor.h);     // éclat affiché de chaque case, en fondu
   const levelAt = (gx, gy) => (isFloor(floor, gx, gy) ? levels[gy * floor.w + gx] : 0);
@@ -293,14 +299,7 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
       if (p.box) list.push(p); else sprite.mesh.renderOrder = order++;
     }
     const covering = new Map();              // pièce → opacité voulue
-    for (const a of [...actors].sort((p, q) => (p.gx + p.gy) - (q.gx + q.gy))) {
-      const body = gridToScreen(a.gx, a.gy);
-      const actor = { sprite: a.sprite, box: { x0: a.gx, x1: a.gx, y0: a.gy, y1: a.gy } };
-      const placedActor = insertActor(list, actor);
-      list = placedActor.list;
-      if (!a.sprite.mesh.visible) continue;
-      const shape = { x: body.x - a.half, y: body.y - a.h, w: 2 * a.half, h: a.h };
-      const over = placedActor.front.filter(p => p.kind && hides(p, shape));
+    const seeThrough = over => {
       // Murs l'un derrière l'autre : chacun plus transparent, pour que l'ensemble laisse voir autant qu'un seul.
       const planes = new Set(over.filter(isBackWall).map(p => (p.flip ? `x${p.gx}` : `y${p.gy}`))).size;
       for (const p of over) {
@@ -308,7 +307,17 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
           : p.name === 'pilier' ? PILLAR_SEE_THROUGH : SEE_THROUGH;
         covering.set(p, Math.min(opacity, covering.get(p) ?? 1));
       }
+    };
+    for (const a of [...actors].sort((p, q) => (p.gx + p.gy) - (q.gx + q.gy))) {
+      const body = gridToScreen(a.gx, a.gy);
+      const actor = { sprite: a.sprite, box: { x0: a.gx, x1: a.gx, y0: a.gy, y1: a.gy } };
+      const placedActor = insertActor(list, actor);
+      list = placedActor.list;
+      if (!a.sprite.mesh.visible) continue;
+      const shape = { x: body.x - a.half, y: body.y - a.h, w: 2 * a.half, h: a.h };
+      seeThrough(placedActor.front.filter(p => p.kind && hides(p, shape)));
     }
+    for (const { gx, gy, walls } of goals) if (fog.shade(gx, gy) === 1) seeThrough(walls.filter(p => p.sprite.mesh.visible));
     for (const it of list) it.sprite.mesh.renderOrder = order++;
     for (const p of alive) {
       p.fade = approach(p.fade, covering.get(p) ?? 1, dt / FADE_TIME);
