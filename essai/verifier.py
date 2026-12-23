@@ -1104,6 +1104,7 @@ def check_adventure(pw, base: str, args, failures: list) -> None:
     check_death(pw, base, args, failures, errors)
     check_loot(pw, base, args, failures, errors)
     check_piece_failure(pw, base, args, failures)
+    check_outfit_budget(pw, base, args, failures, errors)
     check_slow_sheet(pw, base, args, failures)
     check_missing_sheet(pw, base, args, failures)
     check_silent_network(pw, base, args, failures)
@@ -1576,7 +1577,46 @@ def check_piece_failure(pw, base: str, args, failures: list) -> None:
     tap_el(page, touch, "[data-piece=casque_2]")
     page.wait_for_function(f"{E}.hero.worn.includes('casque_2')", timeout=15000)
     check(True, "réseau revenu : retoucher la pièce la porte", failures)
+    # La seule arme ne se charge pas : elle reste portée dans la partie, et on réessaie.
+    page.route("**/assets/hero/epee_1.png", lambda r: r.fulfill(status=404, body="absent"))
+    page.goto(f"{base}/essai/index.html#sans-monstre&graine=2")
+    page.reload()
+    page.wait_for_function("window.__essai && window.__essai.ready", timeout=30000)
+    st = page.evaluate(f"[{E}.partie.worn, {E}.hero.worn]")
+    page.unroute("**/assets/hero/epee_1.png")
+    page.wait_for_function(f"{E}.hero.worn.includes('epee_1')", timeout=15000)
+    check(st == [["epee_1"], []], f"seule arme introuvable : gardée dans la partie, montrée dès que le réseau revient ({st})", failures)
     check(not [e for e in errs if "404" not in e and "introuvable" not in e], f"pièce introuvable : aucune autre erreur ({errs})", failures)
+    browser.close()
+
+
+def check_outfit_budget(pw, base: str, args, failures: list, errors: list) -> None:
+    """Pire cas : roi, goule et squelette en place, tenue la plus lourde, une armure qui tarde, et l'on essaie armes et
+    casques en l'attendant : chacun se montre aussitôt, le pic réel reste sous le budget."""
+    browser, page, touch = open_page(pw, base, args, f"graine=1&etage=2&tenue={HEAVIEST}", errors)
+    page.evaluate(f"""(() => {{ const e = {E}, g = e.floor.guard, r = e.floor.rooms[g.room];
+        for (const n of {json.dumps(ALL_PIECES.split(','))}) e.partie.owned.add(n);
+        e.partie.monsters.forEach(m => {{ m.ai = {{ ...m.ai, calm: 999, gx: g.gx, gy: g.gy, patrol: [{{ gx: g.gx, gy: g.gy }}], wp: 0 }}; }});
+        e.partie.guard.ai = {{ ...e.partie.guard.ai, calm: 999 }};
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (!e.blocked(x, y) && Math.hypot(x - g.gx, y - g.gy) > 1) return e.teleport(x, y); }})()""")
+    page.wait_for_function(f"{E}.sheets.length === 3", timeout=30000)
+    page.evaluate("""(() => { const f = window.fetch; window.fetch = async (u, o) => {
+        if (String(u).includes('hero/plastron_templier.png')) await new Promise(r => { window.__laisse = r; }); return f(u, o); }; })()""")
+    page.evaluate("__mem.peak = __mem.live")
+    tap_el(page, touch, "#sac")
+    page.wait_for_timeout(200)
+    tap_el(page, touch, "[data-piece=plastron_templier]")
+    shown = []
+    for n in ("epee_1", "hache_bucheron", "hache_double", "casque_2", "casque_capuche"):
+        tap_el(page, touch, f"[data-piece={n}]")
+        page.wait_for_function(f"{E}.hero.worn.includes('{n}')", timeout=10000)
+        shown.append(len(page.evaluate(f"{E}.gpu.layers")))
+    late = page.evaluate(f"{E}.hero.worn.includes('plastron_2')")
+    page.evaluate("window.__laisse()")
+    page.wait_for_function(f"{E}.hero.worn.includes('plastron_templier')", timeout=10000)
+    peak = page.evaluate("__mem.peak") / MB
+    check(late and shown == [5] * 5, f"armure en retard : l'ancienne reste, chaque arme ou casque touché se montre aussitôt ({shown} calques, corps compris)", failures)
+    check(peak < GPU_BUDGET_MB, f"mémoire GPU réelle, roi + goule + squelette, essayage avec une planche en retard : pic {peak:.1f} Mo < {GPU_BUDGET_MB}", failures)
     browser.close()
 
 
@@ -1672,6 +1712,8 @@ def check_silent_network(pw, base: str, args, failures: list) -> None:
     page.wait_for_function(f"!{E}.paused", timeout=30000)
     text = page.evaluate("document.getElementById('erreur').textContent")
     check("introuvable" in text and "undefined" not in text and "Impossible de lancer" not in text, f"planche de combat introuvable : retour à l'étage, message ({text!r})", failures)
+    page.wait_for_function("!document.getElementById('erreur').textContent.includes('Le combat') || getComputedStyle(document.getElementById('erreur')).display === 'none'", timeout=9000)
+    check(True, "« Le combat n'a pas pu s'ouvrir » s'efface seul en quelques secondes", failures)
     page.unroute("**/monstres/*/corps.png")
     page.wait_for_function(f"{E}.sheets.length > 0 || {E}.monsters.every(m => !m.awake)", timeout=10000)
     page.evaluate(meet)
@@ -1683,23 +1725,36 @@ def check_silent_network(pw, base: str, args, failures: list) -> None:
 
 
 def check_direct_fights(pw, base: str, args, failures: list, errors: list) -> None:
-    # Pièce de tenue d'exploration encore en chargement quand la rencontre commence : elle n'est pas
-    # envoyée au GPU pendant le combat (la mise en place attend qu'elle arrive, puis libère la tenue).
-    browser, page, touch = open_page(pw, base, args, f"sans-monstre&tenue={OUTFIT}", errors)
-    page.wait_for_timeout(500)
-    meta = page.evaluate("fetch('../assets/hero/plastron_2.json').then(r => r.json())")
-    piece = meta["atlas"][0] * meta["atlas"][1] * 4
-    page.evaluate("""(() => { const f = window.fetch; window.fetch = (u, o) => String(u).includes('/hero/plastron_2.json')
-        ? new Promise(r => setTimeout(r, 4000)).then(() => f(u, o)) : f(u, o); })()""")
-    page.evaluate(f"void {E}.setWorn([...{E}.hero.worn.filter(n => !n.startsWith('plastron')), 'plastron_2'])")
-    page.evaluate(f"void {E}.openBattle({{ foes: ['ghoul'] }})")
-    page.wait_for_function(f"{E}.battle && {E}.battle.mode === 'choose'", timeout=60000)
-    page.wait_for_timeout(4000)
-    during = [e for e in page.evaluate("__mem.log") if e["battle"] and e["bytes"] == piece]
-    check(not during and page.evaluate(f"!!{E}.hero.layers.plastron_2"),
-          f"pièce de tenue arrivée pendant la mise en place : chargée avant le combat, rien envoyé au GPU en combat "
-          f"({len(during)} envoi(s) de {piece / MB:.1f} Mo en combat)", failures)
-    browser.close()
+    # Pièce de tenue d'exploration encore en chargement quand le combat commence : il ne l'attend pas ; arrivée
+    # pendant le combat, elle reste hors du GPU jusqu'à la fin, puis se montre. Même chose si elle échoue : la tenue du
+    # combat est celle de la partie jusqu'au bout, la pièce d'avant est reprise ensuite.
+    for lost in (False, True):
+        errs: list = []
+        browser, page, touch = open_page(pw, base, args, f"sans-monstre&tenue={OUTFIT},plastron_1", errs)
+        page.wait_for_timeout(500)
+        meta = page.evaluate("fetch('../assets/hero/plastron_2.json').then(r => r.json())")
+        piece = meta["atlas"][0] * meta["atlas"][1] * 4
+        page.evaluate("""lost => { const f = window.fetch; window.__arrive = false; window.fetch = async (u, o) => {
+            if (!String(u).includes('/hero/plastron_2.png')) return f(u, o);
+            await new Promise(r => setTimeout(r, 12000)); window.__arrive = true;
+            return lost ? new Response('absent', { status: 404 }) : f(u, o); }; }""", lost)
+        page.evaluate(f"void {E}.setWorn([...{E}.hero.worn.filter(n => !n.startsWith('plastron')), 'plastron_2'])")
+        page.evaluate(f"void {E}.openBattle({{ foes: ['ghoul'] }})")
+        page.wait_for_function(f"!!{E}.battle", timeout=11000)
+        early = not page.evaluate("window.__arrive")
+        page.wait_for_function("window.__arrive", timeout=30000)
+        page.wait_for_timeout(1500)
+        during = [e for e in page.evaluate("__mem.log") if e["battle"] and e["bytes"] == piece]
+        st = page.evaluate(f"({{ battle: [...{E}.battle.worn].sort(), game: [...{E}.partie.worn].sort(), layer: !!{E}.hero.layers.plastron_2 }})")
+        check(early and not during and st["battle"] == st["game"] and "plastron_2" in st["game"] and not st["layer"],
+              f"pièce {'perdue' if lost else 'arrivée'} pendant le combat : combat ouvert sans l'attendre, rien envoyé au GPU "
+              f"({len(during)}), même tenue au combat et dans la partie ({st})", failures)
+        page.evaluate(f"{E}.combat.finish(true)")
+        want = "plastron_1" if lost else "plastron_2"
+        page.wait_for_function(f"!{E}.battle && {E}.hero.worn.includes('{want}') && {E}.partie.worn.includes('{want}') && {E}.partie.worn.length === 4", timeout=20000)
+        check(sorted(page.evaluate(f"{E}.gpu.layers")) == sorted(["corps", *OUTFIT.split(","), want]), f"après le combat : {want} sur le chevalier et dans la partie", failures)
+        check(not [e for e in errs if "404" not in e and "introuvable" not in e], f"aucune autre erreur ({errs})", failures)
+        browser.close()
 
     # `#combat=skeleton` : un combat s'ouvre directement, hors de la partie.
     browser, page, touch = open_page(pw, base, args, "combat=skeleton&graine=2", errors)
