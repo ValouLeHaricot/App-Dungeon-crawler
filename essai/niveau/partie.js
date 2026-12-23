@@ -64,8 +64,8 @@ export const isOver = game => game.floorIndex === LAST_FLOOR && !game.guardAlive
 
 /**
  * Victoire contre le monstre `index` (résultat de `openBattle`) : il disparaît, les autres gardent leur
- * place et restent calmes un moment ; vie, expérience et or (combat/descente.js). Renvoie { drops: pièces
- * trouvées, levelsGained, regen }.
+ * place et restent calmes un moment ; vie, expérience et or (combat/descente.js). Renvoie { levelsGained,
+ * regen }. Son butin : takeLoot (butin.js), ensuite.
  */
 export function onVictory(game, index, result) {
   if (index === GUARD) game.guardAlive = false;
@@ -75,7 +75,7 @@ export function onVictory(game, index, result) {
   const { run, levelsGained, regen } = winBattle(game.run, result, maxHpOf(game));
   game.run = run;
   game.gold += result.gold;
-  return { drops: [], levelsGained, regen };
+  return { levelsGained, regen };
 }
 
 /** Aucun monstre n'engage avant SPAWN_CALM secondes. */

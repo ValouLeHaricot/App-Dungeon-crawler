@@ -116,16 +116,16 @@ test('changer d’armure : la vie ne monte jamais, et un aller-retour ne coûte 
 });
 
 test('bonus en français, tirés de l’objet lié', () => {
-  assert.deepEqual(['plastron_templier', 'epee_longue', 'bouclier_1', 'casque_1', 'epee_1'].map(bonusText),
+  assert.deepEqual(['plastron_templier', 'epee_longue', 'bouclier_1', 'casque_1', 'epee_1'].map(p => bonusText(p).replaceAll('\u00a0', ' ')),
     ['+30 vie, 5 % d’armure', 'Dégâts ×1,35, brûle l’ennemi', 'Bloque 42 %', 'Aucun bonus', 'Dégâts ×1']);
   for (const p of PIECES) assert.ok(!/undefined|NaN/.test(bonusText(p)), p);
 });
 
 test('écart avec la pièce portée, dans les deux sens ; torse nu compris (+1 souffle)', () => {
-  const texts = (worn, p) => changes(worn, p).map(c => [c.text, c.better]);
+  const texts = (worn, p) => changes(worn, p).map(c => [c.text.replaceAll('\u00a0', ' '), c.better]);
   assert.deepEqual(texts(['epee_1'], 'plastron_2'), [['+20 vie', true], ['−1 souffle', false]]);
   assert.deepEqual(texts(['epee_1', 'plastron_1'], 'plastron_templier'), [['−15 vie', false], ['−5 % armure', false]]);
-  assert.deepEqual(texts(['epee_longue'], 'epee_1'), [['−26 % dégâts', false], ['sans brûlure', false]]);
+  assert.deepEqual(texts(['epee_longue'], 'epee_1'), [['−26 % dégâts', false]]);
   assert.deepEqual(texts(['epee_1'], 'epee_1'), []);
 });
 

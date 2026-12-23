@@ -46,7 +46,7 @@ test('l\'escalier reste fermé tant que le gardien vit, et s\'ouvre à sa mort',
   onVictory(g, 0, won(80));
   assert.deepEqual([stairsOpen(g), !!g.floor.stairs.open, g.monsters[0].alive], [false, false, false]);
   const r = onVictory(g, GUARD, won(70));
-  assert.deepEqual([stairsOpen(g), g.floor.stairs.open, isOver(g), r.drops], [true, true, false, []]);
+  assert.deepEqual([stairsOpen(g), g.floor.stairs.open, isOver(g), r.levelsGained], [true, true, false, 0]);
   assert.ok(!living(g).some(f => f.index === GUARD));
   enterFloor(g, 1);
   assert.deepEqual([stairsOpen(g), !!g.floor.stairs.open], [false, false]);

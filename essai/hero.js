@@ -170,14 +170,15 @@ export class HeroLayers {
         this.loading.delete(name);
         if (this.wanted.includes(name)) this.addLayer(name, sheet);
         else sheet.texture.dispose();        // plus demandé entre-temps
-      }, err => { this.loading.delete(name); throw err; }));
+      }).catch(err => { this.loading.delete(name); throw Object.assign(err, { piece: name }); }));
     }
     return this.loading.get(name);
   }
 
   /**
    * Porte les pièces `names` (les autres sont libérées). Résout à vrai une fois la tenue affichée, à
-   * faux si une demande plus récente l'a remplacée ; d'ici là, la tenue précédente reste affichée.
+   * faux si une demande plus récente l'a remplacée ; d'ici là, la tenue précédente reste affichée. Une pièce
+   * pas chargée : rejette (`err.piece`), et la tenue précédente reste.
    */
   async setWorn(names) {
     const wanted = names.filter(n => this.items.includes(n));

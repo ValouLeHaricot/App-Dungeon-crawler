@@ -17,6 +17,9 @@ import { loadJSON, prefetch } from './chargement.js';
 import { FLOOR_DECOR_NAMES, MAX_TORCHES } from './niveau/rendu-etage.js';
 import { Adventure } from './niveau/aventure.js';
 import { loadCreatureSheets } from './niveau/creatures.js';
+import { NAMES, rarityColor } from './niveau/butin.js';
+import { Bag, icon } from './niveau/sac.js';
+import { Hud } from './niveau/hud.js';
 import { newGame, enterFloor, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
 import { makeBattleScreen } from './combat/scene.js';
 import { ARENA_DECOR_NAMES } from './combat/arene.js';
@@ -24,13 +27,12 @@ import { Transition } from './combat/transition.js';
 import { LevelScreens } from './combat/niveau-ui.js';
 import { makeRng } from './regles/util.js';
 import { textureBytes, megabytes, MAX_TEXTURE_SIDE, slotOf } from './memoire.js';
-import { unlockOn } from './sons/audio.js';
+import { sfx, unlockOn } from './sons/audio.js';
 
 const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
-const UI_TOP = 2 / 3;                               // bandeau de commandes : tiers bas de la zone sûre
 const CONF = { decor: 'decor/', hero: 'hero/' };
 
-// Héros : où la caméra le garde à l'écran (fraction de la fenêtre de jeu, au-dessus des commandes).
+// Héros : où la caméra le garde à l'écran (fraction de la fenêtre de jeu, au-dessus du pouce).
 const HERO_ON_SCREEN = { x: 0.5, y: 0.42 };
 // Joystick (pixels CSS) : zone morte, rayon de vitesse max ; vitesse max en cases par seconde ; zone
 // où le pouce peut se poser (fraction basse de l'écran).
@@ -43,6 +45,8 @@ const HERO_RADIUS = 0.22 * 144 / TILE.w;            // ≈ 0,2 case
 const ACTOR_BOX = { half: 26, h: 112 };
 const SEEN_MARGIN = 12;           // px : un monstre n'engage que s'il est à l'écran, avec cette marge
 const HINT_MS = 2400;             // indice affiché (« Le gardien tient encore l'escalier »)
+const FOUND_MS = 1500;            // « Trouvé : … »
+const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus d'aide au premier pas
 
 // Pièces de décor de l'étage et de l'arène de combat. Leur placement (`place`), leur ancre et leurs
 // flammes cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
@@ -72,21 +76,11 @@ async function loadHeroLayer(name) {
 }
 
 // --- interface -------------------------------------------------------------------------------
-const SLOT_LABELS = { casque: 'Casque', plastron: 'Plastron', epee: 'Épée', bouclier: 'Bouclier' };
-
-function itemLabel(name, all) {
-  const slot = slotOf(name);
-  const base = SLOT_LABELS[slot] ?? slot.charAt(0).toUpperCase() + slot.slice(1);
-  const suffix = name.slice(name.indexOf('_') + 1);
-  const sameSlot = all.filter(n => slotOf(n) === slot).length;
-  return sameSlot > 1 && suffix ? `${base} ${suffix}` : base;
-}
-
 // R37 : le canvas couvre tout l'écran (encoche et barre d'accueil comprises), à la résolution exacte de
 // l'écran (un pixel de canvas = un pixel physique : le navigateur ne rééchantillonne rien). La fenêtre de
 // jeu (GAME, mise à jour en place) est l'écran divisé par le facteur entier `scale`, arrondie au pixel
 // de jeu supérieur et centrée (décalage ≤ 0 : rien de noir autour). L'interface reste dans la zone sûre.
-function layout(canvas, ui, renderer) {
+function layout(canvas, renderer) {
   const dpr = window.devicePixelRatio || 1;
   const cw = canvas.clientWidth, ch = canvas.clientHeight;
   const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
@@ -96,9 +90,6 @@ function layout(canvas, ui, renderer) {
   GAME.w = w; GAME.h = h;
   const pw = w * scale, ph = h * scale;
   const ox = Math.floor((bw - pw) / 2), oy = Math.floor((bh - ph) / 2);   // haut-gauche, pixels physiques
-  const safe = ui.parentElement;
-  const top = Math.round(safe.clientHeight * UI_TOP);
-  Object.assign(ui.style, { left: '0px', top: `${top}px`, width: `${safe.clientWidth}px`, height: `${safe.clientHeight - top}px` });
   return { scale, dpr, ox, oy, pw, ph, bw, bh };
 }
 
@@ -119,13 +110,33 @@ function hideNotice(text) {
 }
 
 let hintTimer = 0;
-function showHint(text) {
+function showHint(text, { ms = HINT_MS, html = null } = {}) {
   const el = document.getElementById('indice');
   clearTimeout(hintTimer);
-  el.textContent = text;
+  if (html) el.innerHTML = html;
+  else el.textContent = text;
   el.hidden = false;
-  hintTimer = setTimeout(() => { el.hidden = true; }, HINT_MS);
+  hintTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
+
+/** Butin d'un coffre, au-dessus du chevalier. */
+function showFound({ piece, worn, gold }) {
+  const html = piece
+    ? `${icon(piece)}<span>Trouvé : <b style="color:${rarityColor(piece)}">${NAMES[piece]}</b><small>${worn ? 'Sur le chevalier' : 'Dans le sac'}</small></span>`
+    : `${icon('or')}<span>Trouvé : ${gold} or</span>`;
+  showHint('', { ms: FOUND_MS, html });
+}
+
+// Aide au premier pas (le joystick est invisible) : jusqu'à la première marche, puis plus jamais.
+const thumb = {
+  get done() { try { return localStorage.getItem(THUMB_KEY) !== null; } catch { return false; } },
+  start(el) { this.el = el; el.hidden = this.done; },
+  stop() {
+    if (this.el.hidden) return;
+    this.el.hidden = true;
+    try { localStorage.setItem(THUMB_KEY, '1'); } catch { /* navigation privée : l'aide reviendra */ }
+  },
+};
 
 // --- programme -------------------------------------------------------------------------------
 async function main() {
@@ -188,63 +199,45 @@ async function main() {
 
   const { mesh: post, scene: postScene } = makePost(gameTarget, GAME);
 
-  // Équipement : un bouton par pièce possédée, groupés par emplacement ; une seule pièce par emplacement
-  // (casque_1 / casque_2…), toucher la pièce portée l'enlève.
-  const buttons = new Map();
-  function layOutButtons() {
-    const rows = { armure: document.getElementById('equipement'), armes: document.getElementById('armes') };
-    for (const row of Object.values(rows)) row.replaceChildren();
-    buttons.clear();
-    const slotGroups = new Map();
-    for (const name of items.filter(n => game.owned.has(n))) {
-      const slot = slotOf(name);
-      if (!slotGroups.has(slot)) {
-        const g = document.createElement('span');
-        g.className = 'emplacement';
-        g.setAttribute('role', 'group');
-        g.setAttribute('aria-label', SLOT_LABELS[slot] ?? slot);
-        (slot === 'epee' || slot === 'bouclier' ? rows.armes : rows.armure).append(g);
-        slotGroups.set(slot, g);
-      }
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = itemLabel(name, items);
-      b.addEventListener('click', () => {
-        game.worn = game.worn.includes(name) ? game.worn.filter(n => n !== name)
-          : [...game.worn.filter(n => slotOf(n) !== slot), name];
-        applyWorn();
-      });
-      slotGroups.get(slot).append(b);
-      buttons.set(name, b);
+  // Tenue `game.worn` sur le chevalier ; la précédente reste affichée jusqu'à ce que ses pièces soient chargées et
+  // sur le GPU. Une pièce qui ne se charge pas : celle d'avant est gardée, dans la partie aussi.
+  let outfit = 0;
+  async function applyWorn() {
+    const mine = ++outfit;
+    try {
+      const done = await hero.setWorn(game.worn);
+      if (done) showDebug();
+      return done;
+    } catch (err) {
+      console.error(err);
+      if (mine !== outfit || !err.piece) return false;
+      const before = hero.worn.filter(n => slotOf(n) === slotOf(err.piece));
+      game.worn = [...game.worn.filter(n => n !== err.piece), ...before];
+      showHint(`${NAMES[err.piece]} : chargement impossible, tenue d’avant gardée`);
+      bag.render();
+      return applyWorn();
     }
   }
-  layOutButtons();
-  // Le bouton suit le choix tout de suite ; le héros change dès que les pièces sont chargées et
-  // envoyées au GPU (la tenue précédente reste affichée d'ici là).
-  function applyWorn() {
-    for (const [name, b] of buttons) b.setAttribute('aria-pressed', String(game.worn.includes(name)));
-    return hero.setWorn(game.worn).then(done => { if (done) showDebug(); return done; }, err => {
-      console.error(err);
-      showError(`équipement : ${err.message}`);
-      return false;
-    });
-  }
+  const bag = new Bag({
+    button: document.getElementById('sac'), panel: document.getElementById('inventaire'), game,
+    setOpen(open) {
+      const on = adventure.setBag(open);
+      if (on) release({ pointerId: stick.id });
+      return on;
+    },
+    wear(worn) {
+      game.worn = worn;
+      sfx.ui();
+      void applyWorn();
+    },
+  });
+  const hud = new Hud(document.getElementById('haut'));
+  thumb.start(document.getElementById('pouce'));
 
-  // Attaque au premier contact du doigt (pointerdown) : un `click` n'arrive pas quand un autre doigt
-  // tient le joystick. `click` reste pour le clavier et l'accessibilité, ignoré juste après un contact.
-  const attackButton = document.getElementById('attaque');
-  let pressedAt = -Infinity;
-  const attack = () => {
-    player.action = 'attack';
-    hero.play('attack', player.dir);
-    hero.state.t = 0;
-  };
-  attackButton.addEventListener('pointerdown', () => { pressedAt = performance.now(); attack(); });
-  attackButton.addEventListener('click', () => { if (performance.now() - pressedAt > 1000) attack(); });
-
-  // Ligne de débogage : échelle, et mémoire GPU des textures (décor, calques du héros chargés, cibles
+  // Ligne de débogage (`#debug`) : échelle, et mémoire GPU des textures (décor, calques du héros chargés, cibles
   // de rendu ; RGBA 8 bits, budget R32).
   const debug = document.getElementById('debug');
+  debug.hidden = !/(?:^#|&)debug(?:&|$)/.test(location.hash);
   const decorSizes = Object.values(decor).map(d => ({ w: d.texture.image.width, h: d.texture.image.height }));
   const bytesOf = sizes => sizes.reduce((s, t) => s + textureBytes(t.w, t.h), 0);
   const ownSizes = () => [...decorSizes, ...hero.textureSizes, { w: GAME.w, h: GAME.h }];   // tout sauf les monstres
@@ -262,7 +255,7 @@ async function main() {
   };
   const transition = new Transition(document.getElementById('transition'), { speed: 1 / (+(/(?:^#|&)lent=(\d+)/.exec(location.hash)?.[1] ?? 1) || 1) });
   const relayout = () => {
-    view = layout(canvas, ui, renderer);
+    view = layout(canvas, renderer);
     transition.layout(GAME.w, GAME.h, { x: view.ox / view.dpr, y: view.oy / view.dpr, w: view.pw / view.dpr, h: view.ph / view.dpr });
     // La fenêtre de jeu suit l'écran : image de jeu, caméra et post-traitement à la nouvelle taille.
     gameTarget.setSize(GAME.w, GAME.h);
@@ -287,6 +280,7 @@ async function main() {
   const safe = ui.parentElement;
   safe.addEventListener('pointerdown', e => {
     void adventure.retrySheets();
+    if (bag.takes(e.target)) return;
     if (stick.id !== null || e.target.closest('button') || battle.active) return;
     const r = safe.getBoundingClientRect();
     if (e.clientY - r.top < r.height * (1 - STICK.zone)) return;
@@ -302,6 +296,7 @@ async function main() {
     stick.dx = e.clientX - r.left - stick.x0; stick.dy = e.clientY - r.top - stick.y0;
     showStick();
   });
+  canvas.addEventListener('pointerdown', () => bag.toggle(false));   // hors de la zone sûre (encoche, barre d'accueil)
   const release = e => {
     if (e.pointerId !== stick.id) return;
     stick.id = null; stick.dx = stick.dy = 0;
@@ -321,21 +316,15 @@ async function main() {
 
   function step(dt) {
     time += dt;
-    // Déplacement au joystick : direction de sprite la plus proche du doigt, marche dans cette
-    // direction, vitesse selon l'écart ; l'attaque en cours se termine d'abord. Rencontre en cours
-    // (transition, combat) : la salle est figée.
-    if (player.action === 'attack' && hero.finished) player.action = 'idle';
-    if (adventure.paused) player.action = 'idle';
-    else if (player.action !== 'attack') {
-      const input = stickInput(stick.dx, stick.dy, STICK.dead, STICK.max);
-      if (input.amount > 0) {
-        player.dir = stickDirection(input.x, input.y);
-        const g = gridDirection(player.dir), d = SPEED * input.amount * dt;
-        Object.assign(player, moveWithCollision(player, { gx: g.gx * d, gy: g.gy * d }, adventure.blocked, HERO_RADIUS));
-        player.action = 'walk';
-      } else {
-        player.action = 'idle';
-      }
+    // Déplacement au joystick : direction de sprite la plus proche du doigt, marche dans cette direction,
+    // vitesse selon l'écart. Rencontre en cours (transition, combat) ou sac ouvert : la salle est figée.
+    const input = stickInput(stick.dx, stick.dy, STICK.dead, STICK.max);
+    player.action = !adventure.paused && input.amount > 0 ? 'walk' : 'idle';
+    if (player.action === 'walk') {
+      player.dir = stickDirection(input.x, input.y);
+      const g = gridDirection(player.dir), d = SPEED * input.amount * dt;
+      Object.assign(player, moveWithCollision(player, { gx: g.gx * d, gy: g.gy * d }, adventure.blocked, HERO_RADIUS));
+      thumb.stop();
     }
     cam = followCamera(cam, camTarget(), arriving ? 1e3 : dt);
     hero.play(player.action, player.dir);
@@ -403,6 +392,7 @@ async function main() {
   let inBattle = false;
   async function openBattle(opts) {
     ui.hidden = true;
+    bag.toggle(false);
     release({ pointerId: stick.id });
     inBattle = true;
     adventure.creatures.pool.clear();
@@ -430,11 +420,23 @@ async function main() {
       openBattle, transition, screens, arrive,
       freeze(on) {
         ui.hidden = on;
-        if (on) release({ pointerId: stick.id });
+        if (!on) return;
+        bag.toggle(false);
+        release({ pointerId: stick.id });
       },
       // Matériaux prêts avant la première image de l'étage (pas d'à-coup en entrant dans une salle).
       floorBuilt() { renderer.compile(scene, camera); },
-      wornChanged: () => { layOutButtons(); return applyWorn(); },
+      wornChanged: applyWorn,
+      gained({ piece, worn }) {
+        if (!piece) return;
+        // Ses planches (étage et combat) arrivent d'avance, compressées : rien sur le GPU tant qu'elle n'est pas portée.
+        for (const base of [CONF.hero, 'hero-combat/']) for (const ext of ['json', 'png']) void prefetch(`${base}${piece}.${ext}`);
+        if (!worn) bag.mark();
+      },
+      found(loot) {
+        showFound(loot);
+        if (loot.gold) sfx.coin();
+      },
       onScreen(gx, gy) {
         const p = gridToScreen(gx, gy), x = p.x - cam.px, y = p.y - cam.py, side = ACTOR_BOX.half + SEEN_MARGIN;
         return x >= side && x <= GAME.w - side && y - ACTOR_BOX.h >= SEEN_MARGIN && y <= GAME.h - SEEN_MARGIN;
@@ -473,6 +475,7 @@ async function main() {
       const t = performance.now();
       step(dt);
       render(dt);
+      hud.update(game);
       const ms = performance.now() - t;
       cost.frames++; cost.total += ms; cost.max = Math.max(cost.max, ms);
     }
@@ -514,7 +517,7 @@ async function main() {
     teleport(gx, gy) { Object.assign(player, { gx, gy }); arriving = true; },
 
     /** Donne et porte `names` ; résout une fois la tenue affichée. */
-    setWorn(names) { grant(game, names); game.worn = names; layOutButtons(); return applyWorn(); },
+    setWorn(names) { grant(game, names); game.worn = names; bag.render(); return applyWorn(); },
     /** Mémoire GPU des textures : octets, plus grand côté, calques du héros chargés. */
     get gpu() { return gpu(); },
     /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`). */
@@ -573,6 +576,8 @@ async function main() {
     openBattle,
     /** La partie : état, monstres vivants de l'étage (gardien : index −1), transition, écran de fin affiché. */
     partie: game,
+    /** Met `piece` au sac, comme un butin. */
+    gain(piece) { grant(game, [piece]); bag.mark(); },
     get run() { return game.run; },
     get paused() { return adventure.paused; },
     get monsters() {

@@ -552,7 +552,7 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
         shot: b.camera.name, zoom: b.camera.zoom, moving: b.camera.moving, hp: b.combat.s.hp, ehp: b.combat.s.ehp,
         clips: Object.fromEntries(Object.entries(b.actors).map(([k, a]) => [k, a.clip])),
         screen: Object.fromEntries(Object.entries(b.actors).map(([k, a]) => [k, b.camera.toScreen(a.feet.x, a.feet.y)])),
-        effects: b.effects.counts, message: b.ui.message, gpu: b.gpu(), result: b.result, timeScale: b.combat.timeScale,
+        effects: b.effects.counts, message: b.ui.message, gpu: b.gpu(), result: b.result, timeScale: b.combat.timeScale, worn: b.actors.hero.layers.worn,
       };
     },
     get combat() { return battle?.combat ?? null; },

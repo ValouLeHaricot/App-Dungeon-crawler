@@ -7,9 +7,10 @@ Chrome (/usr/bin/google-chrome) (pixels fins au facteur 3, ruling R26) et vérif
 console, facteur entier, fenêtre de jeu qui remplit tout l'écran (R37 : 393 × 852 px de jeu, aucune bande
 hors de l'image de jeu, interface dans la zone sûre), murs ≈ 2,2 × le héros, raccords des murs posés par
 la page, décor translucide devant le héros, murs hauts compris (R35), rendu net (chaque pixel de jeu = un bloc uniforme),
-casque au-dessus du corps dans les 8 directions, flammes cuites visibles et émissives, boutons ≥ 44 px
+casque au-dessus du corps dans les 8 directions, flammes cuites visibles et émissives, icône du sac ≥ 44 px
 dans le tiers bas, joystick au pouce (R29 : un glisser simulé fait marcher le héros dans la direction du
-doigt, relâcher l'arrête, collision avec les murs), caméra qui suit le héros (R28), équipement, attaque.
+doigt, relâcher l'arrête, collision avec les murs), caméra qui suit le héros (R28), équipement au sac.
+Écran dégagé : rien entre le haut d'écran et le pouce.
 Mémoire (R32) : la page tourne sur un appareil simulé à MAX_TEXTURE_SIZE = 4096 (taille garantie) ;
 chaque envoi de texture au GPU est relevé : aucun côté au-delà de 4096, aucun redimensionnement par
 Three.js, tenue la plus lourde sous le budget, pièce retirée libérée, pièce choisie envoyée au GPU
@@ -30,6 +31,9 @@ gardien, escalier ouvert, étages 1 et 2, roi, écran de fin, nouvelle partie ; 
 hors de vue ni manquant en vue, 2,5 s de calme après un combat ; mémoire GPU réelle (textures vivantes, relevées dans
 WebGL) sous 120 Mo à chaque étape. Mort au 3e étage : retour à l'étage 0, or et pièces gardés. Planche de monstre
 introuvable : ses monstres dorment, nouvel essai au toucher.
+Butin et sac (`check_loot`) : coffre ouvert en marchant contre lui, « Trouvé : … », pièce portée ou au sac (point sur
+l'icône), sac ouvert (tout est figé, ses touchers ne font ni marcher ni combattre), pièce équipée visible en
+exploration et en combat, pièce qui ne se charge pas, butin sur l'écran de victoire, planche lente mais vivante.
 `--three` sert Three.js depuis un fichier local quand le CDN n'est pas joignable.
 """
 from __future__ import annotations
@@ -116,10 +120,17 @@ def main() -> int:
     ap.add_argument("--captures", type=Path, default=Path("/tmp/essai-captures"))
     ap.add_argument("--combat-only", action="store_true", help="seulement les vérifications du combat (et de la partie)")
     ap.add_argument("--partie-only", action="store_true", help="seulement les vérifications de la partie")
+    ap.add_argument("--seulement", help="mise au point : une seule vérification de la partie (ex. check_loot)")
     args = ap.parse_args()
     args.captures.mkdir(parents=True, exist_ok=True)
     failures = []
     with serve(ROOT) as base, sync_playwright() as pw:
+        if args.seulement:
+            one, extra = globals()[args.seulement], []
+            one(*(pw, base, args, failures, extra)[:one.__code__.co_argcount])
+            check(not extra, f"aucune erreur console ({extra})", failures)
+            print(f"\n{len(failures)} échec(s) ({args.seulement} seulement)")
+            return 1 if failures else 0
         if not args.combat_only and not args.partie_only:
             check_page(pw, base, args, failures)
         if not args.partie_only:
@@ -146,7 +157,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
         document.documentElement.style.setProperty('--safe-top', '{SAFE['top']}px');
         document.documentElement.style.setProperty('--safe-bottom', '{SAFE['bottom']}px');
     }});""")
-    page.goto(f"{base}/essai/index.html#sans-monstre&graine=1&tenue={ALL_PIECES}")   # le monstre de la salle a sa propre vérification
+    page.goto(f"{base}/essai/index.html#sans-monstre&debug&graine=1&tenue={ALL_PIECES}")   # le monstre de la salle a sa propre vérification
     page.wait_for_function("window.__essai && window.__essai.ready", timeout=20000)
     page.wait_for_timeout(600)
 
@@ -180,9 +191,16 @@ def check_page(pw, base: str, args, failures: list) -> None:
         x0, y0 = round(rect["x"] * DPR), round(rect["y"] * DPR)
         return full[y0:y0 + round(rect["h"] * DPR), x0:x0 + round(rect["w"] * DPR)]
 
+    # Rien sur l'aire de jeu : du bas du haut d'écran aux deux tiers, l'écran affiché tel quel est net.
     game = shot("1-salle")
-    # Zone de jeu au-dessus du bandeau de commandes (les boutons HTML ne sont pas des pixels de jeu).
-    scene = game[: game.shape[0] * 2 // 3 // view["scale"] * view["scale"]]
+    band = game.shape[0] * 2 // 3 // view["scale"] * view["scale"]
+    top = int(np.ceil(page.evaluate("document.getElementById('haut').getBoundingClientRect().bottom"))) * DPR
+    clear = blocks_uniform(game[top // view["scale"] * view["scale"]:band], view["scale"])
+    check(clear == 1.0 and top < game.shape[0] * 0.14, f"écran dégagé sous le haut d'écran ({top // DPR} px) : {clear:.4%} de pixels de jeu, interface affichée", failures)
+    # Image de jeu entière, sans l'interface (comme en combat : ses textes ne sont pas des pixels de jeu).
+    page.evaluate("document.getElementById('ui').style.visibility = 'hidden'")
+    scene = shot("1c-salle-jeu")[:band]
+    page.evaluate("document.getElementById('ui').style.visibility = ''")
     sharp = blocks_uniform(scene, view["scale"])
     check(sharp == 1.0, f"rendu net : {sharp:.4%} des pixels de jeu en blocs {view['scale']}×{view['scale']} uniformes", failures)
     lit = scene.reshape(-1, 3).max(axis=1)
@@ -307,61 +325,58 @@ def check_page(pw, base: str, args, failures: list) -> None:
           f"la caméra suit le héros (à l'écran en {scr['x']:.0f}, {scr['y']:.0f})", failures)
     shot("5-camera")
 
-    # Pouce qui tient le joystick + second doigt sur Attaque : l'attaque part, puis le héros repart.
+    # Pouce qui tient le joystick + second doigt sur l'icône du sac : il s'ouvre, le héros s'arrête ; fermé, le pouce
+    # doit se reposer pour repartir.
     page.evaluate("__essai.teleport(__essai.floor.start.gx, __essai.floor.start.gy)")
     page.wait_for_timeout(300)
     held = thumb_down(45, 0)
     page.wait_for_timeout(300)
     walking = state()["action"]
-    page.evaluate("window.__vu2 = new Set(); (function c() { __vu2.add(__essai.player.action); requestAnimationFrame(c); })()")
-    b = page.evaluate("(() => { const r = document.getElementById('attaque').getBoundingClientRect();"
+    b = page.evaluate("(() => { const r = document.getElementById('sac').getBoundingClientRect();"
                       " return [r.x + r.width / 2, r.y + r.height / 2]; })()")
     touch("touchStart", [held, {"x": b[0], "y": b[1], "id": 2}])
     page.wait_for_timeout(80)
     touch("touchMove", [held])         # le second doigt se lève (absent de la liste), le pouce reste
-    page.wait_for_timeout(150)
-    shot("5b-attaque-en-marchant")
-    page.wait_for_timeout(2200)
-    seen2, after = page.evaluate("[...window.__vu2]"), state()
-    touch("touchEnd", [])
-    check(walking == "walk" and "attack" in seen2 and after["action"] == "walk",
-          f"pouce tenu + Attaque d'un second doigt : marche → attaque → marche ({walking}, {seen2}, {after['action']})", failures)
     page.wait_for_timeout(300)
+    opened, after = page.evaluate("!document.getElementById('inventaire').hidden"), state()
+    touch("touchEnd", [])
+    tap_el(page, touch, "#sac")
+    page.wait_for_timeout(200)
+    check(walking == "walk" and opened and after["action"] == "idle" and not after["stick"]
+          and page.evaluate("document.getElementById('inventaire').hidden && !__essai.paused"),
+          f"pouce tenu + sac d'un second doigt : marche → sac ouvert, arrêt → sac fermé ({walking}, {opened}, {after['action']})", failures)
 
     check_fog(page, failures, shot, thumb_down, touch)
     check_walls(page, failures)
     check_see_through(page, args, failures, shot)
     check_memory(page, layers, failures)
 
-    # Boutons d'équipement : un par pièce ; un seul casque porté ; retoucher la pièce portée l'enlève.
-    labels = page.evaluate("[...document.querySelectorAll('#equipement button, #armes button')].map(b => b.textContent)")
-    check(len(labels) == len(layers) - 1, f"un bouton par pièce : {labels}", failures)
+    # Sac : une case par pièce ; un seul casque porté ; retoucher la pièce portée l'enlève.
+    tap_el(page, touch, "#sac")
+    page.wait_for_timeout(250)
+    shot("6-sac-toutes-les-pieces")
+    cells = page.evaluate("""[...document.querySelectorAll('.s-piece')].map(b => { const r = b.getBoundingClientRect();
+        return { n: b.dataset.piece, w: r.width, h: r.height, y: r.y, b: r.bottom, over: b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight }; })""")
+    box = page.evaluate("(() => { const e = document.getElementById('inventaire'), r = e.getBoundingClientRect(); return { y: r.y, b: r.bottom, scroll: e.scrollHeight - e.clientHeight }; })()")
+    check(sorted(c["n"] for c in cells) == sorted(n for n in layers if n != "corps") and all(c["w"] >= 44 and c["h"] >= 44 and not c["over"] for c in cells),
+          f"sac : une case ≥ 44 px par pièce, aucun texte coupé ({[(c['n'], round(c['w']), round(c['h'])) for c in cells]})", failures)
+    check(box["y"] >= H * 0.48 and box["b"] <= H - SAFE["bottom"] + 0.5 and box["scroll"] <= 0,
+          f"sac avec toutes les pièces : dans la moitié basse, sans défiler ({box})", failures)
     worn = page.evaluate("window.__essai.hero.worn")
     helmets = [n for n in layers if n.startswith("casque")]
     check(sum(n in worn for n in helmets) == 1, f"un seul casque porté au départ ({worn})", failures)
-    if len(helmets) > 1:
-        page.get_by_role("button", name="Casque 2", exact=True).click()
-        page.wait_for_function(f"window.__essai.hero.worn.includes('{helmets[1]}')", timeout=10000)
-        page.wait_for_timeout(150)
-        worn = page.evaluate("window.__essai.hero.worn")
-        check(helmets[1] in worn and helmets[0] not in worn, f"Casque 2 remplace Casque 1 ({worn})", failures)
-        shot("6-casque-2")
-        page.get_by_role("button", name="Casque 2", exact=True).click()
-    else:
-        page.get_by_role("button", name="Casque", exact=True).click()
+    tap_el(page, touch, f"[data-piece={helmets[1]}]")
+    page.wait_for_function(f"window.__essai.hero.worn.includes('{helmets[1]}')", timeout=10000)
+    page.wait_for_timeout(150)
+    worn = page.evaluate("window.__essai.hero.worn")
+    check(helmets[1] in worn and helmets[0] not in worn, f"{helmets[1]} remplace {helmets[0]} ({worn})", failures)
+    shot("6-casque-2")
+    tap_el(page, touch, f"[data-piece={helmets[1]}]")
     page.wait_for_function("!window.__essai.hero.worn.some(n => n.startsWith('casque'))", timeout=10000)
     page.wait_for_timeout(200)
     worn = page.evaluate("window.__essai.hero.worn")
     check(not any(n in worn for n in helmets), f"retoucher le casque porté l'enlève ({worn})", failures)
     shot("7-sans-casque")
-    page.evaluate("window.__vu = new Set(); (function c() { __vu.add(__essai.player.action); requestAnimationFrame(c); })()")
-    page.get_by_role("button", name="Attaque").click()
-    page.wait_for_timeout(120)
-    shot("8-attaque")
-    page.wait_for_timeout(1200)
-    seen = page.evaluate("[...window.__vu]")
-    check("attack" in seen and page.evaluate("window.__essai.player.action") == "idle",
-          f"bouton Attaque joue attack puis revient à idle ({seen})", failures)
 
     # R37 : aucune bande hors de l'image de jeu. Fond de test magenta : les bords de l'écran n'ont aucun
     # pixel noir (le noir n'est que l'obscurité du donjon, dessinée dans l'image de jeu).
@@ -1087,6 +1102,9 @@ def check_adventure(pw, base: str, args, failures: list) -> None:
     check_run(pw, base, args, failures, errors)
     check_run(pw, base, args, failures, errors, seed=16, hunt=True)
     check_death(pw, base, args, failures, errors)
+    check_loot(pw, base, args, failures, errors)
+    check_piece_failure(pw, base, args, failures)
+    check_slow_sheet(pw, base, args, failures)
     check_missing_sheet(pw, base, args, failures)
     check_silent_network(pw, base, args, failures)
     check_direct_fights(pw, base, args, failures, errors)
@@ -1413,6 +1431,171 @@ def check_death(pw, base: str, args, failures: list, errors: list) -> None:
     peak = page.evaluate("__mem.peak") / MB
     check(peak < GPU_BUDGET_MB, f"mémoire GPU réelle, du roi à l'étage 0 : pic {peak:.1f} Mo < {GPU_BUDGET_MB}", failures)
     snap(page, args, "d11-retour-etage-0")
+    browser.close()
+
+
+FACE_CHEST = """(i => { const e = window.__essai, c = window.__coffre = e.floor.chests[i];
+    const q = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(d => [c.gx + d[0], c.gy + d[1]]).find(q => !e.blocked(...q)); e.teleport(...q);
+    const x = c.gx - q[0], y = c.gy - q[1]; return [(x - y) * 50, (x + y) * 25]; })"""
+
+
+def open_chest(page, touch, index: int) -> None:
+    """Pose le chevalier devant le coffre `index` et marche contre lui, au joystick, jusqu'à ce qu'il s'ouvre."""
+    aim = page.evaluate(f"{FACE_CHEST}({index})")
+    page.wait_for_timeout(300)
+    touch("touchStart", [{"x": STICK_AT[0], "y": STICK_AT[1], "id": 1}])
+    touch("touchMove", [{"x": STICK_AT[0] + aim[0], "y": STICK_AT[1] + aim[1], "id": 1}])
+    page.wait_for_function("window.__coffre.open", timeout=10000)
+    page.wait_for_timeout(120)
+
+
+def check_loot(pw, base: str, args, failures: list, errors: list) -> None:
+    """Coffre → pièce → sac → équipée, visible en exploration et en combat ; sac ouvert : tout est figé."""
+    browser, page, touch = open_page(pw, base, args, "auto&graine=1", errors)
+    page.wait_for_timeout(500)
+    snap(page, args, "h0-depart")
+    # Rien d'affiché entre le haut d'écran et l'aide au premier pas ; pas d'ancienne commande.
+    middle = page.evaluate("""(() => { const top = document.getElementById('haut').getBoundingClientRect().bottom;
+        return [...document.querySelectorAll('#safe *, #erreur')].filter(e => { const r = e.getBoundingClientRect();
+          return e.children.length === 0 && r.width && r.height && getComputedStyle(e).display !== 'none' && r.bottom > top && r.top < innerHeight * 2 / 3; }).map(e => e.id || e.className); })()""")
+    old = page.evaluate("['aide', 'equipement', 'armes', 'attaque'].filter(i => document.getElementById(i))")
+    debug = page.evaluate("getComputedStyle(document.getElementById('debug')).display")
+    check(middle == [] and old == [] and debug == "none", f"écran dégagé : rien au milieu ({middle}), anciennes commandes parties ({old}), débogage caché", failures)
+    thumb = page.evaluate("(() => { const r = document.getElementById('pouce').getBoundingClientRect(); return [r.top, r.bottom]; })()")
+    check(thumb[0] > H * 2 / 3 and thumb[1] < H - SAFE["bottom"], f"aide au premier pas en bas de l'écran ({thumb})", failures)
+    # Un toucher commencé sur l'icône ne fait jamais naître le joystick.
+    r = page.evaluate("(() => { const r = document.getElementById('sac').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width]; })()")
+    touch("touchStart", [{"x": r[0], "y": r[1], "id": 1}])
+    touch("touchMove", [{"x": r[0] - 60, "y": r[1] - 40, "id": 1}])
+    page.wait_for_timeout(200)
+    st = page.evaluate(f"[{E}.stickVisible, {E}.player.action, {E}.paused]")
+    touch("touchEnd", [])
+    check(st == [False, "idle", True] and r[2] >= 44, f"doigt posé sur le sac puis glissé : ni joystick ni marche, sac ouvert ({st})", failures)
+    page.wait_for_timeout(200)
+    snap(page, args, "h1-sac-debut")
+    tap_at(page, touch, W / 2, H * 0.3)
+    page.wait_for_timeout(200)
+    check(page.evaluate(f"!{E}.paused && !{E}.stickVisible"), "toucher dehors : le sac se ferme, rien d'autre", failures)
+
+    chests = page.evaluate(f"{E}.floor.chests.length")
+    seen = []
+    for i in range(chests):
+        open_chest(page, touch, i)
+        text = page.evaluate("document.getElementById('indice').hidden ? '' : document.getElementById('indice').innerText")
+        g = page.evaluate(f"({{ owned: [...{E}.partie.owned], worn: {E}.partie.worn, hp: {E}.run.hp }})")
+        seen.append(g["owned"][-1])
+        snap(page, args, f"h2-coffre-{i}")
+        touch("touchEnd", [])
+        check(len(g["owned"]) == 2 + i and text.startswith("Trouvé : ") and g["hp"] == 100, f"coffre {i} ouvert en marchant : {seen[-1]}, « {' / '.join(text.split(chr(10)))} », vie inchangée", failures)
+        page.wait_for_timeout(1700)
+        check(page.evaluate("document.getElementById('indice').hidden"), "« Trouvé » s'efface seul", failures)
+    check(page.evaluate("document.getElementById('pouce').hidden"), "aide au premier pas : partie dès la première marche", failures)
+    worn = page.evaluate(f"{E}.partie.worn")
+    page.wait_for_function(f"{json.dumps(sorted(worn))}.join() === [...{E}.hero.worn].sort().join()", timeout=15000)
+    check(len(worn) >= 2, f"emplacement vide : la pièce trouvée est portée aussitôt ({worn})", failures)
+
+    # Une arme de plus au sac (point sur l'icône), monstre à côté : sac ouvert, il est figé ; la hache se porte au sac.
+    page.evaluate(f"{E}.gain('hache_double')")
+    check(page.evaluate("document.getElementById('sac').classList.contains('neuf')"), "pièce rangée au sac : point sur l'icône", failures)
+    page.evaluate(f"{E}.teleport({E}.floor.start.gx, {E}.floor.start.gy)")
+    stand_near(page, 0)
+    snap(page, args, "h3-point-sur-le-sac")
+    tap_el(page, touch, "#sac")
+    page.wait_for_timeout(200)
+    page.evaluate(f"""(() => {{ const e = {E}, m = e.partie.monsters[0], p = e.player;
+        m.ai = {{ ...m.ai, gx: p.gx + 0.5, gy: p.gy, mode: 'chase', calm: 0 }}; }})()""")
+    before = page.evaluate(f"[{E}.monsters.map(m => [m.gx, m.gy]), {E}.player.gx, {E}.player.gy]")
+    touch("touchStart", [{"x": W / 2, "y": H * 0.8, "id": 1}])                  # glisser sur le panneau
+    touch("touchMove", [{"x": W / 2 + 60, "y": H * 0.8 - 40, "id": 1}])
+    page.wait_for_timeout(600)
+    st = page.evaluate(f"[{E}.stickVisible, {E}.player.action, {E}.transition.visible, !document.getElementById('inventaire').hidden]")
+    touch("touchEnd", [])
+    after = page.evaluate(f"[{E}.monsters.map(m => [m.gx, m.gy]), {E}.player.gx, {E}.player.gy]")
+    check(before == after and st == [False, "idle", False, True], f"sac ouvert, monstre au contact : tout est figé, glisser sur le panneau ne fait rien ({st})", failures)
+    check(not page.evaluate("document.getElementById('sac').classList.contains('neuf')"), "sac ouvert : le point s'efface", failures)
+    n0 = page.evaluate(f"{E}.frames")
+    tap_el(page, touch, "[data-piece=hache_double]")
+    page.wait_for_function(f"{E}.hero.worn.includes('hache_double')", timeout=15000)
+    page.wait_for_timeout(200)
+    snap(page, args, "h4-hache-au-sac")
+    pressed = page.evaluate("[...document.querySelectorAll('.epee [aria-pressed=true]')].map(b => b.dataset.piece)")
+    check(pressed == ["hache_double"] and page.evaluate(f"!!{E}.hero.layers.hache_double.mesh.visible && !{E}.hero.layers.epee_1") and page.evaluate(f"{E}.frames") > n0,
+          f"pièce touchée au sac : portée, visible sur le chevalier, la page continue ({pressed})", failures)
+    tap_el(page, touch, "#sac")
+    page.wait_for_function(f"!!{E}.battle && {E}.battle.mode !== 'intro'", timeout=60000)
+    check("hache_double" in page.evaluate(f"{E}.battle.worn"), f"sac fermé : le monstre engage, la hache est portée en combat ({page.evaluate(f'{E}.battle.worn')})", failures)
+    page.wait_for_timeout(300)
+    snap(page, args, "h5-combat-hache")
+    finish_fight(page, touch, args, quick=True)
+
+    # Butin du gardien : sur l'écran de victoire, avant tout le reste.
+    page.evaluate(f"""(() => {{ const e = {E}, g = e.floor.guard, q = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(d => [g.gx + d[0], g.gy + d[1]]).find(q => !e.blocked(...q));
+        e.partie.monsters.forEach(m => {{ m.alive = false; }}); e.partie.guard.ai = {{ ...e.partie.guard.ai, calm: 0 }}; e.teleport(...q); }})()""")
+    n = page.evaluate(f"{E}.partie.owned.size")
+    page.wait_for_function(f"!!{E}.battle && {E}.battle.mode !== 'intro'", timeout=60000)
+    page.evaluate(f"{E}.combat.finish(true)")
+    page.wait_for_function(f"{E}.endScreen === 'victoire'", timeout=20000)
+    page.wait_for_timeout(400)
+    snap(page, args, "h6-victoire-butin")
+    got = page.evaluate(f"({{ n: {E}.partie.owned.size, text: document.querySelector('.n-trouve')?.innerText ?? '' }})")
+    check(got["n"] == n + 1 and got["text"].startswith("Trouvé : "), f"gardien vaincu : une pièce, annoncée sur l'écran de victoire ({got['text']!r})", failures)
+    finish_fight(page, touch, args)
+    page.wait_for_function(f"[...{E}.partie.worn].sort().join() === [...{E}.hero.worn].sort().join()", timeout=15000)
+
+    # Tout possédé : de l'or.
+    gold = page.evaluate(f"(() => {{ const e = {E}; for (const p of {json.dumps(ALL_PIECES.split(','))}) e.partie.owned.add(p); e.floor.chests[0].open = false; return e.partie.gold; }})()")
+    open_chest(page, touch, 0)
+    text = page.evaluate("document.getElementById('indice').innerText")
+    touch("touchEnd", [])
+    won = page.evaluate(f"{E}.partie.gold") - gold
+    snap(page, args, "h7-coffre-or")
+    check(20 <= won <= 30 and text.strip() == f"Trouvé : {won} or" and page.inner_text(".h-or").strip() == str(gold + won), f"toutes les pièces trouvées : le coffre donne de l'or ({text.strip()!r})", failures)
+    # L'aide au premier pas ne revient plus, même à la visite suivante.
+    page.reload()
+    page.wait_for_function("window.__essai && window.__essai.ready", timeout=30000)
+    check(page.evaluate("document.getElementById('pouce').hidden"), "visite suivante : plus d'aide au premier pas", failures)
+    browser.close()
+
+
+def check_piece_failure(pw, base: str, args, failures: list) -> None:
+    """Pièce de tenue introuvable : la précédente reste portée, dans la partie aussi, avec un mot bref."""
+    errs: list = []
+    browser, page, touch = open_page(pw, base, args, "sans-monstre&graine=1&tenue=casque_1,epee_1", errs)
+    page.route("**/assets/hero/casque_2.png", lambda r: r.fulfill(status=404, body="absent"))
+    page.evaluate(f"{E}.partie.owned.add('casque_2')")
+    tap_el(page, touch, "#sac")
+    page.wait_for_timeout(200)
+    tap_el(page, touch, "[data-piece=casque_2]")
+    page.wait_for_function("document.getElementById('indice').textContent.includes('impossible')", timeout=10000)
+    page.wait_for_timeout(300)
+    st = page.evaluate(f"[[...{E}.partie.worn].sort(), [...{E}.hero.worn].sort(), document.querySelector('.casque [aria-pressed=true]').dataset.piece]")
+    snap(page, args, "h8-piece-introuvable")
+    check(st == [["casque_1", "epee_1"], ["casque_1", "epee_1"], "casque_1"], f"casque introuvable : le précédent reste porté, au sac et sur le chevalier ({st})", failures)
+    page.unroute("**/assets/hero/casque_2.png")
+    tap_el(page, touch, "[data-piece=casque_2]")
+    page.wait_for_function(f"{E}.hero.worn.includes('casque_2')", timeout=15000)
+    check(True, "réseau revenu : retoucher la pièce la porte", failures)
+    check(not [e for e in errs if "404" not in e and "introuvable" not in e], f"pièce introuvable : aucune autre erreur ({errs})", failures)
+    browser.close()
+
+
+def check_slow_sheet(pw, base: str, args, failures: list) -> None:
+    """Planche du geôlier (3,8 Mo) à 80 Ko/s : plus longue que le délai de 30 s, mais vivante ; le gardien arrive, sans échec."""
+    errs: list = []
+    browser, page, touch = open_page(pw, base, args, "graine=1", errs)
+    page.evaluate("""(() => { const f = window.fetch, RATE = 80 * 1024; window.__requetes = 0;
+        window.fetch = async (u, o) => { const res = await f(u, o); if (!String(u).includes('jailer/exploration/corps.png')) return res;
+          window.__requetes++; const all = new Uint8Array(await res.arrayBuffer()); let at = 0;
+          return new Response(new ReadableStream({ async pull(c) { await new Promise(r => setTimeout(r, 500));
+            if (at >= all.length) return c.close(); c.enqueue(all.slice(at, at += RATE / 2)); } }), { headers: { 'content-type': 'image/png' } }); }; })()""")
+    page.evaluate(f"""(() => {{ const e = {E}, g = e.floor.guard, r = e.floor.rooms[g.room]; e.partie.monsters.forEach(m => {{ m.alive = false; }});
+        e.partie.guard.ai = {{ ...e.partie.guard.ai, calm: 999 }};
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (!e.blocked(x, y) && Math.hypot(x - g.gx, y - g.gy) > 1) return e.teleport(x, y); }})()""")
+    t0 = time.monotonic()
+    page.wait_for_function(f"{E}.monsters.find(m => m.index === -1).awake", timeout=120000)
+    took, n = time.monotonic() - t0, page.evaluate("window.__requetes")
+    shown = page.evaluate("getComputedStyle(document.getElementById('erreur')).display")
+    check(took > 31 and n == 1 and shown == "none" and not errs, f"planche du gardien à 80 Ko/s : en place après {took:.0f} s, une seule requête, aucun échec ({n}, {errs})", failures)
     browser.close()
 
 

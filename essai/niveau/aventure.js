@@ -7,25 +7,28 @@ import {
   enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, calmDown, maxHpOf,
   nearbyTypes, AtlasBudget, GUARD, SPAWN_CALM, FLOOR_COUNT,
 } from './partie.js';
+import { takeLoot } from './butin.js';
 import { stepMonster, sees } from '../monstre.js';
+import { gridDirection } from '../iso.js';
 import { offerFor, chooseSkill } from '../combat/descente.js';
 import { sfx } from '../sons/audio.js';
 
 const RETRY_MS = 4000;            // planche de monstre pas chargée : nouvel essai (ms)
 const COVER_MS = 3000;            // écran couvert : attente des planches, au plus (ms)
 const TOUCH = 0.06;               // cases : le chevalier touche l'escalier à cette distance de son bord au plus
+const REACH = 0.15;               // cases : et ouvre un coffre vers lequel il marche, à celle-ci (plus qu'un pas de l'image la plus lente)
 
 const tile = v => Math.floor(v + 0.5);
 
 export class Adventure {
   /**
-   * `game` (partie.js) ; `player` : { gx, gy } du chevalier, `radius` son rayon ; `rng` : tirages des combats ;
+   * `game` (partie.js) ; `player` : { gx, gy, dir, action } du chevalier, `radius` son rayon ; `rng` : tirages des combats ;
    * `auto` : gestes joués par le moteur (test) ; `noMonsters` : étages sans monstres (test).
    * `page` : ce que main.js fournit —
    *   openBattle(opts) (libère d'abord les planches d'exploration : budget de 120 Mo), transition, screens (LevelScreens), freeze(oui) (commandes cachées ou rendues),
    *   arrive() (chevalier à l'entrée, caméra posée), floorBuilt() (nouvel étage en place), wornChanged() → Promise,
    *   otherBytes() (GPU hors monstres), onScreen(gx, gy) (un monstre là serait tout entier à l'écran), notice(texte),
-   *   hideNotice(texte), hint(texte).
+   *   hideNotice(texte), hint(texte), gained(butin) (takeLoot : pièce ou or qui vient d'être gagné), found(butin) (l'annoncer).
    */
   constructor({ game, renderer, scene, lightUniforms, decor, sheets, player, radius, rng, auto = null, noMonsters = false, page }) {
     Object.assign(this, { game, scene, lightUniforms, decor, player, radius, rng, auto, noMonsters, page });
@@ -35,7 +38,8 @@ export class Adventure {
       onFail: (id, err) => this.sheetFailed(err),
       onArrive: id => this.wake(id),
     });
-    this.paused = false;          // rencontre, combat ou changement d'étage : la salle est figée
+    this.busy = false;            // rencontre, combat ou changement d'étage
+    this.bagOpen = false;
     this.reveal = false;          // écran couvert jusqu'à l'ouverture du combat
     this.level = null;
     this.retryTimer = 0;
@@ -56,6 +60,15 @@ export class Adventure {
     this.blockedForFoes = (gx, gy) => (gx === floor.stairs.gx && gy === floor.stairs.gy) || this.blocked(gx, gy);
     this.hinted = false;
     this.page.floorBuilt?.();
+  }
+
+  /** La salle est figée : ni marche, ni monstre, ni rencontre. */
+  get paused() { return this.busy || this.bagOpen; }
+
+  /** Ouvre ou ferme le sac ; renvoie son état. Refusé pendant une rencontre, un combat ou un changement d'étage. */
+  setBag(open) {
+    this.bagOpen = open && !this.busy;
+    return this.bagOpen;
   }
 
   get foes() { return this.noMonsters ? [] : living(this.game); }
@@ -89,6 +102,7 @@ export class Adventure {
   }
 
   tellSheets(text) {
+    if (this.battleNotice) return;        // « Le combat n'a pas pu s'ouvrir » d'abord : c'est ce que le joueur vient de voir
     this.sheetNotice = text;
     this.page.notice(text);
   }
@@ -116,7 +130,7 @@ export class Adventure {
   async retrySheets() {
     const { pool } = this.creatures;
     if (!pool.failed.size) return;
-    if (this.paused) { this.retryLater(); return; }
+    if (this.busy) { this.retryLater(); return; }
     clearTimeout(this.retryTimer);
     await this.loadSheets();
   }
@@ -132,6 +146,7 @@ export class Adventure {
       const ai = foeAt(this.game, f.index).ai = stepMonster(f.ai, this.player, dt, this.blockedForFoes, mayStart);
       if (ai.contact) { void this.encounter(f.index); return; }
     }
+    this.checkChests();
     this.checkStairs();
   }
 
@@ -149,6 +164,25 @@ export class Adventure {
       if (sprite) actors.push({ gx: ai.gx, gy: ai.gy, sprite });
     }
     return actors;
+  }
+
+  /** Marcher contre un coffre l'ouvre, une fois. */
+  checkChests() {
+    const { player, game } = this, half = this.decor.coffre.meta.footprint;
+    if (player.action !== 'walk') return;
+    const step = gridDirection(player.dir);
+    for (const chest of game.floor.chests) {
+      const dx = chest.gx - player.gx, dy = chest.gy - player.gy;
+      const gap = Math.hypot(Math.max(0, Math.abs(dx) - half), Math.max(0, Math.abs(dy) - half)) - this.radius;
+      if (chest.open || gap > REACH || step.gx * dx + step.gy * dy < 0.5 * Math.hypot(step.gx, step.gy) * Math.hypot(dx, dy)) continue;
+      chest.open = true;
+      sfx.chest();
+      const loot = takeLoot(game, 'chest', this.rng);
+      this.page.gained(loot);
+      this.page.found(loot);
+      if (loot.worn) void this.page.wornChanged();
+      return;
+    }
   }
 
   checkStairs() {
@@ -169,7 +203,7 @@ export class Adventure {
 
   /** Contact : la salle se fige, flash et volet, puis le combat. */
   async encounter(index) {
-    if (this.paused) return;
+    if (this.busy) return;
     this.pause();
     const foe = foeAt(this.game, index);
     foe.ai = { ...foe.ai, anim: 'idle' };
@@ -178,7 +212,8 @@ export class Adventure {
   }
 
   pause() {
-    this.paused = true;
+    this.busy = true;
+    this.bagOpen = false;
     this.page.freeze(true);
   }
 
@@ -202,9 +237,10 @@ export class Adventure {
       await page.transition.play('cover');
     }
     this.reveal = false;
+    void page.wornChanged();              // pièce trouvée portée ; sans attendre : la tenue d'avant reste affichée d'ici là
     try {
-      if (result && !result.won) await this.restart(onDefeat);
-      else if (isOver(game)) await this.restart(onKingFallen);
+      if (result && !result.won) this.restart(onDefeat);
+      else if (isOver(game)) this.restart(onKingFallen);
       else if (!result) {               // combat pas ouvert : le monstre est toujours là
         calmDown(game);
         settle(game, game.floor.start, this.blockedForFoes);
@@ -225,7 +261,9 @@ export class Adventure {
     const { game } = this, { screens, transition } = this.page;
     if (r.won) {
       const { levelsGained, regen } = onVictory(game, index, r);
-      await screens.victory({ xp: r.xp, gold: r.gold, totalGold: game.gold, regen, level: game.run.level, xpNow: game.run.xp });
+      const loot = takeLoot(game, index === GUARD ? 'guard' : 'monster', this.rng);
+      if (loot) this.page.gained(loot);
+      await screens.victory({ loot, xp: r.xp, gold: r.gold + (loot?.gold ?? 0), totalGold: game.gold, regen, level: game.run.level, xpNow: game.run.xp });
       for (let i = levelsGained - 1; i >= 0; i--) {
         const offer = offerFor(game.run, this.rng);
         if (!offer.length) break;
@@ -239,16 +277,15 @@ export class Adventure {
   }
 
   /** Autre partie (`rule` : onDefeat ou onKingFallen), écran couvert. */
-  async restart(rule) {
+  restart(rule) {
     rule(this.game);
     this.build();
     this.page.arrive();
-    await this.page.wornChanged();
   }
 
   /** L'escalier ouvert : volet, étage suivant. */
   async descend() {
-    if (this.paused) return;
+    if (this.busy) return;
     this.pause();
     sfx.step();
     await this.page.transition.play('cover');
@@ -266,7 +303,7 @@ export class Adventure {
   /** Le volet se retire, puis la salle reprend (le calme des monstres ne court qu'à partir d'ici). */
   async resume() {
     await this.page.transition.play('uncover');
-    this.paused = false;
+    this.busy = false;
     this.page.freeze(false);
   }
 }

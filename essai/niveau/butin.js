@@ -65,7 +65,7 @@ export function equip(worn, piece) {
 // --- ce que le sac affiche ------------------------------------------------------------------------
 
 const number = v => String(Math.round(v * 100) / 100).replace('.', ',');
-const percent = v => `${Math.round(v * 100)} %`;
+const percent = v => `${Math.round(v * 100)}\u00a0%`;      // espace insécable
 
 /** Bonus d'une pièce : « +30 vie, 5 % d’armure ». */
 export function bonusText(piece) {
@@ -83,7 +83,8 @@ export function bonusText(piece) {
 }
 
 const signed = (v, text) => `${v > 0 ? '+' : '−'}${text(Math.abs(v))}`;
-// Écart de chaque statistique du chevalier : [clé, texte de l'écart (avant, après)].
+// Écart de chaque statistique du chevalier : [clé, texte de l'écart (avant, après)]. Les effets des armes (brûlure,
+// étourdissement, coups lourds) se lisent dans le bonus de chacune.
 const STATS = [
   ['maxHp', (a, b) => signed(b - a, v => `${v} vie`)],
   ['armor', (a, b) => signed(b - a, v => `${percent(v)} armure`)],
@@ -91,9 +92,6 @@ const STATS = [
   ['block', (a, b) => signed(b - a, v => `${percent(v)} blocage`)],
   ['focus', (a, b) => signed(b - a, v => `${percent(v)} temps`)],
   ['breath', (a, b) => signed(b - a, v => `${v} souffle`)],
-  ['heavyBonus', (a, b) => signed(b - a, v => `${percent(v)} coups lourds`)],
-  ['stun', (a, b) => (b > a ? 'étourdit' : 'sans étourdir')],
-  ['burn', (a, b) => (b > a ? 'brûle' : 'sans brûlure')],
 ];
 
 /** Ce que porter `piece` changerait à la tenue `worn` : [{ text, better }]. */

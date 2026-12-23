@@ -1,0 +1,164 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import './faux-three.js';
+import { newGame } from './partie.js';
+import { Bag } from './sac.js';
+import { hudView } from './hud.js';
+import { PIECES } from './butin.js';
+import { makeRng } from '../regles/util.js';
+import { directionIndex, gridDirection } from '../iso.js';
+const { Adventure } = await import('./aventure.js');
+const { MAX_TORCHES, FLOOR_DECOR_NAMES } = await import('./rendu-etage.js');
+const { Scene, Vector4 } = await import('three');
+const { makeLightUniforms } = await import('../rendu.js');
+
+const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = JSON.parse(readFileSync(new URL('../../assets/decor/index.json', import.meta.url), 'utf8'));
+const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+
+/** Élément factice : ce que le sac utilise du DOM. */
+function element(name) {
+  const on = {}, classes = new Set(), el = {
+    name, hidden: false, innerHTML: '', attrs: {}, classes,
+    classList: { add: c => classes.add(c), remove: c => classes.delete(c) },
+    setAttribute: (k, v) => { el.attrs[k] = v; },
+    addEventListener: (type, f) => { on[type] = f; },
+    fire: (type, target = el) => on[type]({ target }),
+    contains: t => t === el || t?.parent === el,
+  };
+  return el;
+}
+
+/** Une vraie partie (règles, collisions, rencontres) dans une page factice. */
+function setup({ seed = 1 } = {}) {
+  const game = newGame(seed), log = [];
+  const decor = Object.fromEntries(FLOOR_DECOR_NAMES.map(n => [n, { meta: index[n], texture: { image: { width: index[n].width, height: index[n].height } } }]));
+  const player = { ...game.floor.start, dir: 0, action: 'idle' };
+  const adventure = new Adventure({
+    game, player, decor, scene: new Scene(), renderer: {}, lightUniforms: makeLightUniforms(), radius: 0.2, rng: makeRng(seed), sheets: {}, noMonsters: false,
+    page: {
+      transition: { play: async k => { log.push(k); } }, screens: {}, arrive() {}, openBattle: () => new Promise(() => {}),
+      freeze: on => { if (on) bag.toggle(false); }, wornChanged: async () => log.push('tenue'), onScreen: () => true, otherBytes: () => 0,
+      notice() {}, hideNotice() {}, hint() {}, gained: l => { log.push(l); if (l.piece && !l.worn) bag.mark(); }, found() {},
+    },
+  });
+  adventure.requestSheets = () => {};
+  adventure.creatures.awake = () => true;
+  const button = element('icône'), panel = element('panneau');
+  const bag = new Bag({ button, panel, game, setOpen: on => adventure.setBag(on), wear: worn => { game.worn = worn; } });
+  adventure.level.update(player, { dt: Infinity, screen: { x: -1e4, y: -1e4, w: 2e4, h: 2e4 }, actors: [], flicker: Array(MAX_TORCHES).fill(1),
+    glows: Array.from({ length: 6 }, () => new Vector4()), toScreen: (x, y) => ({ x, y }) });
+  /** Le monstre 0 à une case du chevalier, prêt à engager. */
+  const threaten = () => {
+    game.monsters[0].ai = { ...game.monsters[0].ai, gx: player.gx + 1, gy: player.gy, mode: 'chase', calm: 0, contact: false };
+  };
+  return { game, player, adventure, bag, button, panel, log, threaten };
+}
+
+test('sac ouvert : tout est figé, le monstre au contact n’engage pas ; fermé : la partie reprend', async () => {
+  const { game, adventure, button, bag, log, threaten } = setup();
+  threaten();
+  button.fire('pointerdown');
+  button.fire('click');                      // le même toucher
+  assert.deepEqual([bag.open, adventure.paused, button.attrs['aria-expanded']], [true, true, 'true']);
+  const before = structuredClone(game.monsters.map(m => m.ai));
+  for (let i = 0; i < 60; i++) adventure.step(0.05);
+  assert.deepEqual([game.monsters.map(m => m.ai), log], [before, []]);
+  button.fire('pointerdown');
+  button.fire('click');
+  assert.deepEqual([bag.open, adventure.paused], [false, false]);
+  for (let i = 0; i < 60 && !adventure.busy; i++) adventure.step(0.05);
+  assert.equal(log[0], 'enter');
+  await settle();
+});
+
+test('un toucher sur le panneau ou l’icône est pour le sac ; dehors, il ferme seulement', () => {
+  const { bag, button, panel, adventure } = setup(), outside = {};
+  assert.equal(bag.takes(outside), false);
+  assert.equal(bag.takes(button), true);
+  bag.toggle(true);
+  assert.equal(bag.takes({ parent: panel }), true);
+  assert.equal(bag.open, true);
+  assert.equal(bag.takes(outside), true);
+  assert.deepEqual([bag.open, adventure.paused, panel.hidden], [false, false, true]);
+  assert.equal(bag.takes(outside), false);
+});
+
+test('pendant une rencontre ou un changement d’étage : le sac ne s’ouvre pas ; ouvert, il se ferme', async () => {
+  const { bag, button, adventure, threaten } = setup();
+  threaten();
+  for (let i = 0; i < 60 && !adventure.busy; i++) adventure.step(0.05);     // contact : l'image même
+  button.fire('pointerdown');
+  assert.deepEqual([bag.open, adventure.busy, adventure.paused], [false, true, true]);
+  button.fire('click');
+  await settle();
+  const other = setup();
+  other.bag.toggle(true);
+  other.adventure.pause();
+  assert.deepEqual([other.bag.open, other.adventure.bagOpen, other.adventure.paused], [false, false, true]);
+});
+
+test('marcher contre un coffre l’ouvre une fois ; passer à côté ou lui tourner le dos, non', () => {
+  const { game, player, adventure, log } = setup(), chest = game.floor.chests[0];
+  game.monsters.forEach(m => { m.alive = false; });
+  const from = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([x, y]) => ({ x, y })).find(d => !adventure.blocked(chest.gx + d.x, chest.gy + d.y));
+  const at = (d, dir, action = 'walk') => Object.assign(player, { gx: chest.gx + from.x * d, gy: chest.gy + from.y * d, dir, action });
+  const towards = directionIndex(-from.x, -from.y), contact = 0.263 + 0.2 + 0.02;
+  assert.ok(gridDirection(towards));
+  at(1, towards); adventure.step(0.016);
+  at(contact, (towards + 4) % 8); adventure.step(0.016);
+  at(contact, towards, 'idle'); adventure.step(0.016);
+  assert.deepEqual([!!chest.open, log.length], [false, 0]);
+  at(contact, towards); adventure.step(0.016); adventure.step(0.016);
+  const loot = log.filter(l => l.piece);
+  assert.equal(chest.open, true);
+  assert.equal(loot.length, 1);
+  assert.ok(game.owned.has(loot[0].piece) && adventure.blocked(chest.gx, chest.gy));
+});
+
+test('point sur l’icône : pièce rangée au sac, jusqu’à l’ouverture', () => {
+  const { bag, button } = setup();
+  bag.mark();
+  assert.ok(button.classes.has('neuf'));
+  bag.toggle(true);
+  assert.ok(!button.classes.has('neuf'));
+});
+
+test('toucher une pièce du panneau la porte, la retoucher l’enlève ; le panneau suit', () => {
+  const { bag, panel, game } = setup();
+  game.owned = new Set(PIECES);
+  bag.toggle(true);
+  const tap = piece => panel.fire('click', { closest: () => ({ dataset: { piece } }) });
+  tap('casque_2');
+  assert.deepEqual(game.worn, ['epee_1', 'casque_2']);
+  assert.match(panel.innerHTML, /data-piece="casque_2" aria-pressed="true"/);
+  tap('casque_2');
+  tap('epee_1');
+  assert.deepEqual(game.worn, ['epee_1']);
+});
+
+test('combat pas ouvert : son message reste, même si une planche tarde ensuite', () => {
+  const { adventure } = setup(), shown = [];
+  adventure.page.notice = t => shown.push(t);
+  adventure.battleNotice = 'Le combat n’a pas pu s’ouvrir';
+  adventure.tellSheets('Un monstre tarde à charger…');
+  assert.deepEqual([shown, adventure.sheetNotice], [[], null]);
+  adventure.battleNotice = null;
+  adventure.tellSheets('Un monstre tarde à charger…');
+  assert.equal(shown.length, 1);
+});
+
+test('haut d’écran : vie bornée par la tenue, vie basse, expérience, or, étage', () => {
+  const { game } = setup();
+  Object.assign(game, { gold: 42, floorIndex: 2 });
+  Object.assign(game.run, { hp: 130, xp: 5 });
+  assert.deepEqual(hudView(game), { hp: 100, max: 100, low: false, level: 1, xp: 0.5, gold: 42, floor: 3 });
+  game.run.hp = 25;
+  assert.equal(hudView(game).low, true);
+});
+
+test('page : plus de boutons d’équipement, de bouton ATTAQUE ni de texte d’aide', () => {
+  assert.doesNotMatch(page, /id="(aide|equipement|armes|attaque)"|glissez pour marcher<|>Attaque</i);
+  assert.match(page, /id="sac"/);
+});

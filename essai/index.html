@@ -26,35 +26,82 @@
   }
   /* R37 : le jeu remplit tout l'écran, encoche et barre d'accueil comprises ; l'interface reste dans #safe. */
   canvas#jeu { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #ui {
-    position: absolute; box-sizing: border-box;
-    display: flex; flex-direction: column; justify-content: flex-end; gap: 8px;
-    padding: 0 4px 10px;
+  /* Interface de l'exploration : ne prend aucun toucher, sauf le sac. */
+  #ui { position: absolute; inset: 0; pointer-events: none; z-index: 1; color: #d6bba6; font-weight: 700; }
+  /* Icônes (assets/icones, une rangée de cases de 56 px) : un pixel de l'image = `--z` px, jamais lissé. */
+  .ic {
+    --z: 1; display: inline-block; flex: none; width: calc(56px * var(--z)); height: calc(56px * var(--z));
+    background: url(../assets/icones/pieces.png) calc(var(--n) * -56px * var(--z)) 0 / auto calc(56px * var(--z)) no-repeat;
+    image-rendering: pixelated; image-rendering: crisp-edges;
   }
-  #aide {
-    margin: 0 0 auto; padding-top: 6px; text-align: center;
-    color: #95807f; font-size: 13px; letter-spacing: .02em;
+  #haut {
+    position: absolute; top: 6px; left: 12px; right: 12px; display: flex; justify-content: space-between;
+    font-size: 13px; line-height: 16px; text-shadow: 0 2px 0 #03030b;
   }
-  .rangee { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-  #equipement { flex-wrap: nowrap; gap: 6px; }
-  .emplacement { display: flex; gap: 2px; }
-  #ui button {
-    min-width: 44px; min-height: 44px; padding: 0 5px;
-    font-family: inherit; font-weight: 700; font-size: 12.5px; line-height: 1; color: #d6bba6;
-    background: #15141f; border: 3px solid #453635; border-radius: 0;
-    box-shadow: inset 0 -3px 0 #03030b, inset 0 3px 0 #382927;
-    cursor: pointer; touch-action: manipulation;
+  .h-vie, .h-xp { position: relative; background: #15141f; border: 2px solid #03030b; box-shadow: inset 0 -2px 0 #0d080a; }
+  .h-vie > i, .h-xp > i { position: absolute; inset: 0 auto 0 0; }
+  .h-vie { width: 136px; height: 16px; }
+  .h-vie > i { background: #99461d; box-shadow: inset 0 2px 0 #c86b2b; }
+  .h-vie > span { position: absolute; inset: 0; text-align: center; font-size: 12px; color: #faf4de; text-shadow: 0 1px 0 #03030b, 0 0 2px #03030b; }
+  .bas-vie .h-vie { border-color: #f29936; }
+  .bas-vie .h-vie > i { background: #95291e; box-shadow: inset 0 2px 0 #72201a; }
+  .h-niveau { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+  .h-xp { flex: 1; height: 4px; }
+  .h-xp > i { background: #f29936; }
+  .h-droite { text-align: right; }
+  .h-or { display: flex; justify-content: flex-end; align-items: center; gap: 5px; height: 20px; color: #f9e3a4; font-size: 15px; }
+  .h-or .ic { margin: -18px -23px -18px -23px; }      /* la pièce d'or fait 10 px au milieu de sa case */
+  .h-or > span { margin-right: 0; }
+  .h-etage { margin-top: 3px; }
+  #sac {
+    position: absolute; right: 8px; bottom: 8px; width: 56px; height: 56px; padding: 0; z-index: 2;
+    display: grid; place-items: center; overflow: visible; pointer-events: auto; touch-action: manipulation; cursor: pointer;
+    background: #15141f; border: 3px solid #453635; border-radius: 0; box-shadow: inset 0 -3px 0 #03030b, inset 0 3px 0 #382927;
   }
-  #ui button[aria-pressed="true"] {
-    color: #f9e3a4; background: #441a15; border-color: #c86b2b;
-    box-shadow: inset 0 -3px 0 #2e1a19, inset 0 3px 0 #72201a;
+  #sac .ic { --z: 2; margin: -32px; clip-path: inset(32px); }
+  #sac[aria-expanded="true"] { background: #441a15; border-color: #c86b2b; }
+  #sac:active { transform: translateY(2px); }
+  #sac.neuf::after { content: ''; position: absolute; top: -6px; right: -6px; width: 9px; height: 9px; background: #f29936; border: 3px solid #03030b; }
+  #inventaire {
+    position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%; box-sizing: border-box; padding: 5px;
+    display: flex; flex-direction: column; gap: 4px; overflow-y: auto; touch-action: pan-y; pointer-events: auto;
+    background: #0d080a; border-top: 3px solid #453635; box-shadow: 0 60px 0 #0d080a;   /* jusque sous la barre d'accueil */
   }
-  #ui button:active { transform: translateY(2px); }
-  #ui button#attaque {
-    min-height: 56px; font-size: 18px; letter-spacing: .06em; text-transform: uppercase;
-    color: #faf4de; background: #5a1915; border-color: #95291e;
-    box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e;
+  #inventaire[hidden], #pouce[hidden], #debug[hidden] { display: none; }
+  .s-rangee { display: flex; gap: 4px; flex: none; }
+  .s-rangee:last-child { margin-right: 62px; min-height: 58px; }      /* le sac reste à sa place */
+  .s-rangee > p { flex: 1; margin: 0; padding: 0 10px; min-height: 38px; display: flex; align-items: center; font-size: 13px; color: #95807f; border: 3px dashed #2e1a19; }
+  .s-piece {
+    flex: 1 1 0; min-width: 0; margin: 0; padding: 2px 3px 5px; font: inherit; text-align: left; color: #d6bba6;
+    display: grid; grid-template: auto auto 1fr / auto minmax(0, 1fr); column-gap: 3px; cursor: pointer; touch-action: pan-y;
+    background: #15141f; border: 3px solid #453635; border-radius: 0; box-shadow: inset 0 -3px 0 #03030b;
   }
+  .s-piece[aria-pressed="true"] { background: #2e1a19; border-color: #c86b2b; box-shadow: inset 0 -3px 0 #0d080a; }
+  .s-piece:active { transform: translateY(2px); }
+  .casque .ic { margin: -9px -11px -9px -8px; }        /* marges vides de la case d'icône */
+  .plastron .ic { margin: 0 -6px 0 -6px; }
+  .s-ecart { align-self: center; font-size: 10.5px; line-height: 11.5px; letter-spacing: -.02em; }
+  .s-ecart > * { display: block; }
+  .s-ecart b, .s-ecart .plus { color: #f9e3a4; }
+  .s-ecart .moins { color: #c86b2b; }
+  .s-rarete { font-style: normal; font-size: 7px; line-height: 9px; letter-spacing: 1px; color: var(--rarete); }
+  .s-nom, .s-bonus { grid-column: 1 / -1; font-size: 11.5px; line-height: 13px; letter-spacing: -.02em; }
+  .s-nom { color: var(--rarete); }
+  .s-bonus { font-weight: 600; font-size: 10.5px; }
+  /* Quatre armes : l'écart se loge au-dessus de la lame, posée en biais. */
+  .n4 .ic, .n4 .s-ecart { grid-area: 1 / 1 / 2 / 3; }
+  .n4 .s-ecart { align-self: start; justify-self: end; width: 38px; text-align: right; text-shadow: 0 0 2px #03030b, 0 1px 0 #03030b; }
+  /* Une ou deux pièces : le texte tient à côté de l'icône. */
+  .n1 .s-piece, .n2 .s-piece { grid-template: auto auto auto / 56px minmax(0, 1fr); align-content: center; column-gap: 8px; min-height: 58px; }
+  .n1 .ic, .n2 .ic { grid-row: 1 / -1; align-self: center; margin: -4px 0; }
+  .n1 .s-nom, .n2 .s-nom { grid-area: 1 / 2; font-size: 13px; line-height: 15px; }
+  .n1 .s-bonus, .n2 .s-bonus { grid-area: 2 / 2; font-size: 11.5px; line-height: 13px; }
+  .n1 .s-ecart, .n2 .s-ecart { grid-area: 3 / 2; align-self: start; font-size: 11.5px; line-height: 13px; }
+  .n1 .s-ecart > *, .n2 .s-ecart > * { display: inline-block; margin-right: 8px; }
+  /* Aide au premier pas : un pouce qui glisse, en bas ; disparaît à la première marche. */
+  #pouce { position: absolute; left: 50%; bottom: 70px; width: 84px; height: 84px; margin-left: -42px; box-sizing: border-box; border: 3px solid #d6bba6; border-radius: 50%; opacity: .35; }
+  #pouce > i { position: absolute; left: 24px; top: 24px; width: 30px; height: 30px; border-radius: 50%; background: #d6bba6; animation: pouce 2.4s steps(8) infinite; }
+  @keyframes pouce { 0%, 20% { transform: none; } 60%, 80% { transform: translateX(26px); } 100% { transform: none; } }
   /* Joystick flottant (R29) : anneau + pastille aux couleurs de l'interface, centré sur le pouce. */
   #joystick {
     position: absolute; display: none; width: 120px; height: 120px; margin: -60px 0 0 -60px;
@@ -160,6 +207,7 @@
   #niveau .n-gains { list-style: none; margin: 14px 0 0; padding: 0; font-size: 16px; line-height: 1.6; text-shadow: 0 2px 0 #03030b; }
   #niveau .n-gains b { color: #f9e3a4; font-size: 20px; }
   #niveau .n-gains small, #niveau .n-niv { font-size: 12px; color: #a48f8e; }
+  #niveau .n-trouve { margin: 14px auto 0; width: fit-content; padding: 4px 16px 4px 8px; display: flex; align-items: center; gap: 10px; text-align: left; font-size: 17px; background: #15141f; border: 3px solid #453635; }
   #niveau .n-niv { margin: 10px 0 0; display: flex; gap: 8px; justify-content: center; align-items: center; }
   #niveau .n-xp { width: 120px; height: 8px; background: #15141f; border: 2px solid #03030b; position: relative; }
   #niveau .n-xp > i { position: absolute; inset: 0 auto 0 0; background: #f29936; box-shadow: inset 0 2px 0 #f9e3a4; }
@@ -186,7 +234,10 @@
     text-shadow: 2px 0 0 #03030b, -2px 0 0 #03030b, 0 2px 0 #03030b, 0 -2px 0 #03030b, 0 4px 0 #2e1a19;
   }
   #indice[hidden] { display: none; }
-  #debug { margin: 0; text-align: center; color: #5b4a48; font-size: 10px; line-height: 1; }
+  #indice:has(.ic) { display: flex; align-items: center; justify-content: center; gap: 10px; text-align: left; }
+  #indice:has(.ic)[hidden] { display: none; }
+  #indice small, .n-trouve small { display: block; font-size: 12px; color: #d6bba6; }
+  #debug { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; text-align: center; color: #5b4a48; font-size: 10px; line-height: 1; }
   #erreur {
     position: fixed; inset: auto 16px 40% 16px; color: #f29936; text-align: center;
     font-size: 15px; display: none;
@@ -205,10 +256,10 @@
 <canvas id="jeu" aria-label="Salle du donjon : posez le pouce en bas de l'écran et glissez pour faire marcher le héros"></canvas>
 <div id="safe">
   <div id="ui">
-    <p id="aide">Pouce en bas de l'écran : glissez pour marcher</p>
-    <div class="rangee" id="equipement" role="group" aria-label="Armure"></div>
-    <div class="rangee"><span id="armes" class="rangee" role="group" aria-label="Armes"></span></div>
-    <div class="rangee"><button id="attaque" type="button">Attaque</button></div>
+    <div id="haut"></div>
+    <div id="pouce" aria-hidden="true"><i></i></div>
+    <div id="inventaire" role="group" aria-label="Sac" hidden></div>
+    <button id="sac" type="button" aria-label="Sac" aria-controls="inventaire" aria-expanded="false"></button>
     <p id="debug" aria-hidden="true"></p>
   </div>
   <div id="joystick" aria-hidden="true"><div></div></div>

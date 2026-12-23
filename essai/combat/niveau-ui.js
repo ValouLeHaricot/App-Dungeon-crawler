@@ -4,10 +4,13 @@
 // (src/ui/ui.js : skillPick, death, victory).
 import { SKILLS } from '../regles/data.js';
 import { xpToNext } from '../regles/niveaux.js';
+import { NAMES, rarityColor } from '../niveau/butin.js';
+import { icon } from '../niveau/sac.js';
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const ARM = 350;            // ms avant qu'un bouton accepte un toucher (doigt encore posé du combat)
 const VICTORY_MS = 2200;    // l'écran de victoire se ferme seul (ou au toucher)
+const FOUND_MS = 4000;      // … plus tard quand il montre une pièce trouvée
 
 export class LevelScreens {
   /** @param {HTMLElement} root  élément vide (#niveau), caché. */
@@ -40,18 +43,21 @@ export class LevelScreens {
     });
   }
 
-  /** Victoire : expérience, or, soin de « Prière des morts », progression du niveau. */
-  victory({ xp, gold, totalGold, regen, level, xpNow }) {
+  /** Victoire : expérience, or, soin de « Prière des morts », progression du niveau, pièce trouvée (`loot`, butin.js). */
+  victory({ xp, gold, totalGold, regen, level, xpNow, loot = null }) {
     const next = xpToNext(level);
     const lines = [
       `<li><b>+${xp}</b> exp</li>`,
       `<li><b>+${gold}</b> or <small>(${totalGold} en tout)</small></li>`,
       regen ? `<li><b>+${regen}</b> PV <small>Prière des morts</small></li>` : '',
     ].join('');
+    const piece = loot?.piece;
+    const found = piece ? `<p class="n-trouve">${icon(piece)}<span>Trouvé : <b style="color:${rarityColor(piece)}">${esc(NAMES[piece])}</b>
+        <small>${loot.worn ? 'Sur le chevalier' : 'Dans le sac'}</small></span></p>` : '';
     return this.show('victoire', `
       <div class="n-haut"><h2>Victoire</h2><ul class="n-gains">${lines}</ul>
-        <p class="n-niv">Niveau ${level} <span class="n-xp"><i style="width:${Math.round((100 * xpNow) / next)}%"></i></span> ${xpNow} / ${next}</p></div>
-      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Continuer</button></div>`, { autoMs: VICTORY_MS });
+        <p class="n-niv">Niveau ${level} <span class="n-xp"><i style="width:${Math.round((100 * xpNow) / next)}%"></i></span> ${xpNow} / ${next}</p>${found}</div>
+      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Continuer</button></div>`, { autoMs: piece ? FOUND_MS : VICTORY_MS });
   }
 
   /** « Niveau ! » : 3 compétences au choix ; résout l'id choisi. */
