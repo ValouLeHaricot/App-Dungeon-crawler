@@ -9,7 +9,7 @@ from PIL import Image
 from pixel.decor_niveau import BAY, STEPS, build, load_piece
 from pixel.palette import ASSETS, load_palette
 
-NAMES = ["escalier", "mur_arriere_nu", "arche_ouverte", "coffre_ouvert", "mur_bout"]
+NAMES = ["escalier", "escalier_ferme", "mur_arriere_nu", "arche_ouverte", "coffre_ouvert", "mur_bout"]
 SOURCES = ["sol_dalles_a", "mur_arriere_droit_c", "arche_grille", "coffre", "mur_arriere_coin"]
 
 
@@ -52,6 +52,16 @@ def test_stairs_go_down_into_the_dark_within_the_tile(folder):
     peaks = [v for i, v in enumerate(treads) if (i == 0 or treads[i - 1] < v) and (i == len(treads) - 1 or treads[i + 1] < v)]
     assert len(peaks) >= STEPS - 1 and peaks == sorted(peaks, reverse=True)
     assert line[-1] < 30
+
+
+def test_shut_stairs_are_the_same_tile_darkened_under_a_grille(folder):
+    build(folder)
+    shut, stairs = load_piece(folder, "escalier_ferme"), load_piece(folder, "escalier")
+    assert np.array_equal(shut[..., 3], stairs[..., 3])
+    changed = (shut != stairs).any(-1)
+    assert changed.any() and not changed[:4].any() and not changed[80:].any()     # la margelle ne bouge pas
+    steps = changed & (stairs[..., :3].astype(int).sum(-1) > 200)                  # les marches éclairées
+    assert shut[steps][:, :3].mean() < 0.5 * stairs[steps][:, :3].mean()
 
 
 def test_arch_is_open_down_to_the_floor_and_high_enough_for_the_hero(folder):

@@ -11,6 +11,7 @@
 //   guard      { room, gx, gy, encounter } : `room` est un index dans `rooms`, (gx, gy) sa case.
 //   props      { name, gx, gy } ; `squelette_sol` est à plat, on marche dessus ; une bannière a aussi `side` et pend au-dessus d'un tonneau.
 //   chests     { gx, gy } ; mettre `open` à true quand il est ouvert (isBlocked le relit à chaque appel).
+//   stairs     { gx, gy } ; mettre `open` à true quand le gardien est vaincu (relu par rendu-etage.js).
 //   side       mur du fond de la case : 'right' = arête nord (gy − 1), 'left' = arête ouest (gx − 1).
 import { makeRng } from '../regles/util.js';
 import { SIGHT, lineOfSight } from '../monstre.js';

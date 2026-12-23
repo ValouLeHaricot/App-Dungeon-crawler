@@ -257,5 +257,16 @@
     "width": 52,
     "height": 263,
     "provisoire": true
+  },
+  "escalier_ferme": {
+    "anchor_x": 80,
+    "anchor_y": 98,
+    "place": [
+      0,
+      58
+    ],
+    "width": 160,
+    "height": 98,
+    "provisoire": true
   }
 }

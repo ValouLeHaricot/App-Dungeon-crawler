@@ -5,7 +5,8 @@
 # roi 1,3). Animations « sur place » comme dans La Crypte (déplacement retiré sauf death et knock).
 # Deux atlas par monstre, pour que le combat ne charge que le sien (budget mémoire, 120 Mo) :
 #   <id>/corps.png|json             toutes les animations, direction de combat k = 1 seule ;
-#   <id>/exploration/corps.png|json idle et walk dans les 8 directions (salle d'exploration).
+#   <id>/exploration/corps.png|json idle et walk dans les 8 directions (salle d'exploration),
+#                                   couleur seule (sans profondeur : un seul calque, moitié moins de mémoire).
 # Accessoires de La Crypte cuits dans le corps (C10) : armes en main droite, yeux luisants de la goule.
 # Puis assets/monstres/index.json = { id: { anims, scale, arme? } }.
 # Usage (depuis tools/) : sh fabriquer_monstres.sh [ids…]   (par défaut les 4)
@@ -58,7 +59,8 @@ for id in ${*:-ghoul skeleton jailer king}; do
     tmp="$DEST/$id.nouveau"   # le dossier du monstre n'est remplacé qu'en cas de succès
     rm -rf "$tmp"
     if fabrique "$id" "$scale" "$anims" "$tmp" --dirs 1 --fps "$COMBAT_FPS" &&
-        fabrique "$id" "$scale" idle,walk "$tmp/exploration"; then
+        fabrique "$id" "$scale" idle,walk "$tmp/exploration" &&
+        python3 -m factory.pack --sans-profondeur "$tmp/exploration"; then
         rm -rf "$DEST/$id"
         mv "$tmp" "$DEST/$id"
     else

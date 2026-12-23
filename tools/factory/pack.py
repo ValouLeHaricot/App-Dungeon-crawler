@@ -12,6 +12,10 @@ indice = k). `glow` (si le rendu en a) : par direction et image, les points émi
 
 Budget (R32) : aucun côté d'atlas ne dépasse MAX_ATLAS_SIDE (4096, taille de texture garantie sur les
 téléphones) ; une planche en grille de cellules faisait 8888 × 6112 (≈ 207 Mo de mémoire GPU).
+
+Planche seule (monstre d'exploration, un calque) : la profondeur ne sert qu'à composer des calques ;
+`drop_depth` la retire (`"depth": false` dans le JSON, rectangles de couleur seuls) et l'atlas pèse
+moitié moins sur le GPU.
 """
 from __future__ import annotations
 
@@ -214,9 +218,32 @@ def repack_grid_sheet(sheet_png: Path, sheet_json: Path, out_png: Path, out_json
     _write(atlas, rects, meta, out_png, out_json)
 
 
+def drop_depth(png: Path, json_path: Path) -> None:
+    """Retire, sur place, la profondeur d'un atlas à un seul calque ; sans effet si c'est déjà fait."""
+    sheet = json.loads(Path(json_path).read_text())
+    if sheet.get("depth") is False:
+        return
+    Image.MAX_IMAGE_PIXELS = None
+    with Image.open(png) as im:
+        source = np.array(im.convert("RGBA"))
+    rects = [r for info in sheet["anims"].values() for images in info["rects"] for r in images if r[2] and r[3]]
+    pos, (aw, ah) = layout([(w, h) for _, _, w, h, _, _ in rects])
+    atlas = np.zeros((ah, aw, 4), dtype=np.uint8)
+    for rect, (nx, ny) in zip(rects, pos):
+        x, y, w, h = rect[:4]
+        atlas[ny:ny + h, nx:nx + w] = source[y:y + h, x:x + w]
+        rect[:2] = [nx, ny]
+    Image.fromarray(atlas).save(png, optimize=True)
+    _write_json({**sheet, "atlas": [aw, ah], "depth": False}, Path(json_path))
+
+
 if __name__ == "__main__":
-    # Conversion d'un dossier de planches de l'ancien format, sur place : python3 -m factory.pack DOSSIER
+    # Sur place : python3 -m factory.pack DOSSIER (planches de l'ancien format → atlas) ;
+    # python3 -m factory.pack --sans-profondeur DOSSIER (atlas à un calque, sans sa profondeur).
     import sys
+    if sys.argv[1] == "--sans-profondeur":
+        drop_depth(Path(sys.argv[2]) / "corps.png", Path(sys.argv[2]) / "corps.json")
+        raise SystemExit
     folder = Path(sys.argv[1])
     for layer in json.loads((folder / "index.json").read_text())["calques"]:
         repack_grid_sheet(folder / f"{layer}.png", folder / f"{layer}.json",

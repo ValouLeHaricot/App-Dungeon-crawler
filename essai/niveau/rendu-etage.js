@@ -18,6 +18,8 @@ export const MAX_TORCHES = 4;             // torches allumées en même temps
 export const SEE_THROUGH = 0.45;          // murs bas, tonneaux, coffres
 export const WALL_SEE_THROUGH = 0.2;      // murs du fond et arches
 export const PILLAR_SEE_THROUGH = 0.3;
+const STAIRS_LIGHT = MAX_TORCHES + 1;     // lumière de l'escalier ouvert (MAX_TORCHES : celle du héros, main.js)
+const STAIRS_COLOR = { r: 1.0, g: 0.78, b: 0.46 };
 const FOG_TIME = 0.35;                    // s : une case passe du noir à l'éclairé
 const TORCH_TIME = 0.4;                   // s : une torche s'allume ou s'éteint
 const FADE_TIME = 0.15;                   // s : un mur devient translucide
@@ -31,7 +33,7 @@ const HALL_RUINS = 35;                    // % des arêtes avant d'un couloir qu
 const BARE = 'mur_arriere_nu', BANNER = 'mur_arriere_droit_c';
 const TORCH_WALLS = ['mur_arriere_droit', 'mur_arriere_droit_b'];
 export const FLOOR_DECOR_NAMES = [
-  'sol_dalles_a', 'sol_dalles_b', 'escalier', BARE, BANNER, ...TORCH_WALLS, 'arche_ouverte',
+  'sol_dalles_a', 'sol_dalles_b', 'escalier', 'escalier_ferme', BARE, BANNER, ...TORCH_WALLS, 'arche_ouverte',
   'mur_arriere_coin', 'mur_bout', 'mur_avant_ruine', 'pilier', 'tonneau', 'coffre', 'coffre_ouvert', 'squelette_sol',
 ];
 
@@ -74,7 +76,7 @@ export function floorPieces(floor) {
         else if (arch(gx, gy)) out.push({ ...piece, kind: 'arch', name: 'arche_ouverte' });
       };
       if (gx === floor.stairs.gx && gy === floor.stairs.gy) {
-        out.push({ group: 'floor', kind: 'stairs', name: 'escalier', ...cell, flip: !north(gx, gy) });
+        for (const name of ['escalier_ferme', 'escalier']) out.push({ group: 'floor', kind: 'stairs', name, ...cell, flip: !north(gx, gy) });
       } else {
         out.push({ group: 'floor', kind: 'ground', name: (gx * 7 + gy * 13) % 3 === 0 ? 'sol_dalles_b' : 'sol_dalles_a', ...cell, flip: false });
       }
@@ -114,7 +116,7 @@ const backBox = ({ gx, gy }, flip) => (flip
   : { x0: gx - 0.5, x1: gx + 0.5, y0: gy - 0.5 - WALL_DEPTH, y1: gy - 0.5 });
 
 /**
- * Case infranchissable pour moveWithCollision : `true` (case entière : hors sol, escalier), l'empreinte
+ * Case infranchissable pour moveWithCollision : `true` (case entière : hors sol, escalier fermé), l'empreinte
  * au sol d'un accessoire ou d'un coffre, même ouvert (R36), ou `false`.
  */
 export function collision(floor, decor) {
@@ -122,7 +124,7 @@ export function collision(floor, decor) {
   for (const p of floor.props) if (decor[p.name]?.meta.footprint) sizes.set(key(p.gx, p.gy), decor[p.name].meta.footprint);
   for (const c of floor.chests) sizes.set(key(c.gx, c.gy), decor.coffre.meta.footprint);
   return (gx, gy) => {
-    if (gx === floor.stairs.gx && gy === floor.stairs.gy) return true;
+    if (gx === floor.stairs.gx && gy === floor.stairs.gy) return !floor.stairs.open;
     return isFloor(floor, gx, gy) ? sizes.get(key(gx, gy)) ?? blocked(gx, gy) : true;
   };
 }
@@ -274,7 +276,8 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
     }
   }
 
-  const shown = p => p.kind !== 'chest' || !!chests.get(key(p.gx, p.gy)).open === (p.name === 'coffre_ouvert');
+  const shown = p => (p.kind === 'chest' ? !!chests.get(key(p.gx, p.gy)).open === (p.name === 'coffre_ouvert')
+    : p.kind === 'stairs' ? !!floor.stairs.open === (p.name === 'escalier') : true);
 
   /**
    * Une image. `dt` : secondes écoulées (par défaut infini : tout de suite dans l'état final) ; `screen` :
@@ -332,6 +335,15 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
     });
     lightFlames(burning, flicker ?? torchFlicker(Math.floor(time * 12), MAX_TORCHES), lightUniforms, glows, toScreen);
     for (let i = burning.length; i < lights.length; i++) { lights[i].set(0, 0, 0, 0); glows[i].set(0, 0, 0, 0); }
+
+    // Escalier ouvert : une lueur monte de la trémie, qui respire lentement.
+    if (floor.stairs.open) {
+      const c = gridToScreen(floor.stairs.gx, floor.stairs.gy), seen = levelAt(floor.stairs.gx, floor.stairs.gy);
+      const breath = seen * (0.85 + 0.15 * Math.sin(time * 2.4)), at = toScreen(c.x, c.y);
+      lights[STAIRS_LIGHT].set(c.x, c.y, 130, 1.6 * breath);
+      lightUniforms.lightColors.value[STAIRS_LIGHT].copy(STAIRS_COLOR);
+      glows[STAIRS_LIGHT].set(at.x, at.y - 6, 70, 0.75 * breath);
+    }
   }
 
   function dispose() {

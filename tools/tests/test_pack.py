@@ -192,3 +192,24 @@ def test_grid_sheet_is_repacked_without_loss(tmp_path):
     for (a, k, i), (c, d) in cells.items():
         got_c, got_d = _frame(atlas, m, a, k, i)
         assert (got_c == c).all() and (got_d == d).all()
+
+
+def test_single_layer_atlas_without_depth_keeps_every_colour_pixel(sheets, tmp_path):
+    """`drop_depth` : mêmes images, même place dans la cellule, atlas deux fois plus petit environ ; une
+    seconde fois, rien ne change."""
+    from factory.pack import drop_depth
+    before, meta = np.asarray(load(sheets / "corps.png")), json.loads((sheets / "corps.json").read_text())
+    for ext in ("png", "json"):
+        (tmp_path / f"corps.{ext}").write_bytes((sheets / f"corps.{ext}").read_bytes())
+    drop_depth(tmp_path / "corps.png", tmp_path / "corps.json")
+    after, m = np.asarray(load(tmp_path / "corps.png")), json.loads((tmp_path / "corps.json").read_text())
+    assert m["depth"] is False and m["atlas"] == [after.shape[1], after.shape[0]] and m["cell"] == meta["cell"]
+    assert after.shape[0] * after.shape[1] < 0.6 * before.shape[0] * before.shape[1]
+    for anim, info in meta["anims"].items():
+        for k, images in enumerate(info["rects"]):
+            for i, (x, y, w, h, ox, oy) in enumerate(images):
+                nx, ny, *rest = m["anims"][anim]["rects"][k][i]
+                assert rest == [w, h, ox, oy]
+                assert (after[ny:ny + h, nx:nx + w] == before[y:y + h, x:x + w]).all()
+    drop_depth(tmp_path / "corps.png", tmp_path / "corps.json")
+    assert (np.asarray(load(tmp_path / "corps.png")) == after).all()

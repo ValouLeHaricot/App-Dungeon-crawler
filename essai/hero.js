@@ -5,7 +5,8 @@
 //
 // Atlas : par animation, direction et image, un rectangle [x, y, w, h, ox, oy] : couleur en (x, y),
 // profondeur en (x + w, y) (R = profondeur 1..255, plus grand = plus proche), le rectangle posé en
-// (ox, oy) dans la cellule ; w = 0 : image vide.
+// (ox, oy) dans la cellule ; w = 0 : image vide. `depth: false` dans le JSON : planche seule (monstre
+// d'exploration), sans profondeur à droite des couleurs.
 //
 // Mémoire (R32) : seuls le corps et les pièces portées sont chargés ; une pièce retirée est libérée
 // (texture et matériau) ; une pièce choisie est chargée et envoyée au GPU (renderer.initTexture) avant
@@ -22,6 +23,7 @@ uniform sampler2D sheet;
 uniform ivec2 cell;
 uniform ivec4 rect;      // x, y, w, h du rectangle couleur dans l'atlas (profondeur en x + w)
 uniform ivec2 offset;    // place du rectangle dans la cellule
+uniform bool flatSheet;  // planche sans profondeur
 out vec4 fragColor;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -29,7 +31,7 @@ void main() {
   if (t.x < 0 || t.y < 0 || t.x >= rect.z || t.y >= rect.w) discard;
   vec4 c = texelFetch(sheet, rect.xy + t, 0);
   if (c.a < 0.5) discard;
-  float d = texelFetch(sheet, rect.xy + ivec2(rect.z, 0) + t, 0).r;
+  float d = flatSheet ? 0.5 : texelFetch(sheet, rect.xy + ivec2(rect.z, 0) + t, 0).r;
   gl_FragDepth = 1.0 - d;
   fragColor = vec4(c.rgb, 1.0);
 }`;
@@ -119,6 +121,7 @@ export class HeroLayers {
         cell: { value: new THREE.Vector2(this.cell.w, this.cell.h) },
         rect: { value: new THREE.Vector4() },
         offset: { value: new THREE.Vector2() },
+        flatSheet: { value: meta.depth === false },
       },
     });
     // Envoi au GPU maintenant, pas au premier affichage (à-coup de plusieurs centaines de ms sinon).

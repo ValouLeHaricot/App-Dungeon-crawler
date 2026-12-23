@@ -2,6 +2,7 @@
 déjà nettoyé et de la palette, en attendant de vraies images :
 
 - `escalier` : trémie dans une dalle, marches qui descendent vers le mur du fond, de plus en plus sombres ;
+- `escalier_ferme` : la même trémie sous une grille de fer (le gardien de l'étage vit encore) ;
 - `arche_ouverte` : passage ouvert dans un mur du fond (entrée de couloir), le héros y passe debout ;
 - `mur_arriere_nu` : le mur du fond sans sa bannière ;
 - `coffre_ouvert` : le coffre, couvercle relevé, vide ;
@@ -35,6 +36,9 @@ STEPS, STEP_DROP = 5, 6
 TREADS = (26, 20, 16, 10, 4)            # dessus de marche, du sol vers l'ombre
 EDGES = (12, 8, 4, 3, 1)                # ligne d'ombre au nez de chaque marche
 SIDE = (16, 14, 8, 4, 3)                # flanc gauche de la trémie, selon la profondeur
+
+# Grille de l'escalier fermé : barreaux dans les deux sens (cases), traverse un peu plus épaisse.
+BAR_STEP, BAR_HALF = 0.164, 0.022
 
 # Arche ouverte : baie dans la face du mur (u : px depuis le bord gauche, v : px au-dessus du pied).
 BAY = (12, 68)
@@ -97,6 +101,32 @@ def stairs(tile: np.ndarray, palette: np.ndarray) -> np.ndarray:
                 far = (HOLE - y) / run - k                      # 0 : bord avant, 1 : nez de marche
                 color = EDGES[k] if far > 0.82 else TREADS[k]
             out[r, c] = (*palette[color], 255)
+    return out
+
+
+def grille(open_stairs: np.ndarray, palette: np.ndarray) -> np.ndarray:
+    """Escalier fermé : la trémie dans l'ombre, sous une grille au ras de la dalle (barreaux de fer dans
+    les deux sens, reflet en haut, ombre portée dessous)."""
+    out = open_stairs.copy()
+    bar = np.zeros(out.shape[:2], dtype=int)            # 1 : dessus d'un barreau, 2 : son arête éclairée
+    hole = np.zeros(out.shape[:2], dtype=bool)
+    for r in range(2 * HALF_H):
+        for c in range(out.shape[1]):
+            sx, sy = c + 0.5 - HALF_W, r + 0.5 - HALF_H
+            x, y = (sx / HALF_W + sy / HALF_H) / 2, (sy / HALF_H - sx / HALF_W) / 2
+            if abs(x) >= HOLE or abs(y) >= HOLE:
+                continue
+            hole[r, c] = True
+            off = [v - round(v / BAR_STEP) * BAR_STEP for v in (x, y)]
+            if min(abs(o) for o in off) < BAR_HALF:
+                bar[r, c] = 2 if min(off) < -BAR_HALF / 3 else 1
+    for r, c in zip(*np.nonzero(hole)):
+        if bar[r, c]:
+            out[r, c, :3] = palette[18 if bar[r, c] == 2 else 11]
+        else:
+            shadow = bar[r - 2, c] if r >= 2 else 0
+            lit = out[r, c, :3].astype(int).sum() > 330     # les premières marches se devinent dessous
+            out[r, c, :3] = palette[3 if lit and not shadow else INK]
     return out
 
 
@@ -245,8 +275,10 @@ def build(out: Path) -> list[str]:
     index = json.loads(index_path.read_text())
     wall = bare_wall(load_piece(out, "mur_arriere_droit_c"), load_piece(out, "arche_grille"))
     chest = index["coffre"]
+    hole = stairs(load_piece(out, "sol_dalles_a"), palette)
     pieces = {
-        "escalier": (stairs(load_piece(out, "sol_dalles_a"), palette), index["sol_dalles_a"], {}),
+        "escalier": (hole, index["sol_dalles_a"], {}),
+        "escalier_ferme": (grille(hole, palette), index["sol_dalles_a"], {}),
         "mur_arriere_nu": (wall, index["mur_arriere_droit_c"], {}),
         "arche_ouverte": (open_arch(wall, palette), index["mur_arriere_droit_c"], {}),
         "coffre_ouvert": (open_chest(load_piece(out, "coffre"), palette), chest, {"anchor_y": chest["anchor_y"] + LID_LIFT}),

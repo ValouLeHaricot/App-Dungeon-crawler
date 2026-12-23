@@ -100,11 +100,12 @@ test('une arche par entrée de couloir percée dans un mur du fond de salle', ()
 test('sol sous chaque case, l\'escalier à la place de sa dalle, marches vers le mur du fond', () => {
   for (const f of FLOORS) {
     const pieces = floorPieces(f);
-    const ground = pieces.filter(p => p.kind === 'ground' || p.kind === 'stairs');
+    const ground = pieces.filter(p => p.kind === 'ground' || p.name === 'escalier');
     assert.equal(new Set(ground.map(p => `${p.gx},${p.gy}`)).size, ground.length);
     assert.equal(ground.length, cellsOf(f).length);
-    const [s, ...more] = pieces.filter(p => p.kind === 'stairs');
+    const [s, open, ...more] = pieces.filter(p => p.kind === 'stairs');
     assert.deepEqual([s.gx, s.gy, more.length], [f.stairs.gx, f.stairs.gy, 0]);
+    assert.deepEqual([s.name, open.name, open.gx, open.gy, open.flip], ['escalier_ferme', 'escalier', s.gx, s.gy, s.flip]);
     assert.ok(s.flip ? !isFloor(f, s.gx - 1, s.gy) : !isFloor(f, s.gx, s.gy - 1));
     for (const c of f.chests) assert.ok(pieces.some(p => p.kind === 'chest' && p.gx === c.gx && p.gy === c.gy));
   }
@@ -334,4 +335,20 @@ test('mémoire : toutes les planches de décor < 10 Mo, côtés ≤ 4096', () =>
     bytes += textureBytes(w, h);
   }
   assert.ok(bytes < 10 * 2 ** 20, `${bytes}`);
+});
+
+test('escalier : fermé sous sa grille et infranchissable ; ouvert, marches visibles, lueur, on y entre', () => {
+  const f = generateFloor(5, 0), { gx, gy } = f.stairs, u = makeLightUniforms();
+  const view = buildFloor(decor, new Scene(), u, f), blocked = collision(f, decor);
+  const shown = () => view.pieces.filter(p => p.kind === 'stairs' && p.sprite.mesh.visible).map(p => p.name);
+  const room = f.rooms.find(r => r.kind === 'stairs');
+  const near = { gx: room.x + 1, gy: room.y + 1 };
+  view.update(near);
+  assert.deepEqual([shown(), blocked(gx, gy), u.lights.value[5].w], [['escalier_ferme'], true, 0]);
+  f.stairs.open = true;
+  view.update(near);
+  assert.deepEqual([shown(), blocked(gx, gy)], [['escalier'], false]);
+  assert.ok(u.lights.value[5].w > 1);
+  view.update(f.start);                        // salle quittée : la lueur s'assombrit avec elle
+  assert.ok(u.lights.value[5].w < 1);
 });
