@@ -87,6 +87,26 @@ onAll('couloirs d’une case de large, sans croisement, chacun entre deux salles
   }
 });
 
+onAll('aucun couloir de plus de 12 cases (≈ 10 s de marche)', f => {
+  for (const c of f.corridors) assert.ok(c.length <= 12, `${c.length} cases`);
+});
+
+test('couloirs courts : la moitié ne dépasse pas 8 cases', () => {
+  const lengths = FLOORS.flatMap(({ f }) => f.corridors.map(c => c.length)).sort((a, b) => a - b);
+  const median = lengths[lengths.length >> 1];
+  assert.ok(median <= 8, `médiane ${median}`);
+});
+
+test('graine non entière ou hors 32 bits, étage autre que 0, 1, 2 : refusés en clair', () => {
+  for (const seed of [0.5, NaN, Infinity, '1', undefined, 2 ** 32, -(2 ** 31) - 1]) {
+    assert.throws(() => generateFloor(seed, 0), /graine invalide.*entier 32 bits/, `${seed}`);
+  }
+  for (const seed of [0, -1, -(2 ** 31), 2 ** 32 - 1]) assert.ok(generateFloor(seed, 0));
+  for (const floorIndex of [-1, 3, 0.5, NaN, '1', undefined]) {
+    assert.throws(() => generateFloor(1, floorIndex), /étage invalide.*0, 1 ou 2/, `${floorIndex}`);
+  }
+});
+
 onAll('graphe des salles connexe, avec une boucle d’au moins 4 salles', f => {
   assert.ok(hops(f, 0).every(Number.isFinite));
   assert.ok(f.corridors.length >= f.rooms.length);
@@ -120,7 +140,7 @@ onAll('la boucle sert : de l’entrée à l’escalier, un couloir du plus court
   }));
 });
 
-onAll('tout est atteignable depuis l’entrée, accessoires et coffres fermés bloquants', f => {
+onAll('tout est atteignable depuis l’entrée, accessoires debout et coffres fermés bloquants', f => {
   const blocked = isBlocked(f);
   const cells = reachable(f, f.start);
   assert.ok(cells.has(key(f.start.gx, f.start.gy)));
@@ -210,11 +230,15 @@ onAll('torches et bannières sur un mur du fond, une seule chose par mur, chaque
   for (const r of f.rooms) assert.ok(f.torches.some(t => inRoom(r, t.gx, t.gy)));
 });
 
-test('isBlocked : hors sol, accessoire, coffre fermé ; un coffre ouvert (open) laisse passer', () => {
+test('isBlocked : hors sol, accessoire debout, coffre fermé ; squelette au sol et coffre ouvert laissent passer', () => {
   const f = { ...generateFloor(1, 0), props: [], chests: [] };
   f.chests.push({ gx: f.start.gx + 1, gy: f.start.gy });
   f.props.push({ name: 'tonneau', gx: f.start.gx, gy: f.start.gy + 1 });
+  f.props.push({ name: 'pilier', gx: f.start.gx - 1, gy: f.start.gy });
+  f.props.push({ name: 'squelette_sol', gx: f.start.gx, gy: f.start.gy - 1 });
   const blocked = isBlocked(f);
+  assert.equal(blocked(f.start.gx - 1, f.start.gy), true);
+  assert.equal(blocked(f.start.gx, f.start.gy - 1), false);
   assert.equal(blocked(f.start.gx, f.start.gy), false);
   assert.equal(blocked(f.start.gx, f.start.gy + 1), true);
   assert.equal(blocked(f.start.gx + 1, f.start.gy), true);

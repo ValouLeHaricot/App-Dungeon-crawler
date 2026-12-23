@@ -1,5 +1,7 @@
 // Générateur d'étage (spec niveau, section 6) : salles rectangulaires, couloirs d'une case, boucles,
 // monstres, coffres et décor. Module pur, reproductible : même graine et même étage → même résultat.
+// La graine est un entier 32 bits, signé ou non (−1 et 4294967295 donnent le même étage) ; autre chose
+// est refusé.
 //
 // Repère : la case (gx, gy), son centre en coordonnées entières, comme iso.js. `floor` est rangé ligne
 // par ligne : la case (gx, gy) est à l'index gy * w + gx (1 = sol). Le bord de la grille est toujours vide.
@@ -7,7 +9,7 @@
 //   corridors  cases [gx, gy] dans l'ordre d'une salle à l'autre, hors des salles : les deux bouts
 //              touchent chacun leur salle. Deux couloirs ne se touchent jamais.
 //   guard      { room, gx, gy, encounter } : `room` est un index dans `rooms`, (gx, gy) sa case.
-//   props      { name, gx, gy } ; une bannière a aussi `side` et pend au-dessus d'un tonneau.
+//   props      { name, gx, gy } ; `squelette_sol` est à plat, on marche dessus ; une bannière a aussi `side` et pend au-dessus d'un tonneau.
 //   chests     { gx, gy } ; mettre `open` à true quand il est ouvert (isBlocked le relit à chaque appel).
 //   side       mur du fond de la case : 'right' = arête nord (gy − 1), 'left' = arête ouest (gx − 1).
 import { makeRng } from '../regles/util.js';
@@ -15,9 +17,10 @@ import { SIGHT, lineOfSight } from '../monstre.js';
 import { allowedGroups } from '../memoire.js';
 
 const ROOM_GAP = 4;               // cases vides entre deux salles : aucun mur haut ne cache une autre salle
-const AREA = { 6: 32, 7: 34, 8: 37 };   // côté de la zone de pose selon le nombre de salles
+const MAX_GAP = 5;                // au plus, entre une nouvelle salle et celle à côté de laquelle on la pose
+const AREA = { 6: 25, 7: 27, 8: 29 };   // côté de la zone de pose selon le nombre de salles
 const MARGIN = 2;                 // cases vides autour de cette zone (un couloir peut en faire le tour)
-const MAX_CORRIDOR = 18;          // cases
+const MAX_CORRIDOR = 12;          // cases : ≈ 10 s de marche (ruling N10)
 const MIN_TO_STAIRS = 3;          // couloirs entre l'entrée et l'escalier, au moins
 const MIN_DETOUR = 3;             // une boucle évite un détour d'au moins 3 couloirs (4 salles ou plus)
 const WALL_REACH = 3;             // cases cachées derrière un mur du fond, en diagonale (284 px / 80)
@@ -30,6 +33,8 @@ const MAX_TRIES = 2000;
 const GROUP_SIZES = [[[1, 70], [2, 25], [3, 5]], [[1, 45], [2, 38], [3, 17]], [[1, 25], [2, 43], [3, 32]]];
 const CORRIDOR_PATROLS = 0.35;
 
+const WALKABLE = new Set(['squelette_sol']);   // accessoires à plat : on marche dessus (ruling N9)
+
 const SIDES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const key = (gx, gy) => `${gx},${gy}`;
 const cellKey = c => key(c.gx, c.gy);
@@ -37,9 +42,9 @@ const distance = (a, b) => Math.hypot(a.gx - b.gx, a.gy - b.gy);
 
 const isFloor = (f, gx, gy) => gx >= 0 && gy >= 0 && gx < f.w && gy < f.h && f.floor[gy * f.w + gx] === 1;
 
-/** (gx, gy) → vrai si la case est infranchissable : hors sol, accessoire ou coffre fermé. */
+/** (gx, gy) → vrai si la case est infranchissable : hors sol, accessoire debout ou coffre fermé. */
 export function isBlocked(floor) {
-  const props = new Set(floor.props.map(cellKey));
+  const props = new Set(floor.props.filter(p => !WALKABLE.has(p.name)).map(cellKey));
   const chests = new Map(floor.chests.map(c => [cellKey(c), c]));
   return (gx, gy) => {
     if (!isFloor(floor, gx, gy) || props.has(key(gx, gy))) return true;
@@ -67,6 +72,10 @@ function flood(blocked, from) {
 }
 
 export function generateFloor(seed, floorIndex) {
+  if (!Number.isInteger(seed) || seed < -(2 ** 31) || seed >= 2 ** 32) {
+    throw new RangeError(`graine invalide : ${seed} (entier 32 bits attendu)`);
+  }
+  if (![0, 1, 2].includes(floorIndex)) throw new RangeError(`étage invalide : ${floorIndex} (0, 1 ou 2 attendu)`);
   const rng = makeRng(Math.imul(seed, 0x9e3779b1) ^ Math.imul(floorIndex + 1, 0x85ebca6b));
   for (let i = 0; i < MAX_TRIES; i++) {
     const plan = layOut(rng);
@@ -105,12 +114,24 @@ function layOut(rng) {
   return crop(rooms, corridors, links);
 }
 
+/** Salles posées une à une, chacune en face d'un côté d'une salle déjà là : les couloirs restent courts. */
 function placeRooms(count, rng) {
-  const rooms = [];
+  const rooms = [], last = size => MARGIN + AREA[count] - size;
   for (let tries = 0; tries < 300 && rooms.length < count; tries++) {
     const w = rng.int(4, 7), h = rng.int(4, 7);
-    const room = { x: MARGIN + rng.int(0, AREA[count] - w), y: MARGIN + rng.int(0, AREA[count] - h), w, h, kind: 'normal' };
-    if (rooms.every(r => roomGap(r, room) >= ROOM_GAP)) rooms.push(room);
+    let x = rng.int(MARGIN, last(w)), y = rng.int(MARGIN, last(h));
+    if (rooms.length) {
+      const beside = rng.pick(rooms), gap = rng.int(ROOM_GAP, MAX_GAP), before = rng.chance(0.5);
+      if (rng.chance(0.5)) {
+        x = before ? beside.x - gap - w : beside.x + beside.w + gap;
+        y = rng.int(beside.y - h + 1, beside.y + beside.h - 1);
+      } else {
+        y = before ? beside.y - gap - h : beside.y + beside.h + gap;
+        x = rng.int(beside.x - w + 1, beside.x + beside.w - 1);
+      }
+    }
+    const inArea = x >= MARGIN && y >= MARGIN && x <= last(w) && y <= last(h);
+    if (inArea && rooms.every(r => roomGap(r, { x, y, w, h }) >= ROOM_GAP)) rooms.push({ x, y, w, h, kind: 'normal' });
   }
   return rooms.length === count ? rooms : null;
 }
@@ -238,24 +259,24 @@ function cellsOf(r) {
 
 /**
  * Entrée, escalier (le plus de couloirs depuis l'entrée) et salle gardée (juste avant l'escalier), ou null.
- * Une boucle au moins offre un autre chemin entre l'entrée et l'escalier.
+ * Une boucle au moins offre un autre chemin entre l'entrée et l'escalier ; une entrée d'où aucun couloir
+ * n'est inévitable passe devant les autres.
  */
 function chooseRoles({ rooms, links }, rng) {
+  let fallback = null;
   for (const start of rng.shuffle(rooms.map((_, i) => i))) {
     const dist = hopsFrom(start, rooms, links), far = Math.max(...dist);
     if (far < MIN_TO_STAIRS) continue;
     const stairs = rng.pick(dist.flatMap((d, i) => (d === far ? [i] : [])));
     const toStairs = hopsFrom(stairs, rooms, links);
-    const avoidable = links.some(link => {
-      const [a, b] = link;
-      return Math.min(dist[a] + toStairs[b], dist[b] + toStairs[a]) + 1 === far
-        && hopsFrom(start, rooms, links.filter(l => l !== link))[stairs] < Infinity;
-    });
-    if (!avoidable) continue;
+    const forced = links.filter(l => hopsFrom(start, rooms, links.filter(o => o !== l))[stairs] === Infinity).length;
+    if (forced === far || (forced && fallback)) continue;
     const guard = rng.pick(dist.flatMap((d, i) => (d === far - 1 && toStairs[i] === 1 ? [i] : [])));
-    return { start, stairs, guard, onPath: rooms.map((_, i) => dist[i] + toStairs[i] === far) };
+    const roles = { start, stairs, guard, onPath: rooms.map((_, i) => dist[i] + toStairs[i] === far) };
+    if (!forced) return roles;
+    fallback = roles;
   }
-  return null;
+  return fallback;
 }
 
 // --- contenu : escalier, gardien, coffres, patrouilles, décor -------------------------------------
