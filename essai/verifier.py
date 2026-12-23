@@ -1243,10 +1243,11 @@ def check_descent(pw, base: str, args, failures: list) -> None:
     tap_at(page, touch, W / 2, H * 0.3)
     page.wait_for_timeout(4000)
     a1 = page.evaluate("__audio")
-    # Coups graves aux battements 0, 3, 6 et 8 (300 ms chacun) : 900, 900 puis 600 ms entre eux, relevés dans la
-    # page ; jamais plus tôt, un peu plus tard quand la machine est chargée.
+    # Coups graves aux battements 0, 3, 6 et 8 (300 ms chacun), relevés dans la page. Une machine chargée retarde
+    # tel ou tel coup, mais l'écart au rythme ne dépasse pas un battement (à 230 ms, il atteindrait 560 ms).
     gaps = [b - a for a, b in zip(a1["drums"], a1["drums"][1:])][:3]
-    rhythm = len(gaps) == 3 and all(0.9 * want <= g <= 1.3 * want for g, want in zip(gaps, (900, 900, 600)))
+    late = [t - 300 * beat for t, beat in zip(a1["drums"], (0, 3, 6, 8))]
+    rhythm = len(late) == 4 and max(late) - min(late) <= 300
     check(a0["made"] == 0 and a1["made"] == 1 and a1["by"][0] in ("pointerup", "click") and rhythm,
           f"son débloqué au premier toucher du combat, tambours démarrés ensuite, au bon rythme (écarts {gaps} ms ; {a0} → {a1})", failures)
     b = page.evaluate(f"{E}.battle")

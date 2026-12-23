@@ -251,10 +251,10 @@ export function buildFloor(decor, scene, lightUniforms, floor) {
   const standing = paintOrder(placed.filter(p => p.box));
   const pieces = [...flat, ...standing];
 
-  // Escalier et coffres : le mur haut d'un couloir voisin ne doit pas les cacher quand ils sont en vue.
+  // Escalier et coffres : ni le mur haut d'un couloir voisin ni un mur bas ne les cache quand ils sont en vue.
   const goals = [floor.stairs, ...floor.chests].map(({ gx, gy }) => {
     const c = gridToScreen(gx, gy), shape = { x: c.x - 50, y: c.y - 30, w: 100, h: 60 }, box = { x0: gx, x1: gx, y0: gy, y1: gy };
-    return { gx, gy, walls: standing.filter(p => p.group === 'back' && drawnBefore(box, p.box) && hides(p, shape)) };
+    return { gx, gy, walls: standing.filter(p => p.group !== 'inside' && drawnBefore(box, p.box) && hides(p, shape)) };
   });
 
   const fog = new Fog(), torches = new Torches(flames);

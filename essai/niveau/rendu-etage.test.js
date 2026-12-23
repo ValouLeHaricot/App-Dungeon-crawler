@@ -240,6 +240,7 @@ test('escalier et coffres en vue : aucun mur haut opaque devant eux', () => {
         cases++;
         assert.ok(p.sprite.opacity <= 0.2 + 1e-9, `${p.kind} ${p.gx},${p.gy} devant ${g.gx},${g.gy}`);
       }
+      for (const p of view.pieces.filter(q => q.kind === 'low' && q.gx === g.gx && q.gy === g.gy)) assert.equal(p.sprite.opacity, 0.45);
     }
   }
   assert.ok(cases > 0);
