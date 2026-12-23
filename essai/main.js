@@ -67,11 +67,11 @@ const DECOR_NAMES = [...new Set([...FLOOR_DECOR_NAMES, ...ARENA_DECOR_NAMES])];
  */
 async function loadAssets(worn) {
   const decor = {};
+  for (const piece of worn) for (const ext of ['json', 'png']) void prefetch(`${CONF.hero}${piece}.${ext}`, { once: true });
   const [corps, decorIndex, heroIndex, sheets] = await Promise.all([
     loadHeroLayer('corps', again),        // seul le corps : les pièces, quand elles sont portées (R32)
     again(() => loadJSON(`${CONF.decor}index.json`)), again(() => loadJSON(`${CONF.hero}index.json`)), loadCreatureSheets(),
     ...DECOR_NAMES.map(async name => { decor[name] = { texture: await again(() => loadTexture(`${CONF.decor}${name}.png`)) }; }),
-    ...worn.flatMap(piece => ['json', 'png'].map(ext => prefetch(`${CONF.hero}${piece}.${ext}`, { once: true }))),
   ]);
   for (const name of DECOR_NAMES) {
     if (!decorIndex[name]) throw new Error(`pièce de décor « ${name} » absente de ${CONF.decor}index.json`);
@@ -492,15 +492,17 @@ async function main() {
   await applyWorn();
   clock = performance.now();
 
-  // Première image dessinée : l'écran de lancement s'en va, les commandes arrivent, et ce que demandera le premier
-  // combat part d'avance (compressé : rien sur le GPU), sans gêner les planches de monstres de l'étage.
+  // Première image dessinée : l'écran de lancement s'en va, les commandes arrivent, et la tenue de combat part d'avance
+  // (compressée : rien sur le GPU), après les planches des monstres proches : sans elles, pas de combat.
   const launchScreen = document.getElementById('lancement');
   function firstImage() {
     launched();
-    launchScreen.hidden = true;
+    page.launched();
     ui.hidden = inBattle;
-    void prefetch('hero-combat/index.json', { priority: 'low' });
-    for (const layer of ['corps', ...game.worn]) for (const ext of ['json', 'png']) void prefetch(`hero-combat/${layer}.${ext}`, { priority: 'low' });
+    void adventure.creatures.pool.settled().then(() => {
+      void prefetch('hero-combat/index.json', { priority: 'low' });
+      for (const layer of ['corps', ...game.worn]) for (const ext of ['json', 'png']) void prefetch(`hero-combat/${layer}.${ext}`, { priority: 'low' });
+    });
   }
 
   const cost = { frames: 0, total: 0, max: 0, draws: 0 };   // temps CPU des images de l'étage (ms), appels de dessin

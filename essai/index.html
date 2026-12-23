@@ -327,7 +327,7 @@
 <div id="lancement">
   <h1>Donjon</h1>
   <div role="progressbar" aria-label="Chargement" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-  <p>Chargement…</p>
+  <p role="status">Chargement…</p>
 </div>
 <button id="recharger" type="button" hidden><span></span><small></small></button>
 <script>
@@ -335,8 +335,13 @@
   // (CDN), ne se charge pas.
   (() => {
     const WAIT = 30;          // s, page visible, sans qu'aucun fichier n'arrive : le programme ne viendra plus
-    const el = id => document.getElementById(id), button = el('recharger');
-    let seconds = 0;
+    const SLOW = 8;           // s, de même : la connexion est lente, on le dit
+    const el = id => document.getElementById(id), button = el('recharger'), screen = el('lancement');
+    let seconds = 0, started = false;
+    const alive = () => {
+      seconds = 0;
+      screen.querySelector('p').textContent = 'Chargement…';
+    };
     const page = window.donjon = {
       /** Plein écran : `text`, puis `detail` en petit ; un toucher recharge la page. */
       reload(text, detail = '') {
@@ -349,23 +354,34 @@
         page.reload('Chargement impossible — Toucher pour réessayer', detail);
       },
       progress(part) {
-        const percent = Math.round(4 + 96 * part), bar = document.querySelector('#lancement > div');
+        alive();
+        const percent = Math.round(4 + 96 * part), bar = screen.querySelector('div');
         bar.firstElementChild.style.width = `${percent}%`;
         bar.setAttribute('aria-valuenow', percent);
       },
       /** Le programme est là : c'est lui qui signale les échecs, désormais. */
       started() {
-        clearInterval(watch);
-        arrivals?.disconnect();
+        started = true;
         removeEventListener('error', broken, true);
         button.hidden = true;
+      },
+      /** Première image dessinée. */
+      launched() {
+        clearInterval(watch);
+        arrivals?.disconnect();
+        screen.hidden = true;
       },
     };
     const lost = () => page.failed('Le jeu n’a pas pu être téléchargé.');
     // Module introuvable (évènement sur sa balise) ou erreur en le lisant.
     const broken = e => { if (e.target === window || e.target.tagName === 'SCRIPT') lost(); };
-    const watch = setInterval(() => { if (!document.hidden && ++seconds >= WAIT) lost(); }, 1000);
-    const arrivals = window.PerformanceObserver && new PerformanceObserver(() => { seconds = 0; });
+    const watch = setInterval(() => {
+      if (document.hidden) return;
+      seconds++;
+      if (seconds >= SLOW) screen.querySelector('p').textContent = 'Connexion lente…';
+      if (seconds >= WAIT && !started) lost();
+    }, 1000);
+    const arrivals = window.PerformanceObserver && new PerformanceObserver(alive);
     arrivals?.observe({ type: 'resource' });
     button.addEventListener('click', () => location.reload());
     addEventListener('error', broken, true);

@@ -1200,11 +1200,12 @@ def check_launch(pw, base: str, args, failures: list) -> None:
     page.reload(wait_until="commit")
     page.wait_for_timeout(20000)
     early = page.evaluate(LAUNCH)["button"]
+    slow = page.inner_text("#lancement p")
     page.wait_for_function("!document.getElementById('recharger').hidden", timeout=20000)
     for route in mute:
         route.fulfill(path=str(args.three), content_type="text/javascript", headers={"access-control-allow-origin": "*"}) if args.three else route.continue_()
     page.wait_for_function(READY, timeout=20000)
-    check(early is None and page.evaluate(LAUNCH)["button"] is None, "Three.js sans réponse : écran d'échec au bout de 30 s, retiré si le jeu arrive enfin", failures)
+    check(early is None and slow == "Connexion lente…" and page.evaluate(LAUNCH)["button"] is None, "Three.js sans réponse : « Connexion lente… », puis écran d'échec au bout de 30 s, retiré si le jeu arrive enfin", failures)
     browser.close()
 
 
