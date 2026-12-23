@@ -214,7 +214,7 @@ async function main() {
       const before = hero.worn.filter(n => slotOf(n) === slotOf(err.piece));
       game.worn = [...game.worn.filter(n => n !== err.piece), ...before];
       showHint(`${NAMES[err.piece]} : chargement impossible, tenue d’avant gardée`);
-      bag.render();
+      bag.mark();                   // elle attend au sac : point sur l'icône s'il est fermé
       return applyWorn();
     }
   }

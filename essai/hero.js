@@ -206,12 +206,6 @@ export class HeroLayers {
     this.state = { wanted: anim, name: r.name, mode: r.mode, dir, t: 0 };
   }
 
-  /** Vrai quand une animation jouée une fois est arrivée au bout. */
-  get finished() {
-    const a = this.meta.anims[this.state.name];
-    return this.state.mode === 'once' && this.state.t * a.fps >= a.frames;
-  }
-
   get frame() {
     const a = this.meta.anims[this.state.name];
     if (this.state.mode === 'still') return 0;
