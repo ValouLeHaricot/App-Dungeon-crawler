@@ -17,8 +17,8 @@
 # nom casque_capuche (le nom du calque est celui du fichier et son préfixe donne l'emplacement).
 # Usage (depuis tools/) : sh fabriquer_heros.sh [animations]
 #                        sh fabriquer_heros.sh combat [animations]
-#                        SEULS=epee_longue sh fabriquer_heros.sh [combat]   (refait ces calques seuls, dans
-#                          le cadrage commun ; refusé si celui-ci change : rendu complet alors nécessaire)
+#                        SEULS=epee_longue sh fabriquer_heros.sh [combat]   (refait ces calques seuls ; les
+#                          autres sont recadrés sans rendu si la cellule commune change)
 #                        sh fabriquer_heros.sh monstres [ghoul skeleton jailer king]
 set -e
 cd "$(dirname "$0")"

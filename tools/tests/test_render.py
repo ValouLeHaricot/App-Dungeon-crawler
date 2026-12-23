@@ -344,22 +344,48 @@ def test_render_only_requested_directions(tmp_path):
         assert [len(r) > 0 for r in bend["rects"]] == [k == 5 for k in range(8)]
 
 
-def test_only_rerenders_one_layer_like_a_full_run_and_refuses_another_framing(tmp_path, capsys):
+def test_only_rerenders_one_layer_and_reframes_the_others(tmp_path):
     """`--only` : même cadrage qu'un rendu complet (toutes les pièces sont chargées), seul le calque
-    demandé est réécrit, identique ; si la cellule commune change, refus sans rien écrire."""
+    demandé est rendu, identique. Si la pièce agrandit la cellule commune, les autres calques sont
+    recadrés sans rendu : planche intacte, JSON identique à celui d'un rendu complet."""
     from factory.__main__ import main
     reset_scene()
     body, helmet = str(make_test_character()), str(make_test_helmet())
-    out = tmp_path / "atlas"
-    args = ["--body", body, "--items", helmet, "--anims", "bend", "--hero-px", "24", "--dirs", "5", "--out", str(out)]
-    assert main(args) == 0
-    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    out, full = tmp_path / "atlas", tmp_path / "complet"
+    args = ["--body", body, "--items", helmet, "--anims", "bend", "--hero-px", "24", "--dirs", "5"]
+
+    def files(folder):
+        return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+    def run(*more):
+        reset_scene()
+        return main([*args, *more])
+
+    assert run("--out", str(out)) == 0
+    before = files(out)
     (out / "casque_test.png").write_bytes(b"")
+    assert run("--out", str(out), "--only", "casque_test") == 0
+    assert files(out) == before
+
+    bigger = ("--fit", "casque_test=4")
+    assert run("--out", str(full), *bigger) == 0
+    assert run("--out", str(out), "--only", "casque_test", *bigger) == 0
+    assert json.loads(files(out)["corps.json"])["cell"] != json.loads(before["corps.json"])["cell"]
+    assert files(out)["corps.png"] == before["corps.png"]
+    assert files(out)["corps.json"] == files(full)["corps.json"]
+    assert files(out)["casque_test.png"] == files(full)["casque_test.png"]
+
+
+def test_only_refuses_unknown_layers_and_other_animations(tmp_path, capsys):
+    from factory.__main__ import main
+    out = tmp_path / "atlas"
+    args = ["--body", str(make_test_character()), "--items", str(make_test_helmet()), "--hero-px", "24",
+            "--dirs", "5", "--out", str(out)]
+    assert main([*args, "--anims", "bend"]) == 0
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
     reset_scene()
-    assert main([*args, "--only", "casque_test"]) == 0
-    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+    assert main([*args, "--anims", "bend", "--only", "inconnu"]) == 1
     reset_scene()
-    assert main([*args, "--only", "casque_test", "--fit", "casque_test=4"]) == 1
+    assert main([*args, "--anims", "bend", "--fps", "5", "--only", "casque_test"]) == 1
     assert "rendu complet nécessaire" in capsys.readouterr().err
     assert {p.name: p.read_bytes() for p in out.iterdir()} == before
-    assert main([*args, "--only", "inconnu"]) == 1

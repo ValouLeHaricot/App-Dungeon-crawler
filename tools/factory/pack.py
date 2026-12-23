@@ -92,6 +92,10 @@ def build_atlas(frames: dict, max_side: int = MAX_ATLAS_SIDE) -> tuple:
     return atlas, rects
 
 
+def _write_json(sheet: dict, out_json: Path) -> None:
+    out_json.write_text(json.dumps(sheet, separators=(",", ":"), ensure_ascii=False) + "\n")
+
+
 def _write(atlas: np.ndarray, rects: dict, meta: dict, out_png: Path, out_json: Path) -> None:
     out_png, out_json = Path(out_png), Path(out_json)
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -100,10 +104,10 @@ def _write(atlas: np.ndarray, rects: dict, meta: dict, out_png: Path, out_json: 
     anims = {name: {"fps": meta["fps"], "frames": info["frames"], "loop": info["loop"], "dirs": dirs,
                     "rects": rects[name], **({"glow": info["glow"]} if "glow" in info else {})}
              for name, info in meta["anims"].items()}
-    out_json.write_text(json.dumps(
+    _write_json(
         {"cell": list(meta["cell"]), "anchor": list(meta["anchor"]), "directions": meta["directions"],
          "atlas": [atlas.shape[1], atlas.shape[0]], "anims": anims},
-        separators=(",", ":"), ensure_ascii=False) + "\n")
+        out_json)
 
 
 def pack(layer_dir: Path, out_png: Path, out_json: Path, meta_path: Path | None = None) -> None:
@@ -145,6 +149,44 @@ def pack_all(render_dir: Path, out_dir: Path) -> list:
     for layer in layers:
         pack(render_dir / layer, out_dir / f"{layer}.png", out_dir / f"{layer}.json", render_dir / "rendu.json")
     return layers
+
+
+def _reframe(sheet: dict, cell: list, anchor: list) -> dict:
+    """JSON d'un calque ramené à une autre cellule commune : l'ancre tombe toujours sur un pixel entier
+    (render.py, `_place_camera`), donc seules les places dans la cellule changent, pas la planche."""
+    dx, dy = anchor[0] - sheet["anchor"][0], anchor[1] - sheet["anchor"][1]
+    for info in sheet["anims"].values():
+        for rect in (r for rects in info["rects"] for r in rects if r[2] and r[3]):
+            rect[4], rect[5] = rect[4] + dx, rect[5] + dy
+            if min(rect[4:]) < 0 or rect[4] + rect[2] > cell[0] or rect[5] + rect[3] > cell[1]:
+                raise ValueError(f"image hors de la nouvelle cellule {cell} : rendu complet nécessaire")
+        for points in info.get("glow", []):
+            for image in points:
+                image[:] = [[x + dx, y + dy] for x, y in image]
+    return {**sheet, "cell": list(cell), "anchor": list(anchor)}
+
+
+def pack_into(render_dir: Path, out_dir: Path) -> list:
+    """Range un rendu partiel (`--only`) dans un dossier d'atlas complet : les calques rendus sont
+    remplacés, les autres recadrés (`_reframe`). Rien n'est écrit si les animations diffèrent."""
+    render_dir, out_dir = Path(render_dir), Path(out_dir)
+    meta = json.loads((render_dir / "rendu.json").read_text())
+    layers = json.loads((out_dir / "index.json").read_text())["calques"]
+    absent = set(meta["layers"]) - set(layers)
+    if absent:
+        raise ValueError(f"--only : {', '.join(sorted(absent))} absent de {out_dir / 'index.json'}")
+    wanted = {a: (meta["fps"], v["frames"], v["loop"], meta["dirs"]) for a, v in meta["anims"].items()}
+    others = {}
+    for layer in layers:
+        sheet = json.loads((out_dir / f"{layer}.json").read_text())
+        if {a: (v["fps"], v["frames"], v["loop"], v["dirs"]) for a, v in sheet["anims"].items()} != wanted:
+            raise ValueError(f"--only : animations différentes de celles de « {layer} » : rendu complet nécessaire")
+        if layer not in meta["layers"]:
+            others[layer] = _reframe(sheet, meta["cell"], meta["anchor"])
+    rendered = pack_all(render_dir, out_dir)
+    for layer, sheet in others.items():
+        _write_json(sheet, out_dir / f"{layer}.json")
+    return rendered
 
 
 def repack_grid_sheet(sheet_png: Path, sheet_json: Path, out_png: Path, out_json: Path) -> None:

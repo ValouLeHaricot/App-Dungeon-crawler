@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from factory.pack import pack_all
+from factory.pack import pack_all, pack_into
 from factory.render import RenderSpec, render_layers, render_preview
 from factory.rig import RigError, parse_fit
 
@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "(axes Blender, y vers l'arrière, z vers le haut) ; répétable")
     p.add_argument("--only", default="", metavar="CALQUE,…",
                    help="ne rend que ces calques, dans un dossier --out déjà rendu avec les mêmes pièces "
-                        "(refusé si la cellule ou l'ancre commune change)")
+                        "(les autres calques sont recadrés si la cellule commune change)")
     p.add_argument("--preview", action="store_true",
                    help="aperçu rapide (pose de repos, 1 image par direction, calques composés) dans <out>/apercu.png")
     return p
@@ -110,22 +110,6 @@ def parse_eyes(text: str) -> list:
     return points
 
 
-def _check_same_framing(render_dir: Path, out: Path) -> None:
-    """ValueError si le rendu partiel n'a pas la cellule, l'ancre et les animations des calques de `out`."""
-    new = json.loads((render_dir / "rendu.json").read_text())
-    layers = json.loads((out / "index.json").read_text())["calques"]
-    absent = set(new["layers"]) - set(layers)
-    if absent:
-        raise ValueError(f"--only : {', '.join(sorted(absent))} absent de {out / 'index.json'}")
-    for layer in layers:
-        old = json.loads((out / f"{layer}.json").read_text())
-        frames = {a: v["frames"] for a, v in old["anims"].items()}
-        if (old["cell"], old["anchor"], frames) != (new["cell"], new["anchor"],
-                                                    {a: v["frames"] for a, v in new["anims"].items()}):
-            raise ValueError(f"--only : cadrage différent de « {layer} » (cellule {old['cell']} → {new['cell']}, "
-                             f"ancre {old['anchor']} → {new['anchor']}) : rendu complet nécessaire")
-
-
 def main(argv: list | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -163,9 +147,7 @@ def main(argv: list | None = None) -> int:
                               anims_from=args.anims_from, fps=args.fps, hero_px=args.hero_px, out=Path(tmp),
                               **extra)
             render_layers(spec)
-            if spec.only:
-                _check_same_framing(Path(tmp), args.out)
-            layers = pack_all(Path(tmp), args.out)
+            layers = (pack_into if spec.only else pack_all)(Path(tmp), args.out)
         # Liste des calques pour la page d'essai, qui ne peut pas lister un dossier par HTTP.
         if not args.only:
             (args.out / "index.json").write_text(json.dumps({"calques": layers}, ensure_ascii=False) + "\n")
