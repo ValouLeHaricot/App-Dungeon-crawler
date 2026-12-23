@@ -4,7 +4,7 @@
 // plus une teinte par sprite (`tint`, coup reçu) et un éclair d'écran (`flash`, La Crypte).
 import * as THREE from 'three';
 import { TILE, topLeftFor, placePoint, decorPlace } from './iso.js';
-import { loadBlob } from './chargement.js';
+import { loadBlob, unreadable } from './chargement.js';
 
 export const DK = TILE.w / 36;                      // pixels de jeu par pixel « gros » du décor
 // Rayon (pixels de jeu) autour d'une flamme déclarée dans lequel les pixels couleur de flamme sont
@@ -116,7 +116,7 @@ export async function loadTexture(path, flipY = true) {
   try {
     await new Promise((resolve, reject) => {
       image.onload = resolve;
-      image.onerror = () => reject(new Error(`${path} illisible`));
+      image.onerror = () => reject(unreadable(path));
       image.src = url;
     });
     await image.decode().catch(() => {});       // d'avance seulement : l'image s'affiche de toute façon
@@ -135,7 +135,7 @@ export async function loadTexture(path, flipY = true) {
 export async function loadBitmap(path) {
   const blob = await loadBlob(path);
   return createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
-    .catch(() => { throw new Error(`${path} illisible`); });
+    .catch(() => { throw unreadable(path); });
 }
 
 const STRIP_BYTES = 3 * 2 ** 20;                    // ≈ ce qui s'envoie au GPU sans faire sauter une image

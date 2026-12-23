@@ -8,9 +8,9 @@ import { slotOf } from '../memoire.js';
 export const PIECES = ['casque_1', 'casque_2', 'casque_capuche', 'plastron_1', 'plastron_2', 'plastron_templier',
   'epee_1', 'epee_longue', 'hache_bucheron', 'hache_double', 'bouclier_1'];
 
-/** Noms d'après ce qui se voit (ruling N24) ; bonus et rareté sont ceux de l'objet lié. */
+/** Noms d'après ce qui se voit (rulings N24, N27) ; bonus et rareté sont ceux de l'objet lié. */
 export const NAMES = {
-  casque_1: 'Heaume simple', casque_2: 'Heaume à crête', casque_capuche: 'Capuche',
+  casque_1: 'Heaume à plumet', casque_2: 'Chapel de fer', casque_capuche: 'Capuche',
   plastron_1: 'Plaques runiques', plastron_2: 'Cotte de mailles', plastron_templier: 'Plastron templier',
   epee_1: 'Épée rouillée', epee_longue: 'Épée longue', hache_bucheron: 'Hache de bûcheron', hache_double: 'Double hache',
   bouclier_1: 'Écu croisé',
@@ -19,12 +19,13 @@ export const NAMES = {
 const MONSTER_CHANCE = 0.25;
 // Poids des raretés à l'étage 0, et ce qui s'y ajoute à chaque étage.
 const WEIGHTS = { commun: [60, -15], rare: [30, 8], epique: [10, 7] };
-/** Or d'un coffre ou d'un gardien quand il ne reste aucune pièce : entre un squelette (10–16) et un geôlier (26–38). */
-export const LOOT_GOLD = [20, 30];
+/** Or à la place d'une pièce quand toutes sont trouvées. Coffre et gardien : entre un squelette (10–16) et un geôlier (26–38). */
+export const LOOT_GOLD = { chest: [20, 30], guard: [20, 30], monster: [5, 10] };
 
 const itemOf = piece => ITEMS[ITEM_FOR[piece]];
 export const rarityOf = piece => itemOf(piece).rarity;
-export const rarityColor = piece => RARITY[rarityOf(piece)].color;
+// L'épique de La Crypte (#e5261c) est trop sombre pour un petit texte sur fond brun.
+export const rarityColor = piece => (rarityOf(piece) === 'epique' ? '#ff6b57' : RARITY[rarityOf(piece)].color);
 
 /** Pièce trouvée, jamais une déjà possédée ; null : rien (monstre), ou plus aucune pièce à trouver. */
 export function rollLoot(rng, { owned, source, floorIndex }) {
@@ -42,15 +43,16 @@ export function rollLoot(rng, { owned, source, floorIndex }) {
  */
 export function takeLoot(game, source, rng) {
   const { owned, floorIndex } = game;
-  const piece = rollLoot(rng, { owned, source, floorIndex });
-  if (piece) {
+  if (PIECES.some(p => !owned.has(p))) {
+    const piece = rollLoot(rng, { owned, source, floorIndex });
+    if (!piece) return null;
     const worn = !game.worn.some(n => slotOf(n) === slotOf(piece));
     owned.add(piece);
     if (worn) game.worn = equip(game.worn, piece);
     return { piece, worn, gold: 0 };
   }
-  if (source === 'monster') return null;
-  const gold = Math.round(rng.range(...LOOT_GOLD) * (1 + 0.3 * floorIndex));   // même hausse par étage que l'or des monstres
+  if (source === 'monster' && !rng.chance(MONSTER_CHANCE)) return null;
+  const gold = Math.round(rng.range(...LOOT_GOLD[source]) * (1 + 0.3 * floorIndex));   // même hausse par étage que l'or des monstres
   game.gold += gold;
   return { piece: null, worn: false, gold };
 }
@@ -94,12 +96,18 @@ const STATS = [
   ['breath', (a, b) => signed(b - a, v => `${v} souffle`)],
 ];
 
-/** Ce que porter `piece` changerait à la tenue `worn` : [{ text, better }]. */
+const OWN = { maxHp: 'hp' };      // clé de l'objet quand elle diffère de celle du chevalier
+
+/**
+ * Ce que porter `piece` changerait à la tenue `worn` : [{ text, better, said }] ; `said` : son bonus le dit déjà (la
+ * pièce portée à cet emplacement n'y apporte rien).
+ */
 export function changes(worn, piece) {
   if (worn.includes(piece)) return [];
   const now = heroStats(profileFor(worn)), then = heroStats(profileFor(equip(worn, piece)));
+  const bare = heroStats(profileFor(worn.filter(n => slotOf(n) !== slotOf(piece))));
   return STATS.filter(([key]) => Math.abs(then[key] - now[key]) > 1e-9)
-    .map(([key, text]) => ({ text: text(now[key], then[key]), better: then[key] > now[key] }));
+    .map(([key, text]) => ({ text: text(now[key], then[key]), better: then[key] > now[key], said: !!itemOf(piece).stats[OWN[key] ?? key] && Math.abs(now[key] - bare[key]) < 1e-9 }));
 }
 
 const ROWS = [['casque', 'Casque'], ['plastron', 'Plastron'], ['epee', 'Arme'], ['bouclier', 'Bouclier']];
@@ -109,6 +117,6 @@ export const bagRows = ({ owned, worn }) => ROWS.map(([slot, label]) => ({
   slot, label,
   pieces: PIECES.filter(p => owned.has(p) && slotOf(p) === slot).map(piece => ({
     piece, name: NAMES[piece], rarity: rarityOf(piece), color: rarityColor(piece), bonus: bonusText(piece),
-    worn: worn.includes(piece), changes: changes(worn, piece),
+    worn: worn.includes(piece), changes: changes(worn, piece).filter(c => !c.said),
   })),
 }));

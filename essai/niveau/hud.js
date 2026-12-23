@@ -1,7 +1,7 @@
 // Haut d'écran de l'exploration : vie, niveau et expérience, or, étage.
 import { maxHpOf, FLOOR_COUNT } from './partie.js';
 import { xpToNext } from '../regles/niveaux.js';
-import { icon } from './sac.js';
+import { icon } from '../icones.js';
 
 const LOW = 0.25;                 // vie basse, comme en combat
 

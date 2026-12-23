@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  PIECES, NAMES, rollLoot, takeLoot, equip, rarityOf, bonusText, changes, bagRows, LOOT_GOLD,
+  PIECES, NAMES, rollLoot, takeLoot, equip, rarityOf, rarityColor, bonusText, changes, bagRows, LOOT_GOLD,
 } from './butin.js';
 import { newGame, maxHpOf, onVictory, GUARD } from './partie.js';
 import { ITEM_FOR } from '../regles/equipement.js';
@@ -83,19 +83,22 @@ test('trouvaille : portée si l’emplacement est vide, sinon au sac ; sans soig
   }
 });
 
-test('tout possédé : coffre et gardien donnent de l’or, comme un ou deux monstres ; un monstre, rien', () => {
+test('tout possédé : coffre et gardien donnent de l’or, comme un ou deux monstres ; un monstre, un peu, une fois sur quatre', () => {
   const g = newGame(1);
   g.owned = new Set(PIECES);
+  let given = 0;
   for (const [floorIndex, k] of [[0, 1], [2, 1.6]]) {
     g.floorIndex = floorIndex;
     for (let seed = 1; seed < 100; seed++) {
       const before = g.gold, r = takeLoot(g, seed % 2 ? 'chest' : 'guard', makeRng(seed));
-      assert.ok(r.piece === null && r.gold >= Math.round(LOOT_GOLD[0] * k) && r.gold <= Math.round(LOOT_GOLD[1] * k), `${r.gold}`);
+      assert.ok(r.piece === null && r.gold >= Math.round(20 * k) && r.gold <= Math.round(30 * k), `${r.gold}`);
       assert.equal(g.gold, before + r.gold);
-      assert.equal(takeLoot(g, 'monster', makeRng(seed)), null);
+      const small = takeLoot(g, 'monster', makeRng(seed));
+      if (small) { given++; assert.ok(small.piece === null && small.gold >= Math.round(5 * k) && small.gold <= Math.round(10 * k)); }
     }
   }
-  assert.ok(LOOT_GOLD[0] > ENEMIES.skeleton.gold[1] && LOOT_GOLD[1] < ENEMIES.jailer.gold[1]);
+  assert.ok(given > 30 && given < 70, `${given}`);
+  assert.ok(LOOT_GOLD.chest[0] > ENEMIES.skeleton.gold[1] && LOOT_GOLD.chest[1] < ENEMIES.jailer.gold[1] && LOOT_GOLD.monster[1] < LOOT_GOLD.chest[0]);
 });
 
 test('changer d’armure : la vie ne monte jamais, et un aller-retour ne coûte rien', () => {
@@ -127,6 +130,21 @@ test('écart avec la pièce portée, dans les deux sens ; torse nu compris (+1 s
   assert.deepEqual(texts(['epee_1', 'plastron_1'], 'plastron_templier'), [['−15 vie', false], ['−5 % armure', false]]);
   assert.deepEqual(texts(['epee_longue'], 'epee_1'), [['−26 % dégâts', false]]);
   assert.deepEqual(texts(['epee_1'], 'epee_1'), []);
+});
+
+test('le sac ne répète pas le bonus dans l’écart ; il montre ce que le bonus ne dit pas', () => {
+  const g = newGame(1), shown = p => bagRows(g).flatMap(r => r.pieces).find(q => q.piece === p).changes.map(c => c.text.replaceAll('\u00a0', ' '));
+  g.owned = new Set(PIECES);
+  assert.deepEqual(['casque_2', 'plastron_2', 'epee_longue', 'bouclier_1'].map(shown), [[], ['−1 souffle'], [], []]);
+  g.worn = ['epee_longue', 'casque_2', 'plastron_1'];
+  assert.deepEqual(['casque_capuche', 'plastron_2', 'hache_double'].map(shown), [['−10 vie', '+4 % temps'], ['−25 vie', '−10 % armure'], ['−11 % dégâts']]);
+});
+
+test('noms d’après l’image (N27) ; couleur des raretés lisible (contraste ≥ 4,5), pièce portée comprise', () => {
+  assert.deepEqual([NAMES.casque_1, NAMES.casque_2], ['Heaume à plumet', 'Chapel de fer']);
+  const lum = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+  for (const p of PIECES) for (const back of ['#15141f', '#2e1a19']) assert.ok((lum(rarityColor(p)) + 0.05) / (lum(back) + 0.05) >= 4.5, `${p} ${back}`);
 });
 
 test('rangées du sac : 4 emplacements dans l’ordre, pièces possédées seulement', () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadBlob, prefetch } from './chargement.js';
+import { loadBlob, loadJSON, prefetch, unreadable } from './chargement.js';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -45,6 +45,24 @@ test('connexion lente mais vivante : le transfert va au bout, bien plus long que
 
 test('fichier absent : « introuvable » et le code', async () => {
   await assert.rejects(loadBlob('x.png', network({ status: 404 })), /x\.png introuvable \(404\)/);
+});
+
+test('requête en file d’attente : n’échoue pas tant qu’un autre transfert reçoit, puis finit par échouer', async () => {
+  const other = loadBlob('gros.png', { stallMs: 60, ...network({ chunks: [...'abcdefgh'], every: 25 }) });
+  const queued = { fetch: async () => { await wait(150); return new Response('ok'); } };
+  assert.equal(await (await loadBlob('x.png', { stallMs: 60, ...queued })).text(), 'ok');
+  await other;
+  await assert.rejects(loadBlob('y.png', { stallMs: 40, ...network({ noAnswer: true }) }), /pas de réponse/);
+});
+
+test('contenu illisible : oublié, le chargement suivant le redemande', async () => {
+  const portal = network({ chunks: ['<html>'] });
+  await prefetch('p.json', portal);
+  await assert.rejects(loadJSON('p.json'), /p\.json illisible/);
+  assert.deepEqual(await loadJSON('p.json', network({ chunks: ['[1]'] })), [1]);
+  await prefetch('i.png', portal);
+  assert.match(unreadable('i.png').message, /i\.png illisible/);
+  assert.equal(await (await loadBlob('i.png', network({ chunks: ['ok'] }))).text(), 'ok');
 });
 
 test('réponse sans corps lisible par morceaux : lue d’un bloc, délai large mais fini', async () => {

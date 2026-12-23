@@ -5,7 +5,7 @@
 import { SKILLS } from '../regles/data.js';
 import { xpToNext } from '../regles/niveaux.js';
 import { NAMES, rarityColor } from '../niveau/butin.js';
-import { icon } from '../niveau/sac.js';
+import { icon } from '../icones.js';
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const ARM = 350;            // ms avant qu'un bouton accepte un toucher (doigt encore posé du combat)

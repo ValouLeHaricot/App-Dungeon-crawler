@@ -15,6 +15,7 @@ import { sfx } from '../sons/audio.js';
 
 const RETRY_MS = 4000;            // planche de monstre pas chargée : nouvel essai (ms)
 const COVER_MS = 3000;            // écran couvert : attente des planches, au plus (ms)
+const NOTICE_MS = 5000;           // « Le combat n'a pas pu s'ouvrir » : ms après le retour à l'étage
 const TOUCH = 0.06;               // cases : le chevalier touche l'escalier à cette distance de son bord au plus
 const REACH = 0.15;               // cases : et ouvre un coffre vers lequel il marche, à celle-ci (plus qu'un pas de l'image la plus lente)
 
@@ -102,9 +103,18 @@ export class Adventure {
   }
 
   tellSheets(text) {
-    if (this.battleNotice) return;        // « Le combat n'a pas pu s'ouvrir » d'abord : c'est ce que le joueur vient de voir
     this.sheetNotice = text;
+    if (this.battleNotice) return;        // « Le combat n'a pas pu s'ouvrir » d'abord ; celui-ci suivra (dropBattleNotice)
     this.page.notice(text);
+  }
+
+  /** Efface « Le combat n'a pas pu s'ouvrir » ; un souci de planche qui attendait derrière s'affiche. */
+  dropBattleNotice() {
+    clearTimeout(this.noticeTimer);
+    if (!this.battleNotice) return;
+    this.page.hideNotice(this.battleNotice);
+    this.battleNotice = null;
+    if (this.sheetNotice) this.page.notice(this.sheetNotice);
   }
 
   /** Planche arrivée en retard, le chevalier déjà en vue : ses monstres apparaissent, mais n'engagent pas aussitôt. */
@@ -221,8 +231,7 @@ export class Adventure {
   async fight(index) {
     const { game, page } = this, { encounter } = foeAt(game, index);
     this.reveal = page.transition.active;
-    if (this.battleNotice) page.hideNotice(this.battleNotice);
-    this.battleNotice = null;
+    this.dropBattleNotice();
     let result = null;
     try {
       result = await page.openBattle({
@@ -250,6 +259,7 @@ export class Adventure {
     } finally {
       await this.resume();
     }
+    if (this.battleNotice) this.noticeTimer = setTimeout(() => this.dropBattleNotice(), NOTICE_MS);
     if (index === GUARD && result?.won && stairsOpen(game)) {
       sfx.gate();
       page.hint('L’escalier s’ouvre');

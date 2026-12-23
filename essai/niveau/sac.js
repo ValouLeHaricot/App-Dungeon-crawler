@@ -1,16 +1,13 @@
 // Le sac (DOM) : icône en bas à droite, et panneau dans le bas de l'écran, à portée du pouce. Quatre rangées
 // (casque, plastron, arme, bouclier) ; toucher une pièce la porte ou l'enlève. Les règles sont dans butin.js.
-import { PIECES, bagRows, equip } from './butin.js';
+import { bagRows, equip } from './butin.js';
+import { icon } from '../icones.js';
 import { pressOnce } from '../combat/interface.js';
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const PIPS = { commun: 1, rare: 2, epique: 3 };
 const RARITY_NAME = { commun: 'commun', rare: 'rare', epique: 'épique' };
 const NONE = { casque: 'Aucun casque', plastron: 'Torse nu : +1 souffle', epee: '', bouclier: 'Aucun bouclier' };
-const SHEET = [...PIECES, 'sac', 'or'];     // ordre des cases de assets/icones/pieces.png
-
-/** Icône de la planche (pièce, 'sac' ou 'or'). */
-export const icon = name => `<i class="ic" style="--n:${SHEET.indexOf(name)}" aria-hidden="true"></i>`;
 
 function cell(p) {
   const pips = `<i class="s-rarete" role="img" aria-label="${RARITY_NAME[p.rarity]}">${'◆'.repeat(PIPS[p.rarity])}</i>`;

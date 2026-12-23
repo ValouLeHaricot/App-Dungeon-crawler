@@ -138,15 +138,14 @@ test('toucher une pièce du panneau la porte, la retoucher l’enlève ; le pann
   assert.deepEqual(game.worn, ['epee_1']);
 });
 
-test('combat pas ouvert : son message reste, même si une planche tarde ensuite', () => {
+test('combat pas ouvert : son message reste, même si une planche tarde ; il s’efface, et l’autre message le suit', () => {
   const { adventure } = setup(), shown = [];
   adventure.page.notice = t => shown.push(t);
   adventure.battleNotice = 'Le combat n’a pas pu s’ouvrir';
   adventure.tellSheets('Un monstre tarde à charger…');
-  assert.deepEqual([shown, adventure.sheetNotice], [[], null]);
-  adventure.battleNotice = null;
-  adventure.tellSheets('Un monstre tarde à charger…');
-  assert.equal(shown.length, 1);
+  assert.deepEqual(shown, []);
+  adventure.dropBattleNotice();
+  assert.deepEqual([shown, adventure.battleNotice], [['Un monstre tarde à charger…'], null]);
 });
 
 test('haut d’écran : vie bornée par la tenue, vie basse, expérience, or, étage', () => {
