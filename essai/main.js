@@ -1,18 +1,21 @@
-// Page d'essai : une salle isométrique plus grande que l'écran, le héros en calques, lumière de torches.
+// Page d'essai : un étage généré (niveau/etage.js), le héros en calques, lumière de torches, brouillard.
 // Tout est rendu dans une image en pixels de jeu (pixels fins, ruling R26) qui remplit tout l'écran à un
 // facteur entier (R37 : ≈ 393 × 852 au facteur 3 sur iPhone 15). Sol et objets en case de 160 × 80, murs
-// hauts de 2,2 × le héros (R35) ; un décor qui passe devant le héros devient translucide. La caméra suit
+// hauts de 2,2 × le héros (R35) ; un décor qui passe devant un acteur devient translucide. La caméra suit
 // le héros (R28) ; il marche au joystick virtuel, au pouce (R29).
 import * as THREE from 'three';
 import {
-  TILE, GAME, gridToScreen, gameViewport, drawOrder, topLeftFor, litFlames,
-  flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
+  TILE, GAME, gridToScreen, gameViewport, topLeftFor, flameOverride,
+  stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
 import { HeroLayers } from './hero.js';
 import {
-  DK, MAX_LIGHTS, loadJSON, loadTexture, Sprite, placeDecor, makeLightUniforms, makePost, torchFlicker, lightFlames,
+  DK, loadJSON, loadTexture, Sprite, makeLightUniforms, makePost, torchFlicker,
 } from './rendu.js';
+import { generateFloor } from './niveau/etage.js';
+import { buildFloor, collision, FLOOR_DECOR_NAMES, MAX_TORCHES } from './niveau/rendu-etage.js';
 import { makeBattleScreen } from './combat/scene.js';
+import { ARENA_DECOR_NAMES } from './combat/arene.js';
 import { Transition } from './combat/transition.js';
 import { LevelScreens } from './combat/niveau-ui.js';
 import {
@@ -29,9 +32,6 @@ const K = 2;                                        // pixels de jeu par pixel �
 const UI_TOP = 2 / 3;                               // bandeau de commandes : tiers bas de la zone sûre
 const CONF = { decor: 'decor/', hero: 'hero/' };
 
-// Centre de la case (0, 0) en coordonnées du monde (pixels de jeu) ; la caméra fait le reste.
-const ORIGIN = { x: 0, y: 0 };
-const ROOM = 6;
 // Héros : où la caméra le garde à l'écran (fraction de la fenêtre de jeu, au-dessus des commandes).
 const HERO_ON_SCREEN = { x: 0.5, y: 0.42 };
 // Joystick (pixels CSS) : zone morte, rayon de vitesse max ; vitesse max en cases par seconde ; zone
@@ -40,25 +40,19 @@ const STICK = { dead: 10, max: 60, zone: 0.6 };
 // Mêmes vitesse et rayon à l'écran qu'avec la case de 144 (1,3 et 0,22 case), quelle que soit la case.
 const SPEED = 1.3 * 144 / TILE.w;                   // ≈ 1,17 case/s (case 160)
 const HERO_RADIUS = 0.22 * 144 / TILE.w;            // ≈ 0,2 case
-// Décor qui passe devant le héros (R35) : opacité, et boîte du héros autour de ses pieds (pixels de
-// jeu : demi-largeur, hauteur) pour savoir s'il est caché.
-const SEE_THROUGH = 0.45;
-const HERO_BOX = { half: 26, h: 112 };
-// Monstre de la salle (tâche 7) : patrouille entre deux cases du côté droit, derrière le pilier (4, 3)
-// vu du départ du chevalier ; le suivant de la descente reste calme un moment après son apparition.
-const PATROL = [{ gx: 5, gy: 3.5 }, { gx: 5, gy: 5 }];
-const START = { gx: 2, gy: 2 };
+// Silhouette d'un acteur autour de ses pieds (pixels de jeu : demi-largeur, hauteur) : le décor qui la
+// recouvre devient translucide (R35).
+const ACTOR_BOX = { half: 26, h: 112 };
+// Monstre de l'étage (tâche 7) : sur une des rondes de l'étage ; le suivant de la descente reste calme
+// un moment après son apparition.
 const SPAWN_CALM = 2.5;           // s
+const MONSTER_FADE = 0.25;        // s : un monstre sort du brouillard ou y rentre
 const RETRY_MS = 4000;            // planche du monstre suivant pas chargée : nouvel essai (ms)
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels émissifs autour de chaque point (comme en combat)
 
-// Pièces de décor utilisées par la salle. Leur placement (`place`), leur ancre et leurs flammes
-// cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
-const DECOR_NAMES = [
-  'sol_dalles_a', 'sol_dalles_b', 'mur_arriere_coin', 'arche_grille', 'mur_avant_ruine',
-  'mur_arriere_droit_c', 'mur_arriere_droit', 'mur_arriere_droit_b',
-  'pilier', 'coffre', 'tonneau', 'squelette_sol',
-];
+// Pièces de décor de l'étage et de l'arène de combat. Leur placement (`place`), leur ancre et leurs
+// flammes cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
+const DECOR_NAMES = [...new Set([...FLOOR_DECOR_NAMES, ...ARENA_DECOR_NAMES])];
 
 // --- chargement ------------------------------------------------------------------------------
 async function loadAssets() {
@@ -80,61 +74,6 @@ async function loadHeroLayer(name) {
     console.warn(`${name} : ${width} × ${height} px dépasse ${MAX_TEXTURE_SIDE} px (taille de texture garantie, R32)`);
   }
   return { meta, texture };
-}
-
-// --- scène -----------------------------------------------------------------------------------
-function tileCenter(gx, gy) {
-  const s = gridToScreen(gx, gy);
-  return { x: ORIGIN.x + s.x, y: ORIGIN.y + s.y };
-}
-
-// Salle 6 × 6 : murs arrière droit (cases (g, 0)) et gauche (miroir, cases (0, g)) sur toute la
-// longueur, case du coin comprise (sinon un vide entre le coin et le premier mur, R30), le coin par-dessus
-// leur raccord ; l'arche dans le mur droit, une torche par mur (variantes à torche cuite, ruling R20 ; le
-// mur sans torche ailleurs), murs bas en ruine sur une partie des arêtes avant.
-const BACK_RIGHT = ['mur_arriere_droit_c', 'mur_arriere_droit_c', 'arche_grille', 'mur_arriere_droit', 'mur_arriere_droit_c', 'mur_arriere_droit_c'];
-const BACK_LEFT = ['mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_c', 'mur_arriere_droit_b', 'mur_arriere_droit_c', 'mur_arriere_droit_c'];
-const FRONT_LEFT = [0, 1, 4];     // cases (g, ROOM − 1)
-const FRONT_RIGHT = [0, 2, 3, 5]; // cases (ROOM − 1, g), miroir
-const PROPS = [['tonneau', 0, 2], ['coffre', 2, 0], ['pilier', 5, 0], ['pilier', 4, 3]];
-
-function buildRoom(decor, scene, lightUniforms) {
-  const groups = { floor: [], back: [], inside: [], front: [] };
-  const blocked = new Map();
-  const flames = [];
-  const add = (group, name, gx, gy, layer = 0, flip = false) => {
-    const { sprite, flames: lit } = placeDecor(decor[name], name, tileCenter(gx, gy), lightUniforms, flip);
-    scene.add(sprite.mesh);
-    groups[group].push({ gx, gy, layer, sprite, name, flip });
-    flames.push(...lit);   // flamme cuite → lumière de la salle (centre du pixel de flamme, en pixels de jeu)
-    return sprite;
-  };
-
-  for (let gx = 0; gx < ROOM; gx++) {
-    for (let gy = 0; gy < ROOM; gy++) {
-      add('floor', (gx * 7 + gy * 13) % 3 === 0 ? 'sol_dalles_b' : 'sol_dalles_a', gx, gy);
-    }
-  }
-  add('floor', 'squelette_sol', 1, 4, 1);
-
-  for (let g = 0; g < ROOM; g++) {
-    add('back', BACK_RIGHT[g], g, 0);
-    add('back', BACK_LEFT[g], 0, g, 0, true);          // mur arrière gauche = miroir
-  }
-  add('back', 'mur_arriere_coin', 0, 0, 1);            // par-dessus le raccord des deux murs
-  for (const [name, gx, gy] of PROPS) {
-    add('inside', name, gx, gy);
-    blocked.set(`${gx},${gy}`, decor[name].meta.footprint ?? true);   // empreinte au sol (R36)
-  }
-  for (const g of FRONT_LEFT) add('front', 'mur_avant_ruine', g, ROOM - 1);
-  for (const g of FRONT_RIGHT) add('front', 'mur_avant_ruine', ROOM - 1, g, 0, true);
-  return { groups, blocked, flames };
-}
-
-// Case infranchissable : hors de la salle (case entière : les murs sont sur ses arêtes), ou objet
-// (tonneau, coffre, pilier) : son empreinte au sol (demi-côté en cases, R36), voir moveWithCollision.
-function blockedTile(blocked) {
-  return (gx, gy) => (gx < 0 || gy < 0 || gx >= ROOM || gy >= ROOM) || (blocked.get(`${gx},${gy}`) ?? false);
 }
 
 // --- interface -------------------------------------------------------------------------------
@@ -209,35 +148,40 @@ async function main() {
   const gameTarget = new THREE.WebGLRenderTarget(GAME.w, GAME.h, {
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: false,
   });
-  const room = buildRoom(decor, scene, lightUniforms);
-  // Flammes qui éclairent : bornées au nombre de lumières du shader (une est au héros) ; `#flammes=N`
-  // (test) les remplace par N copies des vraies, réparties dans la salle.
+  // Étage : `#graine=N` le fixe (et les tirages des combats), `#etage=N` (0, 1 ou 2) son niveau.
+  const hashNumber = name => { const m = new RegExp(`(?:^#|&)${name}=(\\d+)`).exec(location.hash); return m ? +m[1] : null; };
+  const seed = hashNumber('graine') ?? Date.now() % 1e9;
+  const floor = generateFloor(seed, hashNumber('etage') ?? 0);
+  const level = buildFloor(decor, scene, lightUniforms, floor);
+  // `#flammes=N` (test) : N torches dans la salle de départ au lieu de celles de l'étage.
   const forced = flameOverride(location.hash);
   if (forced !== null) {
-    const src = room.flames.length ? room.flames : [tileCenter(0, 0)];
-    room.flames = Array.from({ length: forced }, (_, i) => {
-      const c = tileCenter(i % ROOM, Math.floor(i / ROOM) % ROOM);
-      return { x: c.x, y: c.y - 20 * DK, ...(i < src.length ? src[i] : {}) };
+    const r = floor.rooms.find(o => o.kind === 'start');
+    level.torches.flames = Array.from({ length: forced }, (_, i) => {
+      const gx = r.x + i % r.w, gy = r.y + Math.floor(i / r.w) % r.h, c = gridToScreen(gx, gy);
+      return { x: c.x, y: c.y - 20 * DK, gx, gy };
     });
   }
-  const lit = litFlames(room.flames, MAX_LIGHTS);
-  if (lit.dropped) console.warn(`${lit.dropped} flamme(s) sans lumière (au plus ${MAX_LIGHTS - 1})`);
-  const flames = lit.kept;
 
   const hero = new HeroLayers(renderer, corps, { names: calques, load: loadHeroLayer });
   const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
   scene.add(heroSprite.mesh);
-  const player = { ...START, dir: 0, action: 'idle' };
-  let monster = null;     // monstre de la salle (tâche 7) : { sheet, ai }
+  const player = { ...floor.start, dir: 0, action: 'idle' };
+  let monster = null;     // monstre de l'étage (tâche 7) : { sheet, ai, shown } (shown : 0 caché, 1 visible)
   let paused = false;     // rencontre en cours : salle figée, commandes cachées
-  const free = blockedTile(room.blocked);
-  const heroScreen = () => tileCenter(player.gx, player.gy);
+  const blocked = collision(floor, decor);
+  const heroScreen = () => gridToScreen(player.gx, player.gy);
   const camTarget = () => {
     const h = heroScreen();
     return { x: h.x - GAME.w * HERO_ON_SCREEN.x, y: h.y - GAME.h * HERO_ON_SCREEN.y };
   };
   let cam = { ...camTarget(), px: 0, py: 0 };
-  cam = followCamera(cam, camTarget(), 1);
+  // Le chevalier vient d'apparaître : la caméra est déjà sur lui et le brouillard déjà levé autour.
+  let arriving = true;
+  const arrive = () => {
+    Object.assign(player, floor.start, { dir: 0, action: 'idle' });
+    arriving = true;
+  };
 
   const { mesh: post, scene: postScene } = makePost(gameTarget, GAME);
 
@@ -326,6 +270,9 @@ async function main() {
     return view;
   };
   relayout();
+  // Matériaux et planches du décor prêts avant la première image (pas d'à-coup en entrant dans une salle).
+  renderer.compile(scene, camera);
+  for (const d of Object.values(decor)) renderer.initTexture(d.texture);
   await applyWorn();
   addEventListener('resize', relayout);
 
@@ -371,7 +318,7 @@ async function main() {
 
   // Braises qui montent des torches.
   const sparks = [];
-  let clock = performance.now(), time = 0, flickerStep = -1, flicker = [];
+  let clock = performance.now(), time = 0, flicker = [];
 
   function step(dt) {
     time += dt;
@@ -385,18 +332,18 @@ async function main() {
       if (input.amount > 0) {
         player.dir = stickDirection(input.x, input.y);
         const g = gridDirection(player.dir), d = SPEED * input.amount * dt;
-        Object.assign(player, moveWithCollision(player, { gx: g.gx * d, gy: g.gy * d }, free, HERO_RADIUS));
+        Object.assign(player, moveWithCollision(player, { gx: g.gx * d, gy: g.gy * d }, blocked, HERO_RADIUS));
         player.action = 'walk';
       } else {
         player.action = 'idle';
       }
     }
-    cam = followCamera(cam, camTarget(), dt);
+    cam = followCamera(cam, camTarget(), arriving ? 1e3 : dt);
     hero.play(player.action, player.dir);
     hero.update(dt);
     if (monster) {
       if (!paused) {
-        monster.ai = stepMonster(monster.ai, player, dt, free);
+        monster.ai = stepMonster(monster.ai, player, dt, blocked);
         if (monster.ai.contact) encounter();
       }
       monster.sheet.layers.play(monster.ai.anim, monster.ai.dir);
@@ -404,21 +351,11 @@ async function main() {
     }
 
     // Scintillement des torches, à 12 pas par seconde comme les animations.
-    const s = Math.floor(time * 12);
-    if (s !== flickerStep) {
-      flickerStep = s;
-      flicker = torchFlicker(s, flames.length);
-    }
-    const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
-    lightFlames(flames, flicker, lightUniforms, post.material.uniforms.glows.value, (x, y) => ({ x: x - cam.px, y: y - cam.py }));
-    const feet = tileCenter(player.gx, player.gy);
-    const k = flames.length;
-    lights[k].set(feet.x, feet.y - 16 * K, 60 * K, 1.5 * (0.9 + 0.1 * (flicker[0] ?? 1)));   // lumière qui suit le héros
-    colors[k].setRGB(1.0, 0.68, 0.38);
-
+    flicker = torchFlicker(Math.floor(time * 12), MAX_TORCHES);
     // Braises.
-    if (room.flames.length && Math.random() < dt * 7) {
-      const f = room.flames[Math.floor(Math.random() * room.flames.length)];
+    const burning = level.torches.active.filter(t => t.level === 1);
+    if (burning.length && Math.random() < dt * 7) {
+      const f = burning[Math.floor(Math.random() * burning.length)].flame;
       sparks.push({ x: f.x + (Math.random() * 4 - 2) * DK, y: f.y - 2 * DK, vx: (Math.random() * 6 - 3) * DK, vy: -(10 + Math.random() * 10) * DK, life: 0.6 + Math.random() * 0.7, age: 0 });
     }
     for (const p of sparks) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; }
@@ -430,36 +367,28 @@ async function main() {
     });
   }
 
-  function render() {
+  function render(dt) {
     hero.draw();
     // Héros : pixel d'ancre (le sol sous ses pieds) sur sa position, arrondie au pixel de jeu.
-    const at = topLeftFor(tileCenter(player.gx, player.gy), hero.anchor, hero.cell.w);
+    const at = topLeftFor(gridToScreen(player.gx, player.gy), hero.anchor, hero.cell.w);
     heroSprite.moveTo(at.x, at.y);
     // Caméra au pixel de jeu entier.
     camera.position.set(cam.px, -cam.py, 0);
-    // Ordre du peintre : sol, murs du fond, intérieur (héros compris), mur avant.
-    let order = 0;
-    const heroItem = { gx: player.gx, gy: player.gy, layer: 0, sprite: heroSprite };
-    const actors = [heroItem];
-    if (monster) actors.push(drawMonster());
-    for (const group of ['floor', 'back', 'inside', 'front']) {
-      const list = group === 'inside' ? [...room.groups.inside, ...actors] : room.groups[group];
-      for (const it of drawOrder(list)) it.sprite.mesh.renderOrder = order++;
-    }
-    // Décor dessiné après le héros (donc devant lui) dont l'image recouvre sa silhouette : translucide.
-    const feet = tileCenter(player.gx, player.gy);
-    const box = { x0: feet.x - HERO_BOX.half, x1: feet.x + HERO_BOX.half, y0: feet.y - HERO_BOX.h, y1: feet.y };
-    for (const group of ['back', 'inside', 'front']) {
-      for (const it of room.groups[group]) {
-        const s = it.sprite;
-        const covers = s.mesh.renderOrder > heroSprite.mesh.renderOrder
-          && s.x < box.x1 && s.x + s.w > box.x0 && s.y < box.y1 && s.y + s.h > box.y0;
-        s.opacity = covers ? SEE_THROUGH : 1;
-      }
-    }
+    const actors = [{ gx: player.gx, gy: player.gy, sprite: heroSprite, ...ACTOR_BOX }];
+    if (monster) actors.push(drawMonster(dt));
+    level.update(player, {
+      dt: arriving ? Infinity : dt, screen: { x: cam.px, y: cam.py, w: GAME.w, h: GAME.h }, actors, flicker,
+      glows: post.material.uniforms.glows.value, toScreen: (x, y) => ({ x: x - cam.px, y: y - cam.py }),
+    });
+    arriving = false;
+    // Lumière qui suit le héros, après celles des torches.
+    const feet = gridToScreen(player.gx, player.gy);
+    lightUniforms.lights.value[MAX_TORCHES].set(feet.x, feet.y - 16 * K, 60 * K, 1.5 * (0.9 + 0.1 * flicker[0]));
+    lightUniforms.lightColors.value[MAX_TORCHES].setRGB(1.0, 0.68, 0.38);
     renderer.setRenderTarget(gameTarget);
     renderer.clear();
     renderer.render(scene, camera);
+    cost.draws = renderer.info.render.calls;
     renderer.setRenderTarget(null);
     present(postScene);
   }
@@ -503,8 +432,7 @@ async function main() {
   // `auto` : gestes parfaits ; `auto=mal` : gestes toujours faux (défaite).
   const autoHash = /(?:^#|&)auto(=mal)?(?:&|$)/.exec(location.hash);
   const autoFights = autoHash ? (autoHash[1] ? { wrong: true } : {}) : null;
-  const seedHash = /(?:^#|&)graine=(\d+)/.exec(location.hash);
-  const rng = makeRng(seedHash ? +seedHash[1] : Date.now() % 1e9);
+  const rng = makeRng(seed);
   const maxHpNow = () => heroStats(profileFor(worn), run.skills).maxHp;
   let run = newRun(heroStats(profileFor(worn), {}).maxHp);
   // Test : `#pv=N` commence la descente avec N PV (vie gardée d'un combat à l'autre vérifiable).
@@ -535,7 +463,8 @@ async function main() {
     const sheet = await monsterSlot.load(id);
     if (!sheet) return;
     scene.add(sheet.sprite.mesh);
-    monster = { sheet, ai: spawnFarFrom(PATROL, player, calm) };
+    const { patrol } = floor.monsters[enc.index % floor.monsters.length];
+    monster = { sheet, ai: spawnFarFrom(patrol, player, calm), shown: 0 };
   }
 
   // Planche du monstre suivant pas chargée (réseau coupé…) : la salle reprend sans lui, et on réessaie
@@ -562,16 +491,22 @@ async function main() {
     void placeMonster(monsterRetry.enc, monsterRetry.calm);
   }
 
-  function drawMonster() {
+  /** Pose le sprite du monstre ; caché hors de vue du chevalier, sauf s'il le poursuit déjà. */
+  function drawMonster(dt) {
     const { sheet, ai } = monster, { layers, sprite } = sheet;
     layers.draw();
     const a = layers.meta.anims[layers.state.name];
     const glow = a.glow?.[layers.state.dir]?.[layers.frame] ?? [];
     sprite.mesh.material.uniforms.spots.value.forEach((v, i) => (glow[i] ? v.set(glow[i][0] + 0.5, glow[i][1] + 0.5, GLOW_RADIUS) : v.set(0, 0, 0)));
-    const at = topLeftFor(tileCenter(ai.gx, ai.gy), layers.anchor, layers.cell.w);
+    const at = topLeftFor(gridToScreen(ai.gx, ai.gy), layers.anchor, layers.cell.w);
     sprite.moveTo(at.x, at.y);
     monster.glowAt = glow.map(([x, y]) => ({ x: sprite.x + x - cam.px, y: sprite.y + y - cam.py }));
-    return { gx: ai.gx, gy: ai.gy, layer: 0, sprite };
+    const inSight = ai.mode === 'chase' || level.fog.shade(Math.floor(ai.gx + 0.5), Math.floor(ai.gy + 0.5)) === 1;
+    const step = arriving ? 1 : dt / MONSTER_FADE;
+    monster.shown = Math.max(0, Math.min(1, monster.shown + (inSight ? step : -step)));
+    sprite.opacity = monster.shown;
+    sprite.mesh.visible = monster.shown > 0;
+    return { gx: ai.gx, gy: ai.gy, sprite, ...ACTOR_BOX };
   }
 
   /** Contact : la salle se fige, flash et volet, puis le combat. */
@@ -623,9 +558,9 @@ async function main() {
       await transition.play('cover');
     }
     reveal = false;
-    // Retour au départ après chaque combat (victoire ou mort) : le monstre suivant apparaît hors de vue,
-    // derrière le pilier, et on a le temps de changer d'équipement.
-    Object.assign(player, START, { dir: 0, action: 'idle' });
+    // Retour au départ après chaque combat (victoire ou mort) : le monstre suivant apparaît hors de vue
+    // (les rondes ne se voient jamais de là), et on a le temps de changer d'équipement.
+    arrive();
     try {
       await placeMonster(nextEncounter(run), SPAWN_CALM);
     } finally {
@@ -636,6 +571,7 @@ async function main() {
     }
   }
 
+  const cost = { frames: 0, total: 0, max: 0, draws: 0 };   // temps CPU des images de l'étage (ms), appels de dessin
   let frames = 0;   // images affichées (la vérification s'assure que la page s'anime)
   function frame(now) {
     // L'horodatage de requestAnimationFrame est le début de l'image : il peut précéder `clock` (pris
@@ -647,8 +583,11 @@ async function main() {
       // Volet fermé pendant la mise en place : le combat apparaît dès qu'il est ouvert.
       if (reveal && !transition.debug.running) { transition.clear(); reveal = false; }
     } else if (!inBattle) {
+      const t = performance.now();
       step(dt);
-      render();
+      render(dt);
+      const ms = performance.now() - t;
+      cost.frames++; cost.total += ms; cost.max = Math.max(cost.max, ms);
     }
     transition.update(dt);
     frames++;
@@ -675,30 +614,29 @@ async function main() {
   // Accès pour la vérification automatique (capture headless) : pose figée, test casque/corps.
   window.__essai = {
     get view() { return view; },
-    hero, player, game: GAME, origin: ORIGIN, heroRadius: HERO_RADIUS,
-    tileCenter, tile: TILE,
+    hero, player, game: GAME, heroRadius: HERO_RADIUS, floor, blocked, fog: level.fog, cost,
+    tileCenter: gridToScreen, tile: TILE,
     get camera() { return { x: cam.px, y: cam.py }; },
     /** Position du héros à l'écran (pixels de jeu de la fenêtre). */
     heroOnScreen() { const h = heroScreen(); return { x: h.x - cam.px, y: h.y - cam.py }; },
     get stickVisible() { return stickEl.style.display === 'block'; },
-    /** Pièces de décor posées (nom, coin haut-gauche en pixels du monde, miroir), par groupe. */
+    /** Pièces de décor posées (nom, case, coin haut-gauche en pixels du monde, miroir), par groupe. */
     get placed() {
-      return Object.fromEntries(Object.entries(room.groups).map(([g, list]) =>
-        [g, list.map(it => ({ name: it.name, gx: it.gx, gy: it.gy, x: it.sprite.x, y: it.sprite.y, flip: it.flip }))]));
-    },
-    /** Décor dessiné devant le héros qui recouvre sa silhouette (groupe, case, opacité) ; les murs du
-     *  fond n'y figurent jamais (ils sont dessinés avant lui). */
-    get occluders() {
-      const out = [];
-      for (const group of ['back', 'inside', 'front']) {
-        for (const it of room.groups[group]) {
-          if (it.sprite.mesh.renderOrder > heroSprite.mesh.renderOrder && it.sprite.opacity < 1) {
-            out.push({ group, gx: it.gx, gy: it.gy, opacity: it.sprite.opacity });
-          }
-        }
+      const out = { floor: [], back: [], inside: [], front: [] };
+      for (const p of level.pieces) {
+        out[p.group].push({ name: p.name, kind: p.kind, gx: p.gx, gy: p.gy, x: p.sprite.x, y: p.sprite.y, flip: p.flip, drawn: p.sprite.mesh.visible });
       }
       return out;
     },
+    /** Décor dessiné devant le héros qui recouvre sa silhouette (groupe, case, opacité). */
+    get occluders() {
+      return level.pieces.filter(p => p.sprite.mesh.visible && p.fade < 1 && p.sprite.mesh.renderOrder > heroSprite.mesh.renderOrder)
+        .map(p => ({ group: p.group, kind: p.kind, gx: p.gx, gy: p.gy, opacity: p.fade }));
+    },
+    /** Torches allumées (au plus 4) : case et force (0 à 1). */
+    get torches() { return level.torches.active.map(t => ({ gx: t.flame.gx, gy: t.flame.gy, level: t.level })); },
+    /** Place le chevalier en (gx, gy), caméra et brouillard déjà en place. */
+    teleport(gx, gy) { Object.assign(player, { gx, gy }); arriving = true; },
 
     /** Porte `names` ; résout une fois la tenue affichée. */
     setWorn(names) { worn = names; return applyWorn(); },
@@ -732,9 +670,9 @@ async function main() {
     /** Flammes des torches (pixels de jeu) et couleur d'un pixel de l'image de jeu (y vers le bas). */
     /** Nombre d'images affichées depuis le chargement. */
     get frames() { return frames; },
-    flameCount: room.flames.length,
-    /** Flammes en pixels de la fenêtre de jeu (caméra courante). */
-    get flames() { return room.flames.map(f => ({ x: Math.floor(f.x - cam.px), y: Math.floor(f.y - cam.py) })); },
+    get flameCount() { return level.torches.flames.length; },
+    /** Flammes des torches en vue, en pixels de la fenêtre de jeu (caméra courante). */
+    get flames() { return level.torches.flames.filter(f => level.fog.shade(f.gx, f.gy) === 1).map(f => ({ x: Math.floor(f.x - cam.px), y: Math.floor(f.y - cam.py) })); },
     /** Couleur d'un pixel de la fenêtre de jeu (y vers le bas). */
     gamePixel(x, y) {
       const px = new Uint8Array(4);
@@ -763,9 +701,9 @@ async function main() {
     get paused() { return paused; },
     get monster() {
       if (!monster) return null;
-      const { ai, sheet } = monster, c = tileCenter(ai.gx, ai.gy);
+      const { ai, sheet } = monster, c = gridToScreen(ai.gx, ai.gy);
       return {
-        id: sheet.id, gx: ai.gx, gy: ai.gy, mode: ai.mode, anim: ai.anim, dir: ai.dir, calm: ai.calm,
+        id: sheet.id, gx: ai.gx, gy: ai.gy, mode: ai.mode, shown: monster.shown, anim: ai.anim, dir: ai.dir, calm: ai.calm,
         screen: { x: c.x - cam.px, y: c.y - cam.py }, glow: monster.glowAt ?? [],   // yeux (pixels de la fenêtre de jeu)
       };
     },
@@ -784,8 +722,7 @@ async function main() {
 
   if (direct && !/^\d+$/.test(direct[1])) {
     const foes = decodeURIComponent(direct[1]).split(',').filter(Boolean);
-    const seed = /(?:^#|&)graine=(\d+)/.exec(location.hash);
-    openBattle({ foes, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: seed ? +seed[1] : 7 })
+    openBattle({ foes, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: hashNumber('graine') ?? 7 })
       .then(r => { window.__essai.battleResult = r; }, err => { console.error(err); showError(`combat : ${err.message}`); });
   }
 }
