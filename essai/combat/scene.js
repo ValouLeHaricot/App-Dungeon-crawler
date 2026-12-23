@@ -231,12 +231,16 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
         flames.push(...lit);
       }
 
-      // Planches : tenue de combat du chevalier, une planche par espèce de créature (partagée).
-      const heroIndex = await loadJSON('hero-combat/index.json');
-      const heroCorps = await load('hero-combat/', 'corps');
-      heroLayers = new HeroLayers(renderer, heroCorps, { names: heroIndex.calques, load: n => load('hero-combat/', n) });
+      // Planches : tenue de combat du chevalier, une planche par espèce de créature (partagée). Toutes demandées
+      // ensemble ; une pièce perdue fait échouer setWorn, plus bas.
+      const pieces = new Map(worn.map(name => [name, load('hero-combat/', name)]));
+      for (const piece of pieces.values()) piece.catch(() => {});
+      const [heroIndex, heroCorps] = await Promise.all([
+        loadJSON('hero-combat/index.json'), load('hero-combat/', 'corps'),
+        ...[...new Set(list.map(f => f.id))].map(async id => species.set(id, await load(`monstres/${id}/`, 'corps'))),
+      ]);
+      heroLayers = new HeroLayers(renderer, heroCorps, { names: heroIndex.calques, load: name => pieces.get(name) });
       await heroLayers.setWorn(worn);
-      await Promise.all([...new Set(list.map(f => f.id))].map(async id => species.set(id, await load(`monstres/${id}/`, 'corps'))));
       actors.hero = new Actor('hero', 'hero', heroLayers, lightUniforms, homeOf('hero', list.length));
       const foeActors = list.map((f, i) => {
         const layers = new HeroLayers(renderer, species.get(f.id), { names: ['corps'], load: () => Promise.reject(new Error('une seule planche')) });
@@ -529,6 +533,7 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       };
       camera.snap();
       combat.start();
+      if (document.hidden) background(true);        // page cachée pendant les chargements
       opening = false;
       return done;
     } catch (err) {
@@ -542,6 +547,8 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
   return {
     openBattle,
     get active() { return !!battle; },
+    /** Jeu arrêté pour de bon. */
+    halt() { battle?.combat.pause(); },
     frame(dt) { if (!battle) return; const b = battle; b.step(dt); if (battle === b) b.render(); },
     /** État pour la vérification automatique. */
     get debug() {

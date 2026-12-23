@@ -1,4 +1,4 @@
-// Page d'essai : un étage généré (niveau/etage.js), le héros en calques, lumière de torches, brouillard.
+// Page du jeu : un étage généré (niveau/etage.js), le héros en calques, lumière de torches, brouillard.
 // Tout est rendu dans une image en pixels de jeu (pixels fins, ruling R26) qui remplit tout l'écran à un
 // facteur entier (R37 : ≈ 393 × 852 au facteur 3 sur iPhone 15). Sol et objets en case de 160 × 80, murs
 // hauts de 2,2 × le héros (R35) ; un décor qui passe devant un acteur devient translucide. La caméra suit
@@ -13,7 +13,7 @@ import { HeroLayers } from './hero.js';
 import {
   DK, loadTexture, Sprite, makeLightUniforms, makePost, torchFlicker,
 } from './rendu.js';
-import { loadJSON, prefetch } from './chargement.js';
+import { loadJSON, prefetch, again, launchProgress } from './chargement.js';
 import { FLOOR_DECOR_NAMES, MAX_TORCHES } from './niveau/rendu-etage.js';
 import { Adventure } from './niveau/aventure.js';
 import { loadCreatureSheets } from './niveau/creatures.js';
@@ -51,6 +51,8 @@ const SEEN_MARGIN = 12;           // px : un monstre n'engage que s'il est à l'
 const HINT_MS = 2400;             // indice affiché (« Le gardien tient encore l'escalier »)
 const FOUND_MS = 1500;            // « Trouvé : … »
 const RETRY_MS = 4000;            // arme pas chargée : nouvel essai
+const WAIT_MS = 1000;             // écran noir depuis plus longtemps : « Chargement… »
+const MAX_FAULTS = 10;            // images de suite en erreur : le jeu ne reprendra pas
 const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus d'aide au premier pas
 
 // Pièces de décor de l'étage et de l'arène de combat. Leur placement (`place`), leur ancre et leurs
@@ -58,21 +60,29 @@ const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus 
 const DECOR_NAMES = [...new Set([...FLOOR_DECOR_NAMES, ...ARENA_DECOR_NAMES])];
 
 // --- chargement ------------------------------------------------------------------------------
-async function loadAssets() {
-  const [decorIndex, heroIndex] = await Promise.all([loadJSON(`${CONF.decor}index.json`), loadJSON(`${CONF.hero}index.json`)]);
+/**
+ * Ce qu'il faut pour la première image. Tout est demandé d'un coup, le corps du héros (le plus gros) d'abord, chaque
+ * fichier retenté s'il échoue ; l'arme portée au départ (`worn`) suit d'avance. Les planches de monstres viennent
+ * après : sans la sienne, un monstre dort.
+ */
+async function loadAssets(worn) {
   const decor = {};
-  await Promise.all(DECOR_NAMES.map(async name => {
+  const [corps, decorIndex, heroIndex, sheets] = await Promise.all([
+    loadHeroLayer('corps', again),        // seul le corps : les pièces, quand elles sont portées (R32)
+    again(() => loadJSON(`${CONF.decor}index.json`)), again(() => loadJSON(`${CONF.hero}index.json`)), loadCreatureSheets(),
+    ...DECOR_NAMES.map(async name => { decor[name] = { texture: await again(() => loadTexture(`${CONF.decor}${name}.png`)) }; }),
+    ...worn.flatMap(piece => ['json', 'png'].map(ext => prefetch(`${CONF.hero}${piece}.${ext}`, { once: true }))),
+  ]);
+  for (const name of DECOR_NAMES) {
     if (!decorIndex[name]) throw new Error(`pièce de décor « ${name} » absente de ${CONF.decor}index.json`);
-    decor[name] = { meta: decorIndex[name], texture: await loadTexture(`${CONF.decor}${name}.png`) };
-  }));
-  const sheets = await loadCreatureSheets();
-  // Héros : seul le corps est chargé ici ; les pièces le sont quand elles sont portées (R32).
-  const corps = await loadHeroLayer('corps');
+    decor[name].meta = decorIndex[name];
+  }
   return { decor, corps, calques: heroIndex.calques, sheets };
 }
 
-async function loadHeroLayer(name) {
-  const [meta, texture] = await Promise.all([loadJSON(`${CONF.hero}${name}.json`), loadTexture(`${CONF.hero}${name}.png`, false)]);
+async function loadHeroLayer(name, attempt = load => load()) {
+  const [meta, texture] = await Promise.all([
+    attempt(() => loadJSON(`${CONF.hero}${name}.json`)), attempt(() => loadTexture(`${CONF.hero}${name}.png`, false))]);
   const { width, height } = texture.image;
   if (Math.max(width, height) > MAX_TEXTURE_SIDE) {
     console.warn(`${name} : ${width} × ${height} px dépasse ${MAX_TEXTURE_SIDE} px (taille de texture garantie, R32)`);
@@ -98,12 +108,8 @@ function layout(canvas, renderer) {
   return { scale, dpr, ox, oy, pw, ph, bw, bh };
 }
 
-function showError(message) {
-  showNotice(`Impossible de lancer l'essai : ${message}`);
-}
-
-// Message sans le préfixe d'échec (problème passager : on réessaie) ; `hideNotice(text)` ne l'efface que
-// s'il est encore affiché (pas une erreur arrivée depuis).
+// Message d'un problème passager (on réessaie) ; `hideNotice(text)` ne l'efface que s'il est encore affiché (pas une
+// erreur arrivée depuis).
 function showNotice(text) {
   const el = document.getElementById('erreur');
   el.textContent = text;
@@ -144,23 +150,30 @@ const thumb = {
 };
 
 // --- programme -------------------------------------------------------------------------------
+const page = window.donjon;                         // lancement et « toucher pour recharger » (index.html)
+
 async function main() {
+  page.started();
+  const launched = launchProgress(page.progress);
   const canvas = document.getElementById('jeu');
   const ui = document.getElementById('ui');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'low-power' });
   if (!renderer.capabilities.isWebGL2) throw new Error('WebGL 2 indisponible sur cet appareil');
   // Contexte WebGL perdu (iPhone : mémoire reprise par le système, appli longtemps en arrière-plan) : les
   // planches ont quitté le GPU, on ne les renvoie pas une à une ; un toucher recharge la page.
-  const reload = document.getElementById('recharger');
-  reload.addEventListener('click', () => location.reload());
-  canvas.addEventListener('webglcontextlost', () => { reload.hidden = false; });
+  let battle, halted = false;     // halted : jeu arrêté pour de bon : il ne reste qu'à recharger
+  function halt(text) {
+    halted = true;
+    battle?.halt();
+    sfx.halt();
+    page.reload(text);
+  }
+  canvas.addEventListener('webglcontextlost', () => halt('Affichage perdu — Toucher pour recharger'));
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // couleurs de la palette telles quelles
   renderer.setClearColor(0x000000, 1);
   // Test (`#fond=test`) : fond magenta au lieu du noir, pour vérifier qu'aucune bande hors de la fenêtre
   // de jeu ne reste à l'écran (R37).
   if (/(?:^#|&)fond=test/.test(location.hash)) renderer.setClearColor(0xff00ff, 1);
-
-  const { decor, corps, calques, sheets } = await loadAssets();
 
   const lightUniforms = makeLightUniforms();
   const scene = new THREE.Scene();
@@ -173,6 +186,7 @@ async function main() {
   const hashNumber = name => { const m = new RegExp(`(?:^#|&)${name}=(\\d+)`).exec(location.hash); return m ? +m[1] : null; };
   const seed = (hashNumber('graine') ?? Math.random() * 2 ** 32) >>> 0;
   const game = newGame(seed);
+  const { decor, corps, calques, sheets } = await loadAssets(game.worn);
 
   const hero = new HeroLayers(renderer, corps, { names: calques, load: loadHeroLayer });
   const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
@@ -321,6 +335,10 @@ async function main() {
   unlockOn(safe);
   safe.addEventListener('pointercancel', release);
   safe.addEventListener('lostpointercapture', release);
+  // Page cachée doigt posé (appel, verrouillage) : son lever n'arrivera jamais.
+  const letGo = () => release({ pointerId: stick.id });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) letGo(); });
+  addEventListener('pagehide', letGo);
 
   // Braises qui montent des torches.
   const sparks = [];
@@ -398,7 +416,7 @@ async function main() {
   // coupé, et les planches d'exploration (héros, monstres) quittent le GPU (budget R32 : seules la tenue de
   // combat et les créatures y sont) ; celles du héros y reviennent à la sortie, celles des monstres proches ensuite.
   const battleLayer = document.getElementById('combat');
-  const battle = makeBattleScreen({ renderer, gameTarget, decor, layer: battleLayer, view: () => view, present });
+  battle = makeBattleScreen({ renderer, gameTarget, decor, layer: battleLayer, view: () => view, present });
   // De la mise en place à la fermeture, la salle n'est pas dessinée (elle renverrait au GPU les planches
   // qui viennent d'en sortir).
   let inBattle = false;
@@ -472,13 +490,37 @@ async function main() {
   }
   for (const d of Object.values(decor)) renderer.initTexture(d.texture);
   await applyWorn();
-  await adventure.loadSheets();
   clock = performance.now();
+
+  // Première image dessinée : l'écran de lancement s'en va, les commandes arrivent, et ce que demandera le premier
+  // combat part d'avance (compressé : rien sur le GPU), sans gêner les planches de monstres de l'étage.
+  const launchScreen = document.getElementById('lancement');
+  function firstImage() {
+    launched();
+    launchScreen.hidden = true;
+    ui.hidden = inBattle;
+    void prefetch('hero-combat/index.json', { priority: 'low' });
+    for (const layer of ['corps', ...game.worn]) for (const ext of ['json', 'png']) void prefetch(`hero-combat/${layer}.${ext}`, { priority: 'low' });
+  }
 
   const cost = { frames: 0, total: 0, max: 0, draws: 0 };   // temps CPU des images de l'étage (ms), appels de dessin
   let sheetCount = 0;   // planches de monstres comptées dans la ligne de débogage
-  let frames = 0;   // images affichées (la vérification s'assure que la page s'anime)
+  let frames = 0;       // images affichées (la vérification s'assure que la page s'anime)
+  let faults = 0;       // images de suite arrêtées par une erreur
+  let dark = 0;         // heure à laquelle le volet a tout couvert, 0 s'il ne couvre pas tout
+  const waiting = document.getElementById('attente');
   function frame(now) {
+    if (halted) return;
+    requestAnimationFrame(frame);     // d'abord : une erreur dans une image n'arrête pas les suivantes
+    try {
+      image(now);
+      faults = 0;
+    } catch (err) {
+      if (!faults++) console.error(err);
+      if (faults >= MAX_FAULTS) halt('Le jeu s’est arrêté — Toucher pour recharger');
+    }
+  }
+  function image(now) {
     // L'horodatage de requestAnimationFrame est le début de l'image : il peut précéder `clock` (pris
     // juste avant) ; un dt négatif ferait reculer l'animation avant sa première image.
     const dt = Math.min(0.1, Math.max(0, (now - clock) / 1000));
@@ -496,9 +538,12 @@ async function main() {
       cost.frames++; cost.total += ms; cost.max = Math.max(cost.max, ms);
     }
     transition.update(dt);
+    if (!launchScreen.hidden && (battle.active || !inBattle)) firstImage();
+    // Écran noir qui dure (planches en route) : le dire.
+    dark = transition.closed ? dark || now : 0;
+    waiting.hidden = !dark || now - dark < WAIT_MS;
     frames++;
     if (adventure.creatures.pool.loaded.length !== sheetCount) { sheetCount = adventure.creatures.pool.loaded.length; showDebug(); }
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
@@ -561,7 +606,6 @@ async function main() {
       await applyWorn();
       return { total, kept, ratio: total ? kept / total : 0 };
     },
-    /** Flammes des torches (pixels de jeu) et couleur d'un pixel de l'image de jeu (y vers le bas). */
     /** Nombre d'images affichées depuis le chargement. */
     get frames() { return frames; },
     get flameCount() { return adventure.level.torches.flames.length; },
@@ -618,7 +662,7 @@ async function main() {
     get gpuTextures() { return renderer.info.memory.textures; },
     /** Géométries vivantes sur le GPU (Three.js). */
     get gpuGeometries() { return renderer.info.memory.geometries; },
-    ready: true,
+    get ready() { return launchScreen.hidden; },
   };
 
   // `#combat=ghoul,skeleton` (test) : combat isolé, hors de la partie (ids ; `elite`/`boss` déduits des règles).
@@ -626,8 +670,8 @@ async function main() {
   if (direct) {
     const foes = decodeURIComponent(direct[1]).split(',').filter(Boolean);
     openBattle({ foes, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: hashNumber('graine') ?? 7 })
-      .then(r => { window.__essai.battleResult = r; }, err => { console.error(err); showError(`combat : ${err.message}`); });
+      .then(r => { window.__essai.battleResult = r; }, err => { console.error(err); showNotice(`Combat impossible : ${err.message}`); });
   }
 }
 
-main().catch(err => { console.error(err); showError(err.message); });
+main().catch(err => { console.error(err); page.failed(err.message); });

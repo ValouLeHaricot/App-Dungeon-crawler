@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadBlob, loadJSON, prefetch, unreadable } from './chargement.js';
+import { loadBlob, loadJSON, prefetch, unreadable, again, calm, launchProgress } from './chargement.js';
+
+console.warn = () => {};         // « nouvel essai » : attendu ici
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -82,4 +84,78 @@ test('prefetch : le chargement suivant reprend le même transfert ; un échec es
   assert.equal(net.calls.length, 1);
   await prefetch('q.png', network({ status: 503 }));
   assert.equal(await (await loadBlob('q.png', network({ chunks: ['q'] }))).text(), 'q');
+});
+
+test('coupure du réseau : message en français, avant comme pendant le transfert', async () => {
+  await assert.rejects(loadBlob('x.png', { fetch: () => Promise.reject(new TypeError('Failed to fetch')) }), { message: 'x.png : connexion coupée' });
+  const body = new ReadableStream({ pull(c) { c.error(new TypeError('network error')); } });
+  await assert.rejects(loadBlob('x.png', { fetch: async () => new Response(body) }), { message: 'x.png : connexion coupée' });
+});
+
+test('page cachée plus longtemps que le délai : le transfert attend, puis reprend', async () => {
+  globalThis.document = { hidden: true, addEventListener() {}, removeEventListener() {} };
+  try {
+    const late = { fetch: async () => { await wait(200); document.hidden = false; await wait(20); return new Response('ok'); } };
+    assert.equal(await (await loadBlob('x.png', { stallMs: 60, ...late })).text(), 'ok');
+    await assert.rejects(loadBlob('y.png', { stallMs: 40, ...network({ noAnswer: true }) }), /pas de réponse/);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test('again : deux nouveaux essais, puis la dernière erreur', async () => {
+  let n = 0;
+  assert.equal(await again(async () => { if (++n < 3) throw new Error(`échec ${n}`); return 'ok'; }, { pause: 1 }), 'ok');
+  assert.equal(n, 3);
+  n = 0;
+  await assert.rejects(again(async () => { throw new Error(`échec ${++n}`); }, { pause: 1 }), /échec 3/);
+});
+
+test('again : page cachée, le nouvel essai attend son retour', async () => {
+  let shown;
+  globalThis.document = { hidden: true, addEventListener: (type, fn) => { shown = fn; }, removeEventListener() {} };
+  try {
+    let n = 0;
+    const done = again(async () => { if (++n < 2) throw new Error('coupée'); return 'ok'; }, { pause: 1 });
+    await wait(30);
+    assert.equal(n, 1);
+    document.hidden = false;
+    shown();
+    assert.equal(await done, 'ok');
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test('prefetch pour un seul usage : le contenu n’est pas gardé après', async () => {
+  const net = network({ chunks: ['ok'] });
+  prefetch('une-fois.png', { ...net, once: true });
+  await loadBlob('une-fois.png', net);
+  await loadBlob('une-fois.png', net);
+  assert.equal(net.calls.length, 2);
+});
+
+test('calm : attend la fin des transferts en cours, jamais plus que son délai', async () => {
+  const t = performance.now();
+  await calm(1000);
+  assert.ok(performance.now() - t < 20, 'rien en cours : tout de suite');
+  const slow = loadBlob('x.png', network({ chunks: ['a', 'b'], every: 40 }));
+  await calm(30);
+  assert.ok(performance.now() - t < 90, 'délai');
+  await calm(5000);
+  assert.ok(performance.now() - t >= 80 && performance.now() - t < 1000, 'fin du transfert');
+  await slow;
+});
+
+test('avancement : part des octets reçus, ne recule jamais, 1 quand tout est là', async () => {
+  const seen = [];
+  const stop = launchProgress(p => seen.push(p));
+  const sized = (chunks, every) => { const net = network({ chunks, every }); return { fetch: async (...a) => { const r = await net.fetch(...a); return new Response(r.body, { headers: { 'content-length': chunks.join('').length } }); } }; };
+  await Promise.all([loadBlob('a.png', sized([...'abcdefgh'], 5)), loadBlob('b.png', sized([...'abcdefgh'], 9))]);
+  stop();
+  const n = seen.length;
+  assert.ok(n > 8 && seen.every((p, i) => p >= (seen[i - 1] ?? 0) && p <= 1), String(seen));
+  assert.equal(seen.at(-1), 1);
+  await loadBlob('c.png', network({}));
+  assert.equal(seen.length, n, 'après le lancement, plus de suivi');
 });

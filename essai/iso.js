@@ -1,4 +1,4 @@
-// Géométrie isométrique 2:1 de la page d'essai — fonctions pures, sans Three.js (testées par node:test).
+// Géométrie isométrique 2:1 du jeu — fonctions pures, sans Three.js (testées par node:test).
 //
 // Repère écran : pixels de jeu, x vers la droite, y vers le bas. La case (gx, gy) a son centre en
 // gridToScreen(gx, gy) ; +gx descend vers la droite, +gy descend vers la gauche.
@@ -13,12 +13,6 @@ export const TILE = { w: 160, h: 80 };
 
 export function gridToScreen(gx, gy) {
   return { x: (gx - gy) * TILE.w / 2, y: (gx + gy) * TILE.h / 2 };
-}
-
-// Inverse de gridToScreen, arrondi à la case dont le losange contient le point.
-export function screenToGrid(x, y) {
-  const u = x / (TILE.w / 2), v = y / (TILE.h / 2);
-  return { gx: Math.round((v + u) / 2) + 0, gy: Math.round((v - u) / 2) + 0 };   // + 0 : jamais −0
 }
 
 // Direction de la fabrique pour un déplacement (dx, dy) sur la grille (ruling R3) :
@@ -61,22 +55,9 @@ export function decorPlace(name, entry) {
   return name.startsWith('sol_') ? [0, TILE.h / 2] : [0, Math.round(TILE.h * 3 / 8)];
 }
 
-// Décalage `mount` [dx, dy] d'un objet accroché : son ancre par rapport au milieu de la face du mur
-// arrière, au sol. Absent : [0, 0].
-export function decorMount(entry) {
-  return Array.isArray(entry.mount) ? entry.mount : [0, 0];
-}
-
 // Point d'ancre d'une pièce posée sur la case de centre `center` (miroir : dx changé de signe).
 export function placePoint(center, [dx, dy], flip = false) {
   return { x: center.x + (flip ? -dx : dx), y: center.y + dy };
-}
-
-// Point d'ancre d'un objet accroché au milieu de la face du mur arrière droit de la case (miroir : mur
-// arrière gauche).
-export function mountPoint(center, [dx, dy], flip = false) {
-  const x = TILE.w / 4 + dx;
-  return { x: center.x + (flip ? -x : x), y: center.y - TILE.h / 4 + dy };
 }
 
 // Test : `#flammes=N` remplace les torches de l'étage par N flammes dans la salle de départ

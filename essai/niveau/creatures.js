@@ -4,7 +4,7 @@ import { HeroLayers } from '../hero.js';
 import { gridToScreen, topLeftFor } from '../iso.js';
 import { AtlasPool, CHASE_PACE } from '../monstre.js';
 import { textureBytes } from '../memoire.js';
-import { loadJSON } from '../chargement.js';
+import { loadJSON, again } from '../chargement.js';
 import { loadBitmap, sheetTexture, Sprite } from '../rendu.js';
 
 const FADE = 0.25;                // s : un monstre sort du brouillard ou y rentre
@@ -16,8 +16,8 @@ const folder = id => `monstres/${id}/exploration/`;
 
 /** JSON des planches d'exploration de toutes les espèces : { id: meta }. */
 export async function loadCreatureSheets() {
-  const ids = Object.keys(await loadJSON('monstres/index.json'));
-  return Object.fromEntries(await Promise.all(ids.map(async id => [id, await loadJSON(`${folder(id)}corps.json`)])));
+  const ids = Object.keys(await again(() => loadJSON('monstres/index.json')));
+  return Object.fromEntries(await Promise.all(ids.map(async id => [id, await again(() => loadJSON(`${folder(id)}corps.json`))])));
 }
 
 /** Octets GPU qu'une espèce occupe au plus en exploration : { id: octets }. */

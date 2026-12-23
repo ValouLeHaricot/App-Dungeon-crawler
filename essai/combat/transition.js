@@ -117,6 +117,8 @@ export class Transition {
   }
 
   get active() { return !this.canvas.hidden; }
+  /** Tout l'écran est couvert, volet arrêté : on attend la suite. */
+  get closed() { return this.active && !this.run && this.state.cover >= 1; }
 
   /** État pour la vérification. */
   get debug() {

@@ -5,11 +5,12 @@ import { buildFloor, collision } from './rendu-etage.js';
 import { Creatures, creatureSizes } from './creatures.js';
 import {
   enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, calmDown, maxHpOf,
-  nearbyTypes, AtlasBudget, GUARD, SPAWN_CALM, FLOOR_COUNT,
+  nearbyTypes, opponentsOf, AtlasBudget, GUARD, SPAWN_CALM, FLOOR_COUNT,
 } from './partie.js';
 import { takeLoot } from './butin.js';
 import { stepMonster, sees } from '../monstre.js';
 import { gridDirection } from '../iso.js';
+import { prefetch } from '../chargement.js';
 import { offerFor, chooseSkill } from '../combat/descente.js';
 import { sfx } from '../sons/audio.js';
 
@@ -117,11 +118,19 @@ export class Adventure {
     if (this.sheetNotice) this.page.notice(this.sheetNotice);
   }
 
-  /** Planche arrivée en retard, le chevalier déjà en vue : ses monstres apparaissent, mais n'engagent pas aussitôt. */
+  /**
+   * Planche en place. Ses planches de combat partent d'avance (compressées, rien sur le GPU). Arrivée en retard, le
+   * chevalier déjà en vue : ses monstres apparaissent, mais n'engagent pas aussitôt.
+   */
   wake(id) {
+    this.prepareFight(opponentsOf(this.game, id), 'low');
     for (const f of this.foes) {
       if (f.id === id && sees(f.ai, this.player, this.blockedForFoes)) foeAt(this.game, f.index).ai = { ...f.ai, calm: Math.max(f.ai.calm, SPAWN_CALM) };
     }
+  }
+
+  prepareFight(species, priority) {
+    for (const id of species) for (const ext of ['json', 'png']) void prefetch(`monstres/${id}/corps.${ext}`, { priority });
   }
 
   // Planche pas chargée (réseau coupé…) : ses monstres dorment, et on réessaie au prochain toucher ou dans
@@ -217,6 +226,7 @@ export class Adventure {
     this.pause();
     const foe = foeAt(this.game, index);
     foe.ai = { ...foe.ai, anim: 'idle' };
+    this.prepareFight(foe.encounter.foes.map(f => f.id));       // le temps de la transition
     await this.page.transition.play('enter');
     await this.fight(index);
   }
@@ -232,7 +242,7 @@ export class Adventure {
     const { game, page } = this, { encounter } = foeAt(game, index);
     this.reveal = page.transition.active;
     this.dropBattleNotice();
-    let result = null;
+    let result = null, retreat = false;
     try {
       result = await page.openBattle({
         foes: encounter.foes, floorIndex: encounter.floorIndex, auto: this.auto, seed: this.rng.int(1, 1e9),
@@ -254,16 +264,18 @@ export class Adventure {
         calmDown(game);
         settle(game, game.floor.start, this.blockedForFoes);
         page.arrive();
-      } else if (settle(game, this.player, this.blockedForFoes)) page.arrive();
+      } else if (settle(game, this.player, this.blockedForFoes)) {
+        retreat = true;
+        page.arrive();
+      }
       await this.loadSheets();
     } finally {
       await this.resume();
     }
     if (this.battleNotice) this.noticeTimer = setTimeout(() => this.dropBattleNotice(), NOTICE_MS);
-    if (index === GUARD && result?.won && stairsOpen(game)) {
-      sfx.gate();
-      page.hint('L’escalier s’ouvre');
-    }
+    const opened = index === GUARD && result?.won && stairsOpen(game);
+    if (opened) sfx.gate();
+    if (opened || retreat) page.hint([opened && 'L’escalier s’ouvre', retreat && 'Tu te replies à l’entrée'].filter(Boolean).join('. '));
   }
 
   /** Écrans de fin, sur l'écran de combat, puis volet. */

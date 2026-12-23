@@ -57,6 +57,9 @@ export function living(game) {
   return all;
 }
 
+/** Espèces que peut opposer une rencontre avec un monstre de l'espèce `id`. */
+export const opponentsOf = (game, id) => [...new Set(living(game).filter(f => f.id === id).flatMap(f => f.encounter.foes.map(o => o.id)))];
+
 /** Gardien vaincu : l'escalier est ouvert. */
 export const stairsOpen = game => !game.guardAlive;
 /** Roi vaincu : la partie est finie. */

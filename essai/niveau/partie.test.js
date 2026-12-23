@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   newGame, enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, maxHpOf, grant, restHero,
-  nearbyTypes, AtlasBudget, GUARD, SPAWN_CALM, LAST_FLOOR,
+  nearbyTypes, opponentsOf, AtlasBudget, GUARD, SPAWN_CALM, LAST_FLOOR,
 } from './partie.js';
 import { generateFloor, isBlocked } from './etage.js';
 import { stepMonster, sees } from '../monstre.js';
@@ -235,4 +235,16 @@ test('restHero : vie pleine, jamais au-dessus du maximum de la tenue', () => {
   g.worn = ['epee_1', 'plastron_2'];
   restHero(g);
   assert.equal(g.run.hp, 120);
+});
+
+test('espèces à préparer pour un combat : toutes celles des rencontres menées par l’espèce, vivantes', () => {
+  const g = newGame(3), enc = (...ids) => ({ foes: ids.map(id => ({ id })), floorIndex: 0 });
+  g.monsters = [
+    { id: 'ghoul', ai: {}, encounter: enc('ghoul', 'skeleton'), alive: true },
+    { id: 'ghoul', ai: {}, encounter: enc('ghoul', 'king'), alive: false },
+    { id: 'skeleton', ai: {}, encounter: enc('skeleton'), alive: true },
+  ];
+  assert.deepEqual(opponentsOf(g, 'ghoul'), ['ghoul', 'skeleton']);
+  assert.deepEqual(opponentsOf(g, 'jailer'), ['jailer']);
+  assert.deepEqual(opponentsOf(g, 'king'), []);
 });

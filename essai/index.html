@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
-<title>Donjon — essai pixel art</title>
+<title>Donjon</title>
 <style>
   :root {
     /* Marges de l'encoche ; surchargeables (vérification sans vrai iPhone). */
@@ -238,24 +238,78 @@
   #indice:has(.ic)[hidden] { display: none; }
   #indice small, .n-trouve small { display: block; font-size: 12px; color: #d6bba6; }
   #debug { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; text-align: center; color: #5b4a48; font-size: 10px; line-height: 1; }
+  /* Messages et attente : au-dessus du volet de transition. */
   #erreur {
-    position: fixed; inset: auto 16px 40% 16px; color: #f29936; text-align: center;
-    font-size: 15px; display: none;
+    position: fixed; inset: auto 16px 40% 16px; z-index: 11; color: #f29936; text-align: center;
+    font-size: 15px; display: none; pointer-events: none;
   }
+  #attente {
+    position: fixed; left: 0; right: 0; bottom: 30%; z-index: 11; margin: 0; text-align: center; pointer-events: none;
+    color: #d6bba6; font-size: 17px; font-weight: 700; letter-spacing: .04em; animation: attente 1.2s steps(2) infinite;
+  }
+  @keyframes attente { from { opacity: 1; } to { opacity: .4; } }
+  /* Lancement : couvre tout jusqu'à la première image du jeu. */
+  #lancement {
+    position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
+    background: #03030b; color: #d6bba6; font-weight: 700; touch-action: none;
+  }
+  #lancement > h1 {
+    margin: 0; font-size: 46px; line-height: 1; letter-spacing: .08em; color: #f29936;
+    text-shadow: 3px 0 0 #2e1a19, -3px 0 0 #2e1a19, 0 3px 0 #2e1a19, 0 -3px 0 #2e1a19, 0 7px 0 #0d080a;
+  }
+  #lancement > div { position: relative; width: 210px; height: 14px; background: #15141f; border: 3px solid #453635; box-shadow: 0 3px 0 #0d080a; }
+  #lancement > div > i { position: absolute; inset: 0 auto 0 0; width: 4%; background: #99461d; box-shadow: inset 0 3px 0 #c86b2b, inset -3px 0 0 #f29936; }
+  #lancement > p { margin: -10px 0 0; font-size: 14px; letter-spacing: .04em; animation: attente 1.2s steps(2) infinite; }
   #recharger {
-    position: fixed; inset: 0; z-index: 20; width: 100%; border: 0; background: rgba(3, 3, 11, .85);
-    color: #f29936; font: inherit; font-size: 18px; letter-spacing: .04em;
+    position: fixed; inset: 0; z-index: 30; width: 100%; border: 0; padding: 0 24px; background: rgba(3, 3, 11, .88);
+    color: #f29936; font: inherit; font-size: 20px; font-weight: 700; line-height: 1.4; letter-spacing: .04em; cursor: pointer;
   }
-  #recharger[hidden] { display: none; }
+  #recharger > small { display: block; margin-top: 14px; font-size: 13px; font-weight: 600; letter-spacing: 0; color: #a48f8e; }
+  #lancement[hidden], #attente[hidden], #recharger[hidden] { display: none; }
 </style>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
+<!-- Tout le programme d'un coup, au lieu d'un aller-retour par étage d'import (liste vérifiée : page.test.js). -->
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" crossorigin>
+<link rel="modulepreload" href="./main.js">
+<link rel="modulepreload" href="./chargement.js">
+<link rel="modulepreload" href="./combat/arene.js">
+<link rel="modulepreload" href="./combat/camera.js">
+<link rel="modulepreload" href="./combat/descente.js">
+<link rel="modulepreload" href="./combat/effets.js">
+<link rel="modulepreload" href="./combat/gestes.js">
+<link rel="modulepreload" href="./combat/interface.js">
+<link rel="modulepreload" href="./combat/moteur.js">
+<link rel="modulepreload" href="./combat/niveau-ui.js">
+<link rel="modulepreload" href="./combat/scene.js">
+<link rel="modulepreload" href="./combat/transition.js">
+<link rel="modulepreload" href="./hero.js">
+<link rel="modulepreload" href="./icones.js">
+<link rel="modulepreload" href="./iso.js">
+<link rel="modulepreload" href="./memoire.js">
+<link rel="modulepreload" href="./monstre.js">
+<link rel="modulepreload" href="./niveau/aventure.js">
+<link rel="modulepreload" href="./niveau/brouillard.js">
+<link rel="modulepreload" href="./niveau/butin.js">
+<link rel="modulepreload" href="./niveau/creatures.js">
+<link rel="modulepreload" href="./niveau/etage.js">
+<link rel="modulepreload" href="./niveau/hud.js">
+<link rel="modulepreload" href="./niveau/partie.js">
+<link rel="modulepreload" href="./niveau/rendu-etage.js">
+<link rel="modulepreload" href="./niveau/sac.js">
+<link rel="modulepreload" href="./regles/data.js">
+<link rel="modulepreload" href="./regles/equipement.js">
+<link rel="modulepreload" href="./regles/niveaux.js">
+<link rel="modulepreload" href="./regles/regles.js">
+<link rel="modulepreload" href="./regles/util.js">
+<link rel="modulepreload" href="./rendu.js">
+<link rel="modulepreload" href="./sons/audio.js">
 </head>
 <body>
 <canvas id="jeu" aria-label="Salle du donjon : posez le pouce en bas de l'écran et glissez pour faire marcher le héros"></canvas>
 <div id="safe">
-  <div id="ui">
+  <div id="ui" hidden>
     <div id="haut"></div>
     <div id="pouce" aria-hidden="true"><i></i></div>
     <div id="inventaire" role="group" aria-label="Sac" hidden></div>
@@ -269,7 +323,53 @@
 </div>
 <canvas id="transition" hidden aria-hidden="true"></canvas>
 <p id="erreur" role="alert"></p>
-<button id="recharger" type="button" hidden>Affichage perdu — Toucher pour recharger</button>
+<p id="attente" role="status" hidden>Chargement…</p>
+<div id="lancement">
+  <h1>Donjon</h1>
+  <div role="progressbar" aria-label="Chargement" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+  <p>Chargement…</p>
+</div>
+<button id="recharger" type="button" hidden><span></span><small></small></button>
+<script>
+  // Le lancement et l'écran « toucher pour recharger », sans aucun module : ils marchent même si le jeu, ou Three.js
+  // (CDN), ne se charge pas.
+  (() => {
+    const WAIT = 30;          // s, page visible : au-delà, le programme ne viendra plus
+    const el = id => document.getElementById(id), button = el('recharger');
+    let seconds = 0;
+    const page = window.donjon = {
+      /** Plein écran : `text`, puis `detail` en petit ; un toucher recharge la page. */
+      reload(text, detail = '') {
+        button.children[0].textContent = text;
+        button.children[1].textContent = detail;
+        button.hidden = false;
+      },
+      failed(detail) { page.reload('Chargement impossible — Toucher pour réessayer', detail); },
+      progress(part) {
+        const percent = Math.round(4 + 96 * part), bar = document.querySelector('#lancement > div');
+        bar.firstElementChild.style.width = `${percent}%`;
+        bar.setAttribute('aria-valuenow', percent);
+      },
+      /** Le programme est là : c'est lui qui signale les échecs, désormais. */
+      started() {
+        clearInterval(watch);
+        removeEventListener('error', broken, true);
+        button.hidden = true;
+      },
+    };
+    const lost = () => page.failed('Le jeu n’a pas pu être téléchargé.');
+    // Module introuvable (évènement sur sa balise) ou erreur en le lisant.
+    const broken = e => { if (e.target === window || e.target.tagName === 'SCRIPT') lost(); };
+    const watch = setInterval(() => { if (!document.hidden && ++seconds >= WAIT) lost(); }, 1000);
+    button.addEventListener('click', () => location.reload());
+    addEventListener('error', broken, true);
+  })();
+</script>
+<script type="module">
+  // Le plus gros fichier du lancement part sans attendre le reste du programme.
+  import { prefetch } from './chargement.js';
+  prefetch('hero/corps.png', { once: true });
+</script>
 <script type="module" src="./main.js"></script>
 </body>
 </html>

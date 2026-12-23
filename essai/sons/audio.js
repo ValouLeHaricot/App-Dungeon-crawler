@@ -1,26 +1,29 @@
 // Repris de La Crypte (ValouLeHaricot/app-test-Iphone), src/core/audio.js
-// Changements : les fichiers sont à côté de ce module (essai/sons/) au lieu de public/sfx/ ; sans les
-// boucles d'ambiance (voir loadBank) ; tambours et déblocage au geste pour iPhone (combatDrums, unlockOn).
+// Changements : les fichiers sont à côté de ce module (essai/sons/) au lieu de public/sfx/ ; sans les ambiances, la
+// forge, les portes ni leurs sons, jamais joués ici ; chargement qui laisse passer les planches (loadBank) ; tambours
+// et déblocage au geste pour iPhone (combatDrums, unlockOn) ; arrêt définitif (halt).
 // Bruitages : vrais enregistrements (public/sfx, voir CREDITS.md) joués avec
 // de petites variations de hauteur, plus quelques sons synthétisés (cœur,
 // tambours, crépitement du feu) et en secours tant que les fichiers chargent.
 // Tout passe par un écho de donjon (réverbération générée).
+import { calm } from '../chargement.js';
+
 let ctx = null;
 let master = null;
 let dry = null;
 let wet = null;
 let verb = null;
 let noise = null;
-let ambience = [];
-let timers = [];
 let drums = null;
 // Tambours demandés avant que le son soit débloqué (premier bars() du moteur, avant tout geste) :
 // appliqués par init().
 let wantDrums = null;
 let muted = false;
+let halted = false;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const bank = {};
-let bankReady = false;
+let loading = null;       // chargement de la banque, en cours ou fini ; null : à (re)faire
+const AT_ONCE = 4;        // fichiers à la fois : le réseau reste aux planches
 let lastPick = {};
 const BASE = new URL('./', import.meta.url).href;
 function decode(buf) {
@@ -29,25 +32,25 @@ function decode(buf) {
     r?.then?.(res, rej);
   });
 }
+/** Bruitages, en tâche de fond : chacun attend que les planches en route soient passées (1 s au plus). */
 async function loadBank() {
-  try {
-    const idx = await (await fetch(`${BASE}index.json`)).json();
-    // Essai : pas de boucles d'ambiance (drone, water, night, organ de La Crypte) — jamais jouées ici,
-    // ≈ 28 Mo de PCM une fois décodées ; `sfx.drone` retombe sur son secours (vent synthétisé).
-    const one = (name) =>
-      Promise.all(
-        Array.from({ length: idx[name] }, (_, i) =>
-          fetch(`${BASE}${name}-${i}.mp3`)
-            .then((r) => r.arrayBuffer())
-            .then(decode)
-            .catch(() => null),
-        ),
-      ).then((list) => {
-        bank[name] = list.filter(Boolean);
-      });
-    await Promise.all(Object.keys(idx).map(one));
-    bankReady = true;
-  } catch {}
+  const idx = await (await fetch(`${BASE}index.json`, { priority: 'low' })).json();
+  const files = Object.entries(idx).flatMap(([name, n]) => Array.from({ length: n }, (_, i) => ({ name, i })));
+  const next = async () => {
+    for (let file; (file = files.shift());) {
+      await calm();
+      try {
+        const sound = await decode(await (await fetch(`${BASE}${file.name}-${file.i}.mp3`, { priority: 'low' })).arrayBuffer());
+        (bank[file.name] ??= []).push(sound);
+      } catch { /* ce son manquera : les autres variantes, ou un son synthétisé, le remplacent */ }
+    }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, next));
+}
+
+/** Charge la banque une fois ; index pas arrivé : le toucher suivant le redemande. */
+function wantBank() {
+  loading ??= loadBank().catch(() => { loading = null; });
 }
 
 /** Réponse impulsionnelle d’une salle de pierre : bruit qui décroît, plus sourd avec le temps. */
@@ -90,7 +93,11 @@ export const sfx = {
   mat: 'flesh',
   voice: 'ghoul',
   init() {
-    if (ctx) return ctx.resume?.();
+    if (halted) return;
+    if (ctx) {
+      wantBank();
+      return ctx.resume?.();
+    }
     try {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
       ctx.resume();
@@ -110,7 +117,7 @@ export const sfx = {
       noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
       const d = noise.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      loadBank();
+      wantBank();
       if (wantDrums) this.combatDrums(true, wantDrums.fast);
     } catch {
       ctx = null;
@@ -121,8 +128,14 @@ export const sfx = {
     if (master) master.gain.value = m ? 0 : 0.85;
   },
   suspend(on) {
-    if (!ctx) return;
+    if (!ctx || halted) return;
     on ? ctx.suspend() : ctx.resume();
+  },
+  /** Jeu arrêté pour de bon : plus aucun son, même au toucher suivant. */
+  halt() {
+    this.combatDrums(false);
+    this.suspend(true);
+    halted = true;
   },
   /** Sortie : un peu de son direct, un peu d’écho. */
   out(node, send = 1) {
@@ -188,54 +201,6 @@ export const sfx = {
     o.stop(t + dur + 0.05);
   },
 
-  // ————— Ambiances —————
-  /** Ambiance d’un lieu : camp, crypt, prison, throne (ou boss). */
-  drone(kind) {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    for (const n of ambience) {
-      n.g.gain.setTargetAtTime(0, now, 0.6);
-      n.src.stop(now + 4);
-    }
-    ambience = [];
-    timers.forEach(clearInterval);
-    timers = [];
-    if (kind === 'boss') kind = 'throne';
-    wet.gain.setTargetAtTime(kind === 'camp' ? 0.12 : kind === 'throne' ? 0.4 : 0.3, now, 0.5);
-    this.amb = kind;
-    const bed = (name, vol, rate = 1, send = 0.3) => {
-      const s = this.p(name, 0, rate, { loop: true, send, jitter: 0 });
-      if (!s) return;
-      s.g.gain.setTargetAtTime(vol, now, 1.8);
-      ambience.push(s);
-    };
-    const every = (ms, chance, fn) => timers.push(setInterval(() => !muted && Math.random() < chance && fn(), ms));
-    // Sons lointains : beaucoup d’écho, peu de son direct.
-    const far = (name, vol, rate = 1) => this.p(name, vol, rate, { send: 1.4, jitter: 0.08 });
-    if (kind === 'camp') {
-      bed('night', 0.28, 0.9, 0.1);
-      // Feu qui crépite.
-      every(90, 0.35, () => this.n(rnd(0.01, 0.04), rnd(1500, 5000), 800, rnd(0.02, 0.08), 'highpass', 1, 0, 0.1));
-      every(2500, 0.3, () => this.n(0.5, 300, 120, 0.05, 'lowpass', 1, 0, 0.1));
-    } else if (kind === 'crypt') {
-      bed('drone', 0.32);
-      bed('water', 0.1, 0.8, 0.8);
-      every(9000, 0.45, () => far(['whisper', 'farcreak', 'groan'][(Math.random() * 3) | 0], 0.1, rnd(0.8, 1)));
-    } else if (kind === 'prison') {
-      bed('drone', 0.3, 0.85);
-      every(6000, 0.5, () => far('chains', 0.12, rnd(0.8, 1)));
-      every(11000, 0.45, () => far(['scratch', 'farcreak', 'groan'][(Math.random() * 3) | 0], 0.1, rnd(0.75, 0.95)));
-    } else if (kind === 'throne') {
-      bed('drone', 0.3, 0.75);
-      bed('organ', 0.12, 0.9, 1);
-      every(12000, 0.45, () => far(['whisper', 'strings'][(Math.random() * 2) | 0], 0.1, rnd(0.85, 1)));
-    }
-    if (!bankReady && !ambience.length && kind !== 'camp') {
-      // Secours tant que les enregistrements chargent : vent sourd.
-      this.n(3, 260, 200, 0.03, 'bandpass', 1, 0, 0.5);
-    }
-  },
-
   /** Tambours de combat (battement lent, plus rapide quand la vie est basse). */
   combatDrums(on, fast = false) {
     wantDrums = on ? { fast } : null;
@@ -245,7 +210,7 @@ export const sfx = {
     if (!on) return;
     let beat = 0;
     drums = setInterval(() => {
-      if (muted) return;
+      if (muted || ctx.state !== 'running') return;      // suspendu : les coups s'empileraient jusqu'à la reprise
       const b = beat++ % 8;
       if (b === 0 || b === 3 || b === 6) this.o(0.5, 70, 40, b === 0 ? 0.32 : 0.2, 'sine', 0, 0.6);
       if (b === 0 || b === 6) this.n(0.2, 200, 80, 0.12, 'lowpass', 1, 0, 0.6);
@@ -366,11 +331,6 @@ export const sfx = {
   miss() {
     if (!this.p('whoosh', 0.3, 1.2)) this.n(0.1, 300, 200, 0.2);
   },
-  /** Porte qu’on pousse en entrant dans une salle. */
-  door() {
-    // Discret : on passe des portes sans arrêt.
-    this.p('door', 0.16, rnd(0.8, 0.9), { send: 0.35 });
-  },
   /** Grille de l'escalier qui se lève (gardien vaincu) : chaînes, fer, pierre. */
   gate() {
     this.chains(0.25);
@@ -384,13 +344,6 @@ export const sfx = {
   },
   coin() {
     this.p('coin', 0.4, rnd(0.95, 1.1), { send: 0.4 });
-  },
-  forge() {
-    if (!this.p('anvil', 0.7, rnd(0.95, 1.05), { send: 0.4 })) this.clang(1.2);
-    this.n(0.8, 3000, 800, 0.05, 'highpass', 1, 0.15); // vapeur
-  },
-  holy() {
-    this.p('spell', 0.45, 0.9, { send: 0.9 });
   },
   death() {
     this.p('herodeath', 0.65, 0.95, { send: 0.8 });

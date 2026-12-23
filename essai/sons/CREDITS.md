@@ -6,6 +6,6 @@
 - « Impact Sounds » de Kenney (www.kenney.nl), CC0.
 - « RPG Audio » de Kenney (www.kenney.nl), CC0.
 
-Les boucles d'ambiance de La Crypte (`drone`, `water`, `night`, `organ`) ne sont pas reprises : l'essai ne les joue pas.
+Ne sont pas repris, car le jeu ne les joue pas : les boucles d'ambiance de La Crypte (`drone`, `water`, `night`, `organ`), ses bruits lointains (`farcreak`, `groan`, `scratch`, `strings`, `whisper`), et `anvil`, `door`, `spell`, `uiback`, `uiopen`.
 
 La préparation est refaite par `tools/sounds.sh` (dans La Crypte).

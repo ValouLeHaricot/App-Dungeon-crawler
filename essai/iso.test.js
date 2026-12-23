@@ -1,21 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TILE, gridToScreen, screenToGrid, directionIndex, gameViewport, drawOrder,
-  topLeftFor, decorPlace, decorMount, placePoint, mountPoint, GAME, GAME_MIN,
+  TILE, gridToScreen, directionIndex, gameViewport, drawOrder,
+  topLeftFor, decorPlace, placePoint, GAME, GAME_MIN,
   flameOverride, stickInput, stickDirection, gridDirection, moveWithCollision, followCamera,
 } from './iso.js';
-
-test('aller-retour grille/écran', () => {
-  for (const [gx, gy] of [[0,0],[3,7],[10,2]]) assert.deepEqual(screenToGrid(...Object.values(gridToScreen(gx, gy))), {gx, gy});
-});
-
-test('screenToGrid arrondit à la case sous le point', () => {
-  // Un point à l'intérieur du losange de la case (2, 3), légèrement décentré.
-  const c = gridToScreen(2, 3);
-  assert.deepEqual(screenToGrid(c.x + TILE.w / 4 - 1, c.y + 1), { gx: 2, gy: 3 });
-  assert.deepEqual(screenToGrid(c.x - TILE.w / 4 + 1, c.y - 1), { gx: 2, gy: 3 });
-});
 
 test('R37 : la fenêtre de jeu remplit tout l\'écran de l\'iPhone 15 (×3 → 393 × 852)', () => {
   assert.deepEqual(gameViewport(393 * 3, 852 * 3), { scale: 3, w: 393, h: 852 });
@@ -65,12 +54,8 @@ test('placement du décor lu dans l\'index, avec valeurs par défaut', () => {
   assert.deepEqual(decorPlace('mur_arriere_droit', { place: [16, 1] }), [16, 1]);
   assert.deepEqual(decorPlace('sol_dalles_a', {}), [0, TILE.h / 2]);
   assert.deepEqual(decorPlace('coffre', {}), [0, Math.round(TILE.h * 3 / 8)]);
-  assert.deepEqual(decorMount({ mount: [0, -21] }), [0, -21]);
-  assert.deepEqual(decorMount({}), [0, 0]);
   assert.deepEqual(placePoint({ x: 10, y: 20 }, [16, 1]), { x: 26, y: 21 });
   assert.deepEqual(placePoint({ x: 10, y: 20 }, [16, 1], true), { x: -6, y: 21 });
-  assert.deepEqual(mountPoint({ x: 10, y: 20 }, [1, -21]), { x: 10 + TILE.w / 4 + 1, y: 20 - TILE.h / 4 - 21 });
-  assert.deepEqual(mountPoint({ x: 10, y: 20 }, [1, -21], true), { x: 10 - TILE.w / 4 - 1, y: 20 - TILE.h / 4 - 21 });
 });
 
 test('fenêtre fine minimale (R26) et case du sol et des objets 160 × 80 (R35) en isométrie 2:1', () => {
