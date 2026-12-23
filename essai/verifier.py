@@ -1451,7 +1451,7 @@ def open_chest(page, touch, index: int) -> None:
 
 def check_loot(pw, base: str, args, failures: list, errors: list) -> None:
     """Coffre → pièce → sac → équipée, visible en exploration et en combat ; sac ouvert : tout est figé."""
-    browser, page, touch = open_page(pw, base, args, "auto&graine=1", errors)
+    browser, page, touch = open_page(pw, base, args, "auto&graine=11", errors)
     page.wait_for_timeout(500)
     snap(page, args, "h0-depart")
     # Rien d'affiché entre le haut d'écran et l'aide au premier pas ; pas d'ancienne commande.
@@ -1463,6 +1463,8 @@ def check_loot(pw, base: str, args, failures: list, errors: list) -> None:
     check(middle == [] and old == [] and debug == "none", f"écran dégagé : rien au milieu ({middle}), anciennes commandes parties ({old}), débogage caché", failures)
     thumb = page.evaluate("(() => { const r = document.getElementById('pouce').getBoundingClientRect(); return [r.top, r.bottom]; })()")
     check(thumb[0] > H * 2 / 3 and thumb[1] < H - SAFE["bottom"], f"aide au premier pas en bas de l'écran ({thumb})", failures)
+    # Les monstres n'engagent pas tant qu'on ne le leur demande pas.
+    page.evaluate(f"{E}.partie.monsters.forEach(m => {{ m.ai = {{ ...m.ai, calm: 999 }}; }})")
     # Un toucher commencé sur l'icône ne fait jamais naître le joystick.
     r = page.evaluate("(() => { const r = document.getElementById('sac').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width]; })()")
     touch("touchStart", [{"x": r[0], "y": r[1], "id": 1}])
@@ -1497,7 +1499,6 @@ def check_loot(pw, base: str, args, failures: list, errors: list) -> None:
     # Une arme de plus au sac (point sur l'icône), monstre à côté : sac ouvert, il est figé ; la hache se porte au sac.
     page.evaluate(f"{E}.gain('hache_double')")
     check(page.evaluate("document.getElementById('sac').classList.contains('neuf')"), "pièce rangée au sac : point sur l'icône", failures)
-    page.evaluate(f"{E}.teleport({E}.floor.start.gx, {E}.floor.start.gy)")
     stand_near(page, 0)
     snap(page, args, "h3-point-sur-le-sac")
     tap_el(page, touch, "#sac")
