@@ -3,3 +3,4 @@ pillow
 numpy
 pytest
 scipy
+playwright
