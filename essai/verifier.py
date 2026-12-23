@@ -912,9 +912,11 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
                               ("combat=jailer&etage=1", (440, 956, 3), "geoles"),
                               ("combat=king&etage=2", (360, 780, 3), "trone"),
                               ("combat=king&etage=2", (440, 956, 3), "trone"),
-                              ("combat=skeleton,ghoul,ghoul", (375, 667, 2), "crypte")):
+                              ("combat=ghoul,skeleton,ghoul", (375, 667, 2), "crypte")):
         errors: list = []
         browser, page = open_battle(pw, base, args, f"{hash_}&tenue={HEAVIEST}", errors, size)
+        # Entrée : la caméra se rapproche du gardien qui crie, reste en arrière pour les autres monstres.
+        entry = page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.clips[0] === 'scream' && !b.moving && [b.shot, b.zoom]; }})()", timeout=60000, polling=16).json_value()
         page.wait_for_function(choose, timeout=60000)
         page.wait_for_timeout(200)
         label = f"{hash_.split('&')[0]}, {size[0]} × {size[1]}"
@@ -928,6 +930,8 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
         check(all(x0 >= 0 and x1 <= size[0] * size[2] and y0 >= bar and y1 <= low for x0, y0, x1, y1 in box),
               f"{label} : personnages entiers, entre la barre de vie ({bar:.0f}) et l'interface ({low:.0f}) "
               f"({[[round(v) for v in r] for r in box]})", failures)
+        guard = "jailer" in hash_ or "king" in hash_
+        check(entry[0] == ("scream" if guard else "wide"), f"{label} : cri d'entrée {'en gros plan' if guard else 'vu de loin'} ({entry})", failures)
         check(not errors, f"{label} : aucune erreur console ({errors})", failures)
         browser.close()
 

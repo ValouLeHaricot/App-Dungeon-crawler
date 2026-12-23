@@ -371,7 +371,8 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         has: (a, clip) => actor(a).has(clip),
         moveTo: (a, s, dur) => goTo(a, s, dur),
         hop: (a, s, dur, height) => goTo(a, s, dur, height * METER),
-        shot: (name, speed) => camera.shot(name, speed),
+        // Seul le cri d'un gardien (geôlier, roi) rapproche la caméra ; pour les autres monstres elle reste en arrière.
+        shot: (name, speed) => camera.shot(name === 'scream' && actors[combat.cur].size === 1 ? 'wide' : name, speed),
         slow: () => {},
         shake: (k, opts) => camera.shake(k * SHAKE_PX * baseZoom(GAME), opts),
         flash: k => { flash = Math.max(flash, k); },
