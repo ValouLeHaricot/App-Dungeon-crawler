@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { ITEM_FOR, profileFor } from './equipement.js';
 import { heroStats } from './regles.js';
 import { BASE_HP, ITEMS } from './data.js';
@@ -19,4 +21,32 @@ test('profil La Crypte : un objet de niveau 1 par case portée', () => {
 
 test('chaque pièce visible désigne un objet existant', () => {
   for (const id of Object.values(ITEM_FOR)) assert.ok(ITEMS[id], id);
+});
+
+test('les 5 nouvelles pièces désignent les objets de La Crypte (et le plastron templier, objet à part)', () => {
+  assert.equal(ITEM_FOR.epee_longue, 'epee_runique');
+  assert.equal(ITEM_FOR.hache_double, 'hache_bourreau');
+  assert.equal(ITEM_FOR.hache_bucheron, 'masse_cloutee');
+  assert.equal(ITEM_FOR.casque_capuche, 'heaume_cornu');
+  assert.equal(ITEM_FOR.plastron_templier, 'plastron_templier');
+  assert.deepEqual(ITEMS.plastron_templier, {
+    slot: 'armor', name: 'Plastron templier', rarity: 'rare',
+    stats: { hp: 30, armor: 0.05 }, perLevel: { hp: 8, armor: 0.01 }, look: 'templar',
+  });
+});
+
+test('plastron templier et hache double portés : armure et arme', () => {
+  const p = profileFor(['plastron_templier', 'hache_double']);
+  assert.equal(p.equipped.armor, 'plastron_templier');
+  assert.equal(p.equipped.weapon, 'hache_bourreau');
+  assert.equal(heroStats(profileFor(['plastron_templier'])).maxHp, BASE_HP + 30);
+});
+
+// data.js reste une copie exacte de src/game/data.js de La Crypte (commit fb8cfcd), à la ligne
+// d'en-tête près : le plastron templier est ajouté depuis equipement.js.
+test('data.js inchangé : La Crypte octet pour octet hors en-tête', () => {
+  const text = readFileSync(new URL('./data.js', import.meta.url), 'utf8');
+  const body = text.slice(text.indexOf('\n') + 1);
+  assert.equal(createHash('sha256').update(body).digest('hex'),
+    '6d96cc73d960f47cf3b5fed29ff1ad19f865f4a76759428ec1923c6e3ea2b10d');
 });

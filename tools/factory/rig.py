@@ -26,7 +26,7 @@ REQUIRED_BONES = {
 }
 
 # Emplacement d'équipement selon le préfixe du nom de fichier.
-SLOT_BY_PREFIX = {"casque": "head", "plastron": "torso", "epee": "hand_r", "bouclier": "hand_l"}
+SLOT_BY_PREFIX = {"casque": "head", "plastron": "torso", "epee": "hand_r", "hache": "hand_r", "bouclier": "hand_l"}
 
 # Os d'ancrage par emplacement : mots-clés, et mot-clé de côté facultatif.
 ANCHORS = {
@@ -40,6 +40,10 @@ HELD_SIZE = {"hand_r": 0.5, "hand_l": 0.3}
 # Pièce tenue par une poignée : la main serre ce point, à cette fraction de la longueur depuis le
 # pommeau.
 GRIP_FROM_POMMEL = {"hand_r": 0.17}
+# Armes d'hast (préfixes de nom de fichier) : le bout large est le fer, pas la garde. Tenues au bout
+# étroit du manche (même GRIP_FROM_POMMEL), fer au bout opposé, tranchant (côté du fer le plus loin de
+# l'axe du manche) tourné vers les jointures comme le tranchant d'une épée.
+HAFTED_PREFIXES = ("hache",)
 # Bouclier (convention des prompts : face vers l'avant -Y, pointe en bas -Z) sanglé sur l'avant-bras :
 # pointe vers la main, face tournée vers le haut en T-pose (donc vers l'extérieur bras baissé) inclinée
 # de SHIELD_TILT_DEG vers l'avant ; centre à SHIELD_ALONG du coude au poignet, décollé de l'avant-bras
@@ -630,9 +634,10 @@ def _fit_armour(piece, region, slot: str, name: str, fit) -> tuple:
     return True, scale, destination - center
 
 
-def _blade_axis(points) -> tuple:
+def _blade_axis(points, hafted: bool = False) -> tuple:
     """(axe long, signe pommeau → pointe) d'une pièce à poignée. Le pommeau est du côté où la pièce
-    est la plus large (garde) ; à largeur égale : lame vers l'avant si l'axe est y, vers le haut si z."""
+    est la plus large (garde) ; arme d'hast (`hafted`) : du côté le plus étroit (le fer est au bout
+    large). À largeur égale : lame vers l'avant si l'axe est y, vers le haut si z."""
     lo, hi = _bbox(points)
     dims = hi - lo
     axis = max(range(3), key=lambda i: dims[i])
@@ -644,7 +649,7 @@ def _blade_axis(points) -> tuple:
 
     low_end, high_end = width(lambda t: t < 0.35), width(lambda t: t > 0.65)
     if abs(low_end - high_end) > 0.1 * max(low_end, high_end):
-        return axis, (1.0 if low_end > high_end else -1.0)   # pommeau du côté large
+        return axis, (1.0 if (low_end > high_end) != hafted else -1.0)   # pommeau du côté large (épée)
     return axis, {0: 1.0, 1: -1.0, 2: 1.0}[axis]
 
 
@@ -840,13 +845,19 @@ def _fist_grip(armature, slot: str, action) -> tuple | None:
         bpy.context.scene.frame_set(saved[3])
 
 
-def _fit_in_fist(piece, grip, hand_rest, body_height: float, slot: str, fit) -> tuple:
+def _is_hafted(glb: Path) -> bool:
+    return glb.stem.lower().startswith(HAFTED_PREFIXES)
+
+
+def _fit_in_fist(piece, grip, hand_rest, body_height: float, slot: str, fit, hafted: bool = False) -> tuple:
     """Épée dans le poing (R30) : poignée (GRIP_FROM_POMMEL depuis le pommeau) au centre du poing,
     lame le long de l'axe du poing côté index, garde dans le sens des doigts (tranchants vers les
     phalanges) ; `grip` = (centre, axe) dans le repère de l'os de la main, `hand_rest` = matrice
-    monde de cet os au repos. Renvoie (recalé, échelle, translation du point de prise)."""
+    monde de cet os au repos. Arme d'hast (`hafted`, HAFTED_PREFIXES) : tenue par le bout étroit du
+    manche, axe du manche pris sur ses seuls sommets, tranchant du fer vers les phalanges. Renvoie
+    (recalé, échelle, translation du point de prise)."""
     points = _world_vertices(piece)
-    axis, sign = _blade_axis(points)
+    axis, sign = _blade_axis(points, hafted)
     blade = Vector((0.0, 0.0, 0.0))
     blade[axis] = sign
     target = (hand_rest.to_3x3() @ grip[1]).normalized()
@@ -861,19 +872,26 @@ def _fit_in_fist(piece, grip, hand_rest, body_height: float, slot: str, fit) -> 
     # de la lame ; tournée vers l'axe des doigts de la main (y de l'os) projeté autour de la lame.
     near = [p - target * p.dot(target) for p in points if p.dot(target) - pommel < 0.35 * length]
     mid = sum(near, Vector()) / len(near)
-    guard = max((p - mid for p in near), key=lambda v: v.length)
+    if hafted:
+        # Fer : sommets du bout opposé (≥ 65 % de la longueur) ; tranchant = le plus loin du manche.
+        far = [p - target * p.dot(target) for p in points if p.dot(target) - pommel > 0.65 * length]
+        guard = max((p - mid for p in far), key=lambda v: v.length)
+    else:
+        guard = max((p - mid for p in near), key=lambda v: v.length)
     fingers = hand_rest.to_3x3() @ Vector((0.0, 1.0, 0.0))
     fingers = fingers - target * fingers.dot(target)
     if guard.length > 1e-9 and fingers.length > 1e-9:
         guard, fingers = guard.normalized(), fingers.normalized()
-        if guard.dot(fingers) < 0:
+        if guard.dot(fingers) < 0 and not hafted:
             guard = -guard
         angle = math.atan2(guard.cross(fingers).dot(target), guard.dot(fingers))
         _apply(piece, Matrix.Rotation(angle, 4, target))
     points = _world_vertices(piece)
     t = [p.dot(target) for p in points]
     pommel, length = min(t), max(t) - min(t)
-    axis_points = [p - target * p.dot(target) for p in points]
+    # Arme d'hast : axe du manche sur ses seuls sommets (le fer, d'un seul côté, le décalerait).
+    axis_points = [p - target * p.dot(target) for p, tp in zip(points, t)
+                   if not hafted or tp - pommel < 0.35 * length]
     on_axis = sum(axis_points, Vector()) / len(axis_points)
     handle = on_axis + target * (pommel + GRIP_FROM_POMMEL[slot] * length)
     scale = HELD_SIZE[slot] * body_height / length * (fit.scale if fit else 1.0)
@@ -887,7 +905,7 @@ def _perpendicular(v):
     return v.cross(other).normalized()
 
 
-def _fit_held(piece, region, body_height: float, slot: str, name: str, fit) -> tuple:
+def _fit_held(piece, region, body_height: float, slot: str, name: str, fit, hafted: bool = False) -> tuple:
     """Pièce tenue : couchée lame vers l'avant (épée), mise à la taille, point de prise sur le centre
     de la main ; renvoie (recalé, échelle, translation du point de prise). Sert quand le poing ne peut
     pas être mesuré (voir `_fist_grip`)."""
@@ -897,7 +915,7 @@ def _fit_held(piece, region, body_height: float, slot: str, name: str, fit) -> t
         raise RigError(f"{name} : pièce de taille nulle, recalage impossible")
     hand = (region[0] + region[1]) / 2
     if slot in GRIP_FROM_POMMEL:
-        axis, sign = _blade_axis(points)
+        axis, sign = _blade_axis(points, hafted)
         direction = Vector((0.0, 0.0, 0.0))
         direction[axis] = sign
         if direction.dot(FORWARD) < -0.99:
@@ -1173,10 +1191,10 @@ def attach_equipment(body: bpy.types.Object, armature: bpy.types.Object, glb: Pa
             grip = _fist_grip(armature, slot, grip_action) if slot in GRIP_FROM_POMMEL else None
             if grip is not None:
                 hand_rest = armature.matrix_world @ armature.data.bones[bone].matrix_local
-                moved, scale, move = _fit_in_fist(piece, grip, hand_rest, body_height, slot, fit)
+                moved, scale, move = _fit_in_fist(piece, grip, hand_rest, body_height, slot, fit, _is_hafted(glb))
                 print(f"{glb.stem} : prise mesurée sur le poing fermé de « {grip_action.name} »")
             else:
-                moved, scale, move = _fit_held(piece, region, body_height, slot, glb.name, fit)
+                moved, scale, move = _fit_held(piece, region, body_height, slot, glb.name, fit, _is_hafted(glb))
             piece.vertex_groups.new(name=bone).add(list(range(len(piece.data.vertices))), 1.0, "REPLACE")
         else:
             moved, scale, move = _fit_armour(piece, region, slot, glb.name, fit)

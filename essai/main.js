@@ -22,7 +22,7 @@ import { stepMonster, spawnFarFrom, roomMonsterOf, AtlasSlot } from './monstre.j
 import { heroStats } from './regles/regles.js';
 import { profileFor } from './regles/equipement.js';
 import { makeRng } from './regles/util.js';
-import { textureBytes, megabytes, MAX_TEXTURE_SIDE } from './memoire.js';
+import { textureBytes, megabytes, MAX_TEXTURE_SIDE, slotOf } from './memoire.js';
 import { unlockOn } from './sons/audio.js';
 
 const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
@@ -139,12 +139,11 @@ function blockedTile(blocked) {
 
 // --- interface -------------------------------------------------------------------------------
 const SLOT_LABELS = { casque: 'Casque', plastron: 'Plastron', epee: 'Épée', bouclier: 'Bouclier' };
-const slotOf = name => name.split('_')[0];
 
 function itemLabel(name, all) {
   const slot = slotOf(name);
   const base = SLOT_LABELS[slot] ?? slot.charAt(0).toUpperCase() + slot.slice(1);
-  const suffix = name.slice(slot.length + 1);
+  const suffix = name.slice(name.indexOf('_') + 1);
   const sameSlot = all.filter(n => slotOf(n) === slot).length;
   return sameSlot > 1 && suffix ? `${base} ${suffix}` : base;
 }

@@ -9,6 +9,18 @@ export const ITEM_FOR = {
   plastron_2: 'cotte_mailles',
   epee_1: 'epee_rouillee',
   bouclier_1: 'ecu_croise',
+  epee_longue: 'epee_runique',
+  hache_double: 'hache_bourreau',
+  hache_bucheron: 'masse_cloutee',
+  casque_capuche: 'heaume_cornu',
+  plastron_templier: 'plastron_templier',
+};
+
+// Objet propre au jeu (data.js reste une copie exacte de La Crypte) : armure rare, entre la Cotte de
+// mailles (+20 PV, commune) et les Plaques runiques (+45 PV, armure 10 %, épiques).
+ITEMS.plastron_templier = {
+  slot: 'armor', name: 'Plastron templier', rarity: 'rare',
+  stats: { hp: 30, armor: 0.05 }, perLevel: { hp: 8, armor: 0.01 }, look: 'templar',
 };
 
 /** Profil attendu par `heroStats` pour la tenue `worn` ; une case vide ne porte aucun objet. */

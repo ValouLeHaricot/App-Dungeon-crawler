@@ -3,12 +3,12 @@ import math
 import pytest
 
 from factory.rig import (
-    GRIP_FROM_POMMEL, HEAD_FIT, HELD_SIZE, HELM_ABOVE, TORSO_BAND, TORSO_FIT, Fit, RigError, _anchor_region,
+    GRIP_FROM_POMMEL, HEAD_FIT, _slot_for, HELD_SIZE, HELM_ABOVE, TORSO_BAND, TORSO_FIT, Fit, RigError, _anchor_region,
     attach_equipment, load_body, parse_fit,
 )
 from tests.fixtures import (
     BODY_HEIGHT, _evaluated_world_vertices, _world_bbox, bbox_center, bbox_overlap, make_static_mesh_glb,
-    make_test_character, make_test_helmet, make_test_plastron, make_test_shield, make_test_sword,
+    make_test_axe, make_test_character, make_test_helmet, make_test_plastron, make_test_shield, make_test_sword,
     max_distance_to_surface, reset_scene, set_frame,
 )
 from mathutils import Matrix, Vector  # noqa: E402 - disponible une fois bpy importé
@@ -472,6 +472,41 @@ def test_sword_handle_sits_in_the_fist_blade_out_of_the_thumb_side():
     assert off_axis < 0.15 * length                       # épée couchée sur l'axe du poing
     assert max(t) > 3 * -min(t)                           # lame côté index, pommeau dépasse peu
     assert -min(t) == pytest.approx(GRIP_FROM_POMMEL["hand_r"] * length, abs=0.01)
+
+
+def test_axes_and_long_sword_take_the_weapon_slot():
+    """Les haches et l'épée longue occupent l'emplacement de l'arme (main droite) ; le capuchon et le
+    plastron templier, ceux du casque et du plastron."""
+    from pathlib import Path
+    for name in ("hache_bucheron.glb", "hache_double.glb", "epee_longue.glb"):
+        assert _slot_for(Path(name)) == "hand_r"
+    assert _slot_for(Path("casque_capuche.glb")) == "head"
+    assert _slot_for(Path("plastron_templier.glb")) == "torso"
+
+
+def test_axe_is_held_by_the_haft_head_out_edge_toward_the_knuckles():
+    """Hache (niveau, tâche 1) : son bout large est le fer, pas une garde. Tenue au manche (17 % depuis
+    le bout du manche) au centre du poing, fer au bout opposé côté index, tranchant tourné vers les
+    jointures (y de l'os de la main : +X ici), comme le tranchant d'une épée."""
+    import bpy
+    body, arm = load_body(make_test_character(fist=True))
+    axe = attach_equipment(body, arm, make_test_axe(offset=(5, 2, 0), scale=3),
+                           grip_action=bpy.data.actions["grip"])
+    set_frame(arm, "grip", last=True)
+    fist, axis = _fist(arm)
+    verts, _ = _evaluated_world_vertices(axe)
+    t = [(v - fist).dot(axis) for v in verts]
+    length = max(t) - min(t)
+    assert max(t) > 3 * -min(t)                           # fer côté index, le manche dépasse peu
+    assert -min(t) == pytest.approx(GRIP_FROM_POMMEL["hand_r"] * length, abs=0.01)
+    # Manche dans le poing : sommets du manche (près du poing) sur l'axe du poing.
+    haft = [v for v, tv in zip(verts, t) if tv < 0.5 * max(t)]
+    assert max(((v - fist) - axis * (v - fist).dot(axis)).length for v in haft) < 0.03 * length
+    # Tranchant : le sommet le plus loin de l'axe est au bout (fer), du côté des jointures (+X).
+    edge = max(verts, key=lambda v: ((v - fist) - axis * (v - fist).dot(axis)).length)
+    off = (edge - fist) - axis * (edge - fist).dot(axis)
+    assert (edge - fist).dot(axis) > 0.75 * max(t)
+    assert off.normalized().x > 0.9, tuple(off)
 
 
 # --- animations de combat de La Crypte (combat, tâche 2) ---------------------------------------

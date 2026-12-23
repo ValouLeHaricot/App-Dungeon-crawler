@@ -358,6 +358,25 @@ def make_test_sword(offset=(0, 0, 0), scale: float = 1.0, blade: str = "forward"
     return path
 
 
+def make_test_axe(offset=(0, 0, 0), scale: float = 1.0) -> Path:
+    """GLB `hache_test.glb` : hache de 1 m, bout du manche à l'origine, manche vers l'avant (-Y) ; fer
+    au bout (0,85 à 0,95 m) plus large que tout le reste, tranchant vers le haut (+Z, 0,25 m de l'axe
+    du manche) et talon vers le bas (-Z, 0,1 m) : le côté large est le fer, pas une garde."""
+    bm = bmesh.new()
+    to_y = Matrix.Rotation(math.radians(90), 4, "X")        # axe z du cylindre → -y
+    _add_cylinder(bm, 0.02, 0.0, 1.0, rings=6, matrix=to_y)                  # manche
+    head = Matrix.Translation((0, -0.9, 0))
+    _add_cylinder(bm, 0.05, 0.0, 0.25, rings=2, matrix=head)               # tranchant (+z)
+    _add_cylinder(bm, 0.05, -0.1, 0.0, rings=1, matrix=head)               # talon (-z)
+    obj = bpy.data.objects.new("Hache", _finish(bm, "Hache"))
+    _link(obj)
+    obj.scale = (scale, scale, scale)
+    obj.location = offset
+    path = _tmp_glb("hache_test.glb")
+    _export_only([obj], path)
+    return path
+
+
 def make_test_plastron(offset=(0, 0, 0), scale: float = 1.0, sleeve_drop: float = 0.0,
                        sleeve_forward_deg: float = 0.0, trunk_segments: int = 16) -> Path:
     """GLB `plastron_test.glb` : tronc (cylindre r 0,23, z 0,75–1,45) et manches en T-pose (z 1,3, |x|

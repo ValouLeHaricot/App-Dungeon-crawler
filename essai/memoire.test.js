@@ -16,6 +16,17 @@ test('octets GPU d\'une texture RGBA 8 bits sans mipmaps', () => {
   assert.equal(slotOf('casque_2'), 'casque');
 });
 
+test('emplacements : une hache occupe celui de l\'arme, le capuchon celui du casque', () => {
+  assert.equal(slotOf('hache_double'), 'epee');
+  assert.equal(slotOf('hache_bucheron'), 'epee');
+  assert.equal(slotOf('epee_longue'), 'epee');
+  assert.equal(slotOf('casque_capuche'), 'casque');
+  assert.equal(slotOf('plastron_templier'), 'plastron');
+  assert.equal(slotOf('bouclier_1'), 'bouclier');
+  const sizes = { corps: 100, epee_1: 3, hache_double: 9, epee_longue: 4 };
+  assert.deepEqual(heaviestOutfit(sizes), { names: ['corps', 'hache_double'], bytes: 109 });
+});
+
 test('tenue la plus lourde : un calque par emplacement, le plus lourd, plus le corps', () => {
   const sizes = { corps: 100, casque_1: 5, casque_2: 7, epee_1: 3 };
   assert.deepEqual(heaviestOutfit(sizes), { names: ['corps', 'casque_2', 'epee_1'], bytes: 110 });
@@ -71,6 +82,13 @@ test('combat : tenue complète + 3 monstres < 120 Mo de GPU, côtés ≤ 4096', 
   assert.deepEqual(size('monstres/king/corps.png'), { w: 3486, h: 3832 });
   assert.equal((monsters.king.bytes / 2 ** 20).toFixed(1), '51.0');
   assert.deepEqual([...worst.group].sort(), ['jailer', 'king']);
+  // Tenue de combat la plus lourde (nouvelles pièces comprises) + goule, squelette et geôlier, et
+  // avec le roi seul.
+  const outfit = heaviestOutfit(hero);
+  assert.equal(outfit.names.length, 5);
+  const trio = outfit.bytes + monsters.ghoul.bytes + monsters.skeleton.bytes + monsters.jailer.bytes;
+  assert.ok(trio < GPU_BUDGET, `tenue + goule + squelette + geôlier : ${(trio / 2 ** 20).toFixed(1)} Mo`);
+  assert.ok(outfit.bytes + monsters.king.bytes < GPU_BUDGET);
   const kingJailer = battleBytes({ hero, heroCell: cellOf('hero-combat/corps.json'), monsters, group: ['king', 'jailer'], decor, game: { w: 393, h: 852 } });
   assert.ok(kingJailer.bytes < GPU_BUDGET, `roi + geôlier : ${(kingJailer.bytes / 2 ** 20).toFixed(1)} Mo`);
 });

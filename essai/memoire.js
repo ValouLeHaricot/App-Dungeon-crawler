@@ -12,8 +12,10 @@ export const GPU_BUDGET = 120 * 2 ** 20;        // tenue complète portée (corp
 // Texture RGBA 8 bits, sans mipmaps (filtrage au plus proche).
 export const textureBytes = (w, h) => w * h * 4;
 
-// casque_2 → casque : une seule pièce portée par emplacement.
-export const slotOf = name => name.split('_')[0];
+// Emplacement d'une pièce selon le début de son nom (casque_2 → casque) : une seule pièce portée par
+// emplacement ; une hache occupe celui de l'arme.
+export const SLOT_OF = { casque: 'casque', plastron: 'plastron', epee: 'epee', hache: 'epee', bouclier: 'bouclier' };
+export const slotOf = name => SLOT_OF[name.split('_')[0]];
 
 // Tenue la plus lourde possible : le corps plus, par emplacement, la pièce la plus lourde.
 // `sizes` : { calque: octets }.
