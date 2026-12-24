@@ -201,6 +201,7 @@ async function main() {
   restHero(game);
   const hp = hashNumber('pv'), stage = hashNumber('etage');
   if (hp) game.run.hp = Math.min(game.run.hp, hp);
+  game.entry = { ...game.run };     // la vie vient de changer : c'est elle que garde la sauvegarde
   if (stage && stage <= LAST_FLOOR) enterFloor(game, stage);
 
   const player = { ...game.floor.start, dir: 0, action: 'idle' };

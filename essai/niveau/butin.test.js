@@ -99,6 +99,23 @@ test('pièce déjà possédée : un niveau de plus, jusqu’à 5 ; au-delà, de 
   assert.deepEqual([ups, g.gold, g.owned.size], [4 * PIECES.length, gold, PIECES.length]);
 });
 
+test('gardien : toujours une pièce qui peut encore progresser ; de l’or seulement quand les 11 sont au niveau 5', () => {
+  const commons = PIECES.filter(p => rarityOf(p) === 'commun'), all = Object.fromEntries(PIECES.map(p => [p, 1]));
+  const maxed = names => ({ ...all, ...Object.fromEntries(names.map(p => [p, 5])) });
+  const draw = (levels, seed, source = 'guard') => takeLoot({ owned: new Set(PIECES), levels: { ...levels }, worn: ['epee_1'], gold: 0, floorIndex: 0 }, source, makeRng(seed));
+  assert.equal(commons.length, 3);
+  for (const full of [['epee_1'], commons, PIECES.slice(1)]) {
+    for (let seed = 1; seed <= 1000; seed++) {
+      const r = draw(maxed(full), seed);
+      assert.ok(r.piece && !full.includes(r.piece) && r.level === 2 && r.gold === 0, `${full} ${seed}`);
+    }
+  }
+  for (let seed = 1; seed <= 100; seed++) assert.ok(draw(maxed(PIECES), seed).gold > 0);
+  // Coffre et monstre : une pièce déjà au niveau 5 peut sortir, elle donne de l'or.
+  const share = levels => Array.from({ length: 4000 }, (_, i) => draw(levels, i + 1, 'chest')).filter(r => r.piece).length / 4000;
+  assert.ok(share(maxed(commons)) < 0.25 && share(all) > 0.45);
+});
+
 test('nom d’une trouvaille : le niveau est dit quand il monte', () => {
   assert.equal(lootName({ piece: 'casque_1', level: 3, levelUp: true }), 'Heaume à plumet, niveau 3');
   assert.equal(lootName({ piece: 'casque_1', level: 1, levelUp: false }), 'Heaume à plumet');

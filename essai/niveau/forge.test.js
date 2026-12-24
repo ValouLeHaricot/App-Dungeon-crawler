@@ -47,6 +47,14 @@ test('refus : or insuffisant, niveau 5, pièce absente ; rien ne change', () => 
   }
 });
 
+test('or illisible : jamais d’achat, le prix entier manque', () => {
+  for (const gold of [NaN, undefined, -5]) {
+    const p = profile(gold, { epee_1: 1 }), r = forgeUpgrade(p, 'epee_1');
+    assert.deepEqual([r.ok, r.reason, r.profile === p], [false, 'or', true]);
+    assert.ok(forgeRows(p)[0].missing >= 30);
+  }
+});
+
 test('Review Focus 4 — double toucher : un seul achat ; l’or ne descend jamais sous zéro', () => {
   const p = profile(30, { epee_1: 1 });
   // Deux appels partis du même profil : le même achat. Le second parti du profil payé : plus assez d'or.

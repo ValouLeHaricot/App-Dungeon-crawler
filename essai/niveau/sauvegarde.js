@@ -12,12 +12,15 @@ import { PIECES } from './butin.js';
 const KEY = 'donjon.sauvegarde';
 const VERSION = 1;
 const STARTING_PIECE = 'epee_1';
-const MAX = { gold: 999999, cycle: 999, level: 999, hp: 999 };      // au-delà : valeur abîmée, ramenée là
+const MAX = { gold: 999999, hp: 999 };      // au-delà : valeur abîmée, ramenée là
+export const MAX_CYCLE = 99;                // au-delà, comme pour le niveau : valeur abîmée, ramenée au départ (jouable)
+const MAX_LEVEL = 99;
 
 export const newSave = () => (
   { v: VERSION, gold: 0, owned: [STARTING_PIECE], levels: { [STARTING_PIECE]: 1 }, worn: [STARTING_PIECE], cycle: 0, run: null });
 
 const whole = (v, min, max, otherwise = min) => (Number.isFinite(v) ? Math.min(max, Math.max(min, Math.floor(v))) : otherwise);
+const valid = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : min);
 const list = v => (Array.isArray(v) ? v : []);
 
 /** Sauvegarde valable tirée de `data`, quoi que ce soit : ce qui se lit est gardé, le reste remplacé. Toujours une copie. */
@@ -32,7 +35,7 @@ export function repair(data) {
     owned,
     levels: Object.fromEntries(owned.map(p => [p, whole(data?.levels?.[p], 1, MAX_ITEM_LEVEL)])),
     worn,
-    cycle: whole(data?.cycle, 0, MAX.cycle),
+    cycle: valid(data?.cycle, 0, MAX_CYCLE),
     run: repairRun(data?.run),
   };
 }
@@ -43,12 +46,12 @@ function repairRun(run) {
   if (!Number.isInteger(seed) || seed !== seed >>> 0 || !Number.isInteger(floorIndex) || !FLOORS[floorIndex]) return null;
   const taken = [...new Set(list(run.taken))].filter(t => t === 'guard' || (Number.isInteger(t) && t >= 0));
   if (floorIndex === FLOORS.length - 1 && taken.includes('guard')) return null;
-  const level = whole(run.level, 1, MAX.level);
+  const level = valid(run.level, 1, MAX_LEVEL);
   return {
     seed, floorIndex,
     hp: whole(run.hp, 1, MAX.hp, BASE_HP),
     level,
-    xp: whole(run.xp, 0, xpToNext(level) - 1),
+    xp: level === run.level ? whole(run.xp, 0, xpToNext(level) - 1) : 0,
     skills: Object.fromEntries(Object.keys(SKILLS).map(id => [id, whole(run.skills?.[id], 0, SKILLS[id].max)]).filter(([, rank]) => rank)),
     taken,
   };

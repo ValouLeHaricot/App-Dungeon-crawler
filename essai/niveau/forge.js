@@ -17,7 +17,7 @@ export function forgeRows(profile) {
     return {
       piece, name: NAMES[piece], rarity: rarityOf(piece), level,
       now: bonusText(piece, level), next: cost === null ? null : bonusText(piece, level + 1),
-      cost, missing: Math.max(0, (cost ?? 0) - profile.gold),
+      cost, missing: cost === null || profile.gold >= cost ? 0 : cost - (profile.gold || 0),
     };
   });
 }

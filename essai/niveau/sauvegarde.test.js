@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newSave, repair, load, store } from './sauvegarde.js';
-import { startRun, resumeRun, snapshot, enterFloor, onVictory, grant, living, stairsOpen, statsOf, GUARD } from './partie.js';
+import { startRun, resumeRun, snapshot, enterFloor, onVictory, onKingFallen, grant, living, stairsOpen, statsOf, GUARD } from './partie.js';
 import { takeLoot, PIECES } from './butin.js';
 import { makeRng } from '../regles/util.js';
 
@@ -47,6 +47,19 @@ test('Review Focus 1 — chaque valeur absurde est réparée, le reste est gard�
   for (const bad of [null, 3, 'epee_1', {}]) assert.deepEqual(repair(saveWith({ owned: bad, levels: bad, worn: bad })), newSave());
 });
 
+test('Review Focus 1 — cycle et niveau hors de portée : ramenés à une partie jouable, pas au maximum', () => {
+  const cycle = c => repair(saveWith({ cycle: c })).cycle, run = more => repair(saveWith({ run: runWith(more) })).run;
+  assert.deepEqual([0, 1, 99].map(cycle), [0, 1, 99]);
+  for (const bad of [100, 999, 1e12, -1, 1.5, NaN, Infinity, '3', null]) assert.equal(cycle(bad), 0, String(bad));
+  assert.deepEqual([1, 99].map(level => run({ level }).level), [1, 99]);
+  for (const bad of [100, 1e12, 0, -1, 2.5, NaN, '3', null]) assert.deepEqual([run({ level: bad }).level, run({ level: bad }).xp], [1, 0], String(bad));
+  // Au dernier cycle, une victoire de plus n'efface pas le compte.
+  const game = startRun(saveWith({ cycle: 99 }), 1);
+  enterFloor(game, 2);
+  game.guardAlive = false;
+  assert.deepEqual([snapshot(game).cycle, onKingFallen(game).cycle, game.cycle], [99, 99, 99]);
+});
+
 test('Review Focus 1 — pièces disparues du jeu, en double, non possédées, d’un même emplacement ; jamais sans arme', () => {
   const r = repair(saveWith({
     owned: ['casque_1', 'casque_1', 'epee_perdue', 7, null, 'casque_2'], levels: { epee_perdue: 3, casque_1: 4 },
@@ -64,7 +77,7 @@ test('Review Focus 1 — partie en cours : réparée, ou oubliée si l’étage 
   for (const bad of [{ seed: 'x' }, { seed: -1 }, { seed: 1.5 }, { seed: 2 ** 32 }, { floorIndex: 3 }, { floorIndex: -1 }, { floorIndex: null }]) assert.equal(run(bad), null, JSON.stringify(bad));
   for (const bad of [3, 'x', [], {}]) assert.deepEqual(repair(saveWith({ gold: 9, run: bad })), saveWith({ gold: 9 }));
   assert.deepEqual(run({ hp: -4, level: 0, xp: 1e9, skills: { fer: 99, inconnue: 2, regen: 'x', vampire: 1.5 }, taken: ['guard', 'guard', -1, 0.5, 'x', 2] }),
-    runWith({ hp: 1, level: 1, xp: 9, skills: { fer: 3, vampire: 1 }, taken: ['guard', 2] }));
+    runWith({ hp: 1, level: 1, xp: 0, skills: { fer: 3, vampire: 1 }, taken: ['guard', 2] }));
   assert.deepEqual(run({ hp: null, level: null, xp: null, skills: null, taken: null }), runWith({ hp: 100, level: 1, xp: 0, skills: {}, taken: [] }));
   // Roi déjà vaincu : rien à reprendre.
   assert.equal(run({ floorIndex: 2, taken: ['guard'] }), null);

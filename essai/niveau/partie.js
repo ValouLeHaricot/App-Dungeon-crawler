@@ -12,7 +12,7 @@ import { heroStats } from '../regles/regles.js';
 import { profileFor } from '../regles/equipement.js';
 import { newDescent } from '../regles/niveaux.js';
 import { winBattle } from '../combat/descente.js';
-import { newSave, repair } from './sauvegarde.js';
+import { newSave, repair, MAX_CYCLE } from './sauvegarde.js';
 
 export const GUARD = -1;
 export const LAST_FLOOR = 2;
@@ -63,7 +63,7 @@ export function snapshot(game) {
   const taken = floor.chests.flatMap((chest, i) => (chest.open ? [i] : []));
   if (!game.guardAlive) taken.push('guard');
   return repair({
-    gold, owned: [...owned], levels, worn, cycle: cycle + (fallen && !ended ? 1 : 0),
+    gold, owned: [...owned], levels, worn, cycle: fallen && !ended ? cycleAfter(cycle) : cycle,
     run: ended || fallen ? null : { seed, floorIndex, ...entry, taken },
   });
 }
@@ -121,6 +121,8 @@ export function calmDown(game) {
   }
 }
 
+const cycleAfter = cycle => Math.min(MAX_CYCLE, cycle + 1);
+
 /** Mort : la partie en cours est effacée, le profil gardé. Renvoie la sauvegarde. À appeler avant l'écran de mort. */
 export function onDefeat(game) {
   game.ended = true;
@@ -129,7 +131,7 @@ export function onDefeat(game) {
 
 /** Le roi est tombé : partie finie, cycle suivant, plus dur. Renvoie la sauvegarde. À appeler avant l'écran de fin. */
 export function onKingFallen(game) {
-  if (!game.ended) game.cycle++;
+  if (!game.ended) game.cycle = cycleAfter(game.cycle);
   game.ended = true;
   return snapshot(game);
 }

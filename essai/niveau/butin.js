@@ -28,11 +28,16 @@ export const rarityOf = piece => itemOf(piece).rarity;
 // L'épique de La Crypte (#e5261c) est trop sombre pour un petit texte sur fond brun.
 export const rarityColor = piece => (rarityOf(piece) === 'epique' ? '#ff6b57' : RARITY[rarityOf(piece)].color);
 
-/** Pièce tirée, possédée ou non ; null : pas de pièce cette fois. */
-export function rollLoot(rng, { source, floorIndex }) {
+/**
+ * Pièce tirée, possédée ou non ; null : pas de pièce cette fois. Le gardien ne donne que des pièces sous le niveau 5
+ * (`levels`) ; null s'il n'en reste aucune.
+ */
+export function rollLoot(rng, { source, floorIndex, levels = {} }) {
   if (!rng.chance(PIECE_CHANCE[source])) return null;
-  const rarity = rng.weighted(Object.entries(WEIGHTS).map(([r, [base, more]]) => [r, base + more * floorIndex]));
-  return rng.pick(PIECES.filter(p => rarityOf(p) === rarity));
+  const pool = source === 'guard' ? PIECES.filter(p => (levels[p] ?? 1) < MAX_ITEM_LEVEL) : PIECES;
+  if (!pool.length) return null;
+  const rarity = rng.weighted(Object.entries(WEIGHTS).filter(([r]) => pool.some(p => rarityOf(p) === r)).map(([r, [base, more]]) => [r, base + more * floorIndex]));
+  return rng.pick(pool.filter(p => rarityOf(p) === rarity));
 }
 
 /**
@@ -41,7 +46,7 @@ export function rollLoot(rng, { source, floorIndex }) {
  * plus (`levelUp`) ; au niveau 5, de l'or (`piece` null). `worn` : elle est sur le chevalier. La vie ne change pas.
  */
 export function takeLoot(game, source, rng) {
-  const { owned, levels, floorIndex } = game, piece = rollLoot(rng, { source, floorIndex });
+  const { owned, levels, floorIndex } = game, piece = rollLoot(rng, { source, floorIndex, levels });
   if (!piece && source === 'monster') return null;
   const levelUp = owned.has(piece), level = levelUp ? (levels[piece] ?? 1) + 1 : 1;
   if (!piece || level > MAX_ITEM_LEVEL) {
