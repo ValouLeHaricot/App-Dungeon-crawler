@@ -227,10 +227,11 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
    * d'après la tenue `worn` sinon) ; `worn` : pièces portées (calques de assets/hero-combat).
    * `exit(result)` : attendu (promesse) une fois le combat fini, avant de fermer l'écran — l'écran de
    * combat reste dessiné pendant ce temps (écrans de fin, transition de sortie).
-   * `floorIndex` : étage, qui choisit le décor. Options de test : `auto` (jeu automatique du moteur), `seed`.
+   * `floorIndex` : étage, qui choisit le décor ; `cycle` : donjons déjà vaincus (ennemis plus durs).
+   * Options de test : `auto` (jeu automatique du moteur), `seed`.
    * Résout { won, hp, perfects, xp, gold } une fois l'écran de fin passé (onEnd aussi appelé).
    */
-  async function openBattle({ foes, hero = {}, worn = [], onEnd = () => {}, exit = null, auto = null, seed = Date.now() % 1e9, floorIndex = 0 }) {
+  async function openBattle({ foes, hero = {}, worn = [], onEnd = () => {}, exit = null, auto = null, seed = Date.now() % 1e9, floorIndex = 0, cycle = 0 }) {
     if (battle || opening) throw new Error('un combat est déjà ouvert');
     opening = true;
     const list = foes.slice(0, 3).map(f => (typeof f === 'string' ? { id: f } : f));
@@ -472,6 +473,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         hero: { stats, hp: hero.hp ?? stats.maxHp, skills: hero.skills ?? {} },
         rng: makeRng(seed),
         floorIndex,
+        cycle,
         auto,
         onEnd: r => { result = r; },
       });

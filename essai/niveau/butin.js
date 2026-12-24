@@ -1,8 +1,8 @@
 // Butin de la partie : tirage des pièces, tenue, et ce que le sac en dit (noms, raretés, bonus en français).
 // Fonctions pures, sans rendu ; `takeLoot` modifie `game` (partie.js) en place.
-import { ITEMS, RARITY } from '../regles/data.js';
+import { ITEMS, MAX_ITEM_LEVEL, RARITY } from '../regles/data.js';
 import { ITEM_FOR, profileFor } from '../regles/equipement.js';
-import { heroStats } from '../regles/regles.js';
+import { heroStats, itemStat } from '../regles/regles.js';
 import { slotOf } from '../memoire.js';
 
 export const PIECES = ['casque_1', 'casque_2', 'casque_capuche', 'plastron_1', 'plastron_2', 'plastron_templier',
@@ -16,10 +16,11 @@ export const NAMES = {
   bouclier_1: 'Écu croisé',
 };
 
-const MONSTER_CHANCE = 0.25;
+// Chance que ce qui est trouvé soit une pièce ; sinon, de l'or dans un coffre, rien sur un monstre.
+const PIECE_CHANCE = { chest: 0.5, guard: 1, monster: 0.1 };
 // Poids des raretés à l'étage 0, et ce qui s'y ajoute à chaque étage.
 const WEIGHTS = { commun: [60, -15], rare: [30, 8], epique: [10, 7] };
-/** Or à la place d'une pièce quand toutes sont trouvées. Coffre et gardien : entre un squelette (10–16) et un geôlier (26–38). */
+/** Or à la place d'une pièce (coffre sans pièce, pièce déjà au niveau 5). Coffre et gardien : entre un squelette (10–16) et un geôlier (26–38). */
 export const LOOT_GOLD = { chest: [20, 30], guard: [20, 30], monster: [5, 10] };
 
 const itemOf = piece => ITEMS[ITEM_FOR[piece]];
@@ -27,35 +28,40 @@ export const rarityOf = piece => itemOf(piece).rarity;
 // L'épique de La Crypte (#e5261c) est trop sombre pour un petit texte sur fond brun.
 export const rarityColor = piece => (rarityOf(piece) === 'epique' ? '#ff6b57' : RARITY[rarityOf(piece)].color);
 
-/** Pièce trouvée, jamais une déjà possédée ; null : rien (monstre), ou plus aucune pièce à trouver. */
-export function rollLoot(rng, { owned, source, floorIndex }) {
-  if (source === 'monster' && !rng.chance(MONSTER_CHANCE)) return null;
-  const left = PIECES.filter(p => !owned.has(p));
-  const rarities = Object.entries(WEIGHTS).filter(([r]) => left.some(p => rarityOf(p) === r));
-  if (!rarities.length) return null;
-  const rarity = rng.weighted(rarities.map(([r, [base, more]]) => [r, base + more * floorIndex]));
-  return rng.pick(left.filter(p => rarityOf(p) === rarity));
+/**
+ * Pièce tirée, possédée ou non ; null : pas de pièce cette fois. Le gardien ne donne que des pièces sous le niveau 5
+ * (`levels`) ; null s'il n'en reste aucune.
+ */
+export function rollLoot(rng, { source, floorIndex, levels = {} }) {
+  if (!rng.chance(PIECE_CHANCE[source])) return null;
+  const pool = source === 'guard' ? PIECES.filter(p => (levels[p] ?? 1) < MAX_ITEM_LEVEL) : PIECES;
+  if (!pool.length) return null;
+  const rarity = rng.weighted(Object.entries(WEIGHTS).filter(([r]) => pool.some(p => rarityOf(p) === r)).map(([r, [base, more]]) => [r, base + more * floorIndex]));
+  return rng.pick(pool.filter(p => rarityOf(p) === rarity));
 }
 
 /**
- * Butin de `source` ('chest', 'guard' ou 'monster') : { piece, worn, gold }, ou null s'il n'y a rien. Une pièce va
- * au sac, et sur le chevalier (`worn`) si son emplacement est vide ; la vie ne change pas.
+ * Butin de `source` ('chest', 'guard' ou 'monster') : { piece, level, levelUp, worn, gold }, ou null s'il n'y a rien.
+ * Pièce nouvelle : au sac au niveau 1, et sur le chevalier si son emplacement est vide. Déjà possédée : un niveau de
+ * plus (`levelUp`) ; au niveau 5, de l'or (`piece` null). `worn` : elle est sur le chevalier. La vie ne change pas.
  */
 export function takeLoot(game, source, rng) {
-  const { owned, floorIndex } = game;
-  if (PIECES.some(p => !owned.has(p))) {
-    const piece = rollLoot(rng, { owned, source, floorIndex });
-    if (!piece) return null;
-    const worn = !game.worn.some(n => slotOf(n) === slotOf(piece));
-    owned.add(piece);
-    if (worn) game.worn = equip(game.worn, piece);
-    return { piece, worn, gold: 0 };
+  const { owned, levels, floorIndex } = game, piece = rollLoot(rng, { source, floorIndex, levels });
+  if (!piece && source === 'monster') return null;
+  const levelUp = owned.has(piece), level = levelUp ? (levels[piece] ?? 1) + 1 : 1;
+  if (!piece || level > MAX_ITEM_LEVEL) {
+    const gold = Math.round(rng.range(...LOOT_GOLD[source]) * (1 + 0.3 * floorIndex));   // même hausse par étage que l'or des monstres
+    game.gold += gold;
+    return { piece: null, level: 0, levelUp: false, worn: false, gold };
   }
-  if (source === 'monster' && !rng.chance(MONSTER_CHANCE)) return null;
-  const gold = Math.round(rng.range(...LOOT_GOLD[source]) * (1 + 0.3 * floorIndex));   // même hausse par étage que l'or des monstres
-  game.gold += gold;
-  return { piece: null, worn: false, gold };
+  owned.add(piece);
+  levels[piece] = level;
+  if (!levelUp && !game.worn.some(n => slotOf(n) === slotOf(piece))) game.worn = equip(game.worn, piece);
+  return { piece, level, levelUp, worn: game.worn.includes(piece), gold: 0 };
 }
+
+/** Nom d'une pièce trouvée ; son niveau, quand elle vient d'en gagner un. */
+export const lootName = ({ piece, level, levelUp }) => NAMES[piece] + (levelUp ? `, niveau ${level}` : '');
 
 /** Tenue après avoir touché `piece` : elle remplace celle du même emplacement ; déjà portée, elle est retirée (sauf l'arme). */
 export function equip(worn, piece) {
@@ -69,15 +75,16 @@ export function equip(worn, piece) {
 const number = v => String(Math.round(v * 100) / 100).replace('.', ',');
 const percent = v => `${Math.round(v * 100)}\u00a0%`;      // espace insécable
 
-/** Bonus d'une pièce : « +30 vie, 5 % d’armure ». */
-export function bonusText(piece) {
-  const { stats: s, heavyBonus, stun, burn } = itemOf(piece);
+/** Bonus d'une pièce au niveau `level` : « +30 vie, 5 % d’armure ». */
+export function bonusText(piece, level = 1) {
+  const { heavyBonus, stun, burn } = itemOf(piece), stat = key => itemStat(ITEM_FOR[piece], level, key);
+  const atk = stat('atk'), block = stat('block'), hp = stat('hp'), armor = stat('armor'), focus = stat('focus');
   return [
-    s.atk && `Dégâts ×${number(s.atk)}`,
-    s.block && `Bloque ${percent(s.block)}`,
-    s.hp && `+${s.hp} vie`,
-    s.armor && `${percent(s.armor)} d’armure`,
-    s.focus && `+${percent(s.focus)} de temps par geste`,
+    atk && `Dégâts ×${number(atk)}`,
+    block && `Bloque ${percent(block)}`,
+    hp && `+${hp} vie`,
+    armor && `${percent(armor)} d’armure`,
+    focus && `+${percent(focus)} de temps par geste`,
     heavyBonus && `coups lourds +${percent(heavyBonus)}`,
     stun && 'étourdit parfois',
     burn && 'brûle l’ennemi',
@@ -99,24 +106,24 @@ const STATS = [
 const OWN = { maxHp: 'hp' };      // clé de l'objet quand elle diffère de celle du chevalier
 
 /**
- * Ce que porter `piece` changerait à la tenue `worn` : [{ text, better, said }] ; `said` : son bonus le dit déjà (la
+ * Ce que porter `piece` changerait à la tenue `worn` (`levels` : niveaux des pièces) : [{ text, better, said }] ; `said` : son bonus le dit déjà (la
  * pièce portée à cet emplacement n'y apporte rien).
  */
-export function changes(worn, piece) {
+export function changes(worn, piece, levels = {}) {
   if (worn.includes(piece)) return [];
-  const now = heroStats(profileFor(worn)), then = heroStats(profileFor(equip(worn, piece)));
-  const bare = heroStats(profileFor(worn.filter(n => slotOf(n) !== slotOf(piece))));
+  const stats = outfit => heroStats(profileFor(outfit, levels));
+  const now = stats(worn), then = stats(equip(worn, piece)), bare = stats(worn.filter(n => slotOf(n) !== slotOf(piece)));
   return STATS.filter(([key]) => Math.abs(then[key] - now[key]) > 1e-9)
-    .map(([key, text]) => ({ text: text(now[key], then[key]), better: then[key] > now[key], said: !!itemOf(piece).stats[OWN[key] ?? key] && Math.abs(now[key] - bare[key]) < 1e-9 }));
+    .map(([key, text]) => ({ text: text(now[key], then[key]), better: then[key] > now[key], said: !!itemStat(ITEM_FOR[piece], levels[piece] ?? 1, OWN[key] ?? key) && Math.abs(now[key] - bare[key]) < 1e-9 }));
 }
 
 const ROWS = [['casque', 'Casque'], ['plastron', 'Plastron'], ['epee', 'Arme'], ['bouclier', 'Bouclier']];
 
 /** Rangées du sac : [{ slot, label, pieces: [{ piece, name, rarity, color, bonus, worn, changes }] }]. */
-export const bagRows = ({ owned, worn }) => ROWS.map(([slot, label]) => ({
+export const bagRows = ({ owned, worn, levels }) => ROWS.map(([slot, label]) => ({
   slot, label,
   pieces: PIECES.filter(p => owned.has(p) && slotOf(p) === slot).map(piece => ({
-    piece, name: NAMES[piece], rarity: rarityOf(piece), color: rarityColor(piece), bonus: bonusText(piece),
-    worn: worn.includes(piece), changes: changes(worn, piece).filter(c => !c.said),
+    piece, name: NAMES[piece], rarity: rarityOf(piece), color: rarityColor(piece), bonus: bonusText(piece, levels[piece]),
+    worn: worn.includes(piece), changes: changes(worn, piece, levels).filter(c => !c.said),
   })),
 }));

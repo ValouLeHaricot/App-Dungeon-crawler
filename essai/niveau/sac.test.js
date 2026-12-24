@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import './faux-three.js';
-import { newGame } from './partie.js';
+import { newGame, enterFloor, snapshot, GUARD, LAST_FLOOR } from './partie.js';
 import { Bag } from './sac.js';
 import { hudView } from './hud.js';
 import { PIECES } from './butin.js';
@@ -111,10 +111,39 @@ test('marcher contre un coffre l’ouvre une fois ; passer à côté ou lui tour
   at(contact, towards, 'idle'); adventure.step(0.016);
   assert.deepEqual([!!chest.open, log.length], [false, 0]);
   at(contact, towards); adventure.step(0.016); adventure.step(0.016);
-  const loot = log.filter(l => l.piece);
+  const loot = log.filter(l => l.piece || l.gold);
   assert.equal(chest.open, true);
   assert.equal(loot.length, 1);
-  assert.ok(game.owned.has(loot[0].piece) && adventure.blocked(chest.gx, chest.gy));
+  assert.ok(loot[0].piece ? game.owned.has(loot[0].piece) : game.gold === loot[0].gold);
+  assert.ok(adventure.blocked(chest.gx, chest.gy));
+});
+
+test('combat : la partie donne aux ennemis son cycle, au chevalier ses pièces à leur niveau', async () => {
+  const { game, adventure } = setup(), calls = [];
+  Object.assign(game, { cycle: 2, levels: { epee_1: 4 } });
+  adventure.page.openBattle = opts => { calls.push(opts); return new Promise(() => {}); };
+  void adventure.encounter(0);
+  await settle();
+  assert.equal(calls[0].cycle, 2);
+  assert.ok(Math.abs(calls[0].hero.stats.atk - 1.24) < 1e-9);
+});
+
+test('Review Focus 2 — mort, ou roi vaincu : la partie est finie avant l’écran de fin, une autre commence après', async () => {
+  for (const [index, won, floorIndex, cycle] of [[0, false, 1, 0], [GUARD, true, LAST_FLOOR, 1]]) {
+    const { game, adventure } = setup(), seen = [], seed = game.seed;
+    const look = async () => { const s = snapshot(game); seen.push([s.run, s.cycle]); };
+    enterFloor(game, floorIndex);
+    adventure.build();
+    adventure.loadSheets = async () => {};
+    Object.assign(adventure.page, {
+      screens: { victory: look, complete: look, death: look },
+      openBattle: async ({ exit }) => { const r = { won, hp: won ? 50 : 0, xp: 0, gold: 0 }; await exit(r); return r; },
+    });
+    await adventure.encounter(index);
+    assert.deepEqual(seen, Array(won ? 2 : 1).fill([null, cycle]));
+    assert.deepEqual([game.floorIndex, game.cycle, game.run.level, game.seed !== seed, adventure.busy], [0, cycle, 1, true, false]);
+    assert.equal(snapshot(game).run.floorIndex, 0);
+  }
 });
 
 test('point sur l’icône : pièce rangée au sac, jusqu’à l’ouverture', () => {

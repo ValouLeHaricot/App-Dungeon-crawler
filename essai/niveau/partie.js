@@ -2,44 +2,77 @@
 // Fonctions pures, sans rendu ; `game` est modifié en place.
 //
 //   game { seed, floorIndex, floor, monsters: [{ id, ai, encounter, alive }], guard: { id, ai, encounter },
-//          guardAlive, run: { level, xp, hp, skills }, gold, owned: Set<pièce>, worn: [pièce] }
+//          guardAlive, run: { level, xp, hp, skills }, entry (copie de `run` à l'arrivée sur l'étage),
+//          ended (mort, ou roi tombé), gold, owned: Set<pièce>, levels: { pièce: 1 à 5 }, worn: [pièce], cycle }
 //   Un combat se désigne par l'index du monstre dans `monsters`, ou GUARD.
 import { generateFloor } from './etage.js';
 import { newMonster, spawnFarFrom, sees } from '../monstre.js';
-import { GPU_BUDGET, slotOf } from '../memoire.js';
+import { GPU_BUDGET } from '../memoire.js';
 import { heroStats } from '../regles/regles.js';
 import { profileFor } from '../regles/equipement.js';
 import { newDescent } from '../regles/niveaux.js';
 import { winBattle } from '../combat/descente.js';
+import { newSave, repair, MAX_CYCLE } from './sauvegarde.js';
 
 export const GUARD = -1;
 export const LAST_FLOOR = 2;
 export const FLOOR_COUNT = LAST_FLOOR + 1;
 export const SPAWN_CALM = 2.5;    // s : à l'arrivée sur un étage et après un combat, aucun monstre n'engage
-const STARTING_PIECES = ['epee_1'];
 
-export const maxHpOf = game => heroStats(profileFor(game.worn), game.run.skills).maxHp;
+/** Statistiques du chevalier : tenue, niveaux des pièces, compétences. */
+export const statsOf = game => heroStats(profileFor(game.worn, game.levels), game.run.skills);
+export const maxHpOf = game => statsOf(game).maxHp;
 
-/** Nouvelle partie. `seed` : entier 32 bits ; les étages et la partie suivante en découlent. */
-export function newGame(seed) {
-  const game = { gold: 0, owned: new Set(STARTING_PIECES), worn: [...STARTING_PIECES] };
-  return begin(game, seed);
+/** Première partie d'une sauvegarde neuve. */
+export const newGame = seed => startRun(newSave(), seed);
+
+/** Or, pièces, niveaux, tenue et cycle de `save`, sans lien avec elle ; partie `seed` avant son premier étage. */
+function gameFrom(save, seed, run) {
+  const { gold, owned, levels, worn, cycle } = repair(save);
+  return { gold, owned: new Set(owned), levels, worn, cycle, seed: seed >>> 0, ended: false, run };
 }
 
-/** Étage 0, niveau 1, vie pleine ; or et pièces de `game` gardés, tenue ramenée à une tenue valide. */
-function begin(game, seed) {
-  game.seed = seed >>> 0;
-  game.worn = game.worn.filter((n, i, all) => game.owned.has(n) && all.findIndex(m => game.owned.has(m) && slotOf(m) === slotOf(n)) === i);
-  game.run = { level: 1, xp: 0, hp: 0, skills: {} };
+/** Nouvelle partie : étage 0, niveau 1, vie pleine. `seed` : entier 32 bits ; les étages et la partie suivante en découlent. */
+export function startRun(save, seed) {
+  const game = gameFrom(save, seed, { level: 1, xp: 0, hp: 0, skills: {} });
   restHero(game);
   return enterFloor(game, 0);
+}
+
+/**
+ * Partie en cours de `save`, au début de son étage ; null s'il n'y en a pas. L'étage est refait, monstres compris ; les
+ * coffres vidés le restent, et l'escalier est ouvert si le gardien était vaincu.
+ */
+export function resumeRun(save) {
+  const { run } = repair(save);
+  if (!run) return null;
+  const { level, xp, hp, skills, taken } = run;
+  const game = enterFloor(gameFrom(save, run.seed, { level, xp, hp, skills }), run.floorIndex);
+  game.floor.chests.forEach((chest, i) => { if (taken.includes(i)) chest.open = true; });
+  game.guardAlive = !taken.includes('guard');
+  game.floor.stairs.open = stairsOpen(game);
+  return game;
+}
+
+/**
+ * Sauvegarde de `game` à cet instant : le profil tel qu'il est, la partie telle qu'à l'arrivée sur l'étage, moins ce qui
+ * y a été pris. Roi vaincu : la victoire compte aussitôt, même avant `onKingFallen`.
+ */
+export function snapshot(game) {
+  const { gold, owned, levels, worn, cycle, ended, seed, floorIndex, floor, entry } = game, fallen = isOver(game);
+  const taken = floor.chests.flatMap((chest, i) => (chest.open ? [i] : []));
+  if (!game.guardAlive) taken.push('guard');
+  return repair({
+    gold, owned: [...owned], levels, worn, cycle: fallen && !ended ? cycleAfter(cycle) : cycle,
+    run: ended || fallen ? null : { seed, floorIndex, ...entry, taken },
+  });
 }
 
 /** Arrivée sur l'étage `floorIndex` : ses monstres au bout de leur ronde le plus loin de l'entrée, calmes. */
 export function enterFloor(game, floorIndex, seed = game.seed) {
   const floor = generateFloor(seed, floorIndex), { guard } = floor;
   Object.assign(game, {
-    floorIndex, floor, guardAlive: true,
+    floorIndex, floor, guardAlive: true, entry: { ...game.run },
     monsters: floor.monsters.map(({ patrol, encounter }) => (
       { id: encounter.foes[0].id, ai: spawnFarFrom(patrol, floor.start, SPAWN_CALM), encounter, alive: true })),
     // Le gardien : une « ronde » d'un seul point.
@@ -88,10 +121,23 @@ export function calmDown(game) {
   }
 }
 
-/** Mort : retour à l'étage 0 d'un autre donjon ; niveau et compétences perdus, or et pièces gardés. */
-export const onDefeat = game => begin(game, nextSeed(game.seed));
-/** Le roi est tombé : autre donjon, mêmes règles qu'après une mort. */
-export const onKingFallen = onDefeat;
+const cycleAfter = cycle => Math.min(MAX_CYCLE, cycle + 1);
+
+/** Mort : la partie en cours est effacée, le profil gardé. Renvoie la sauvegarde. À appeler avant l'écran de mort. */
+export function onDefeat(game) {
+  game.ended = true;
+  return snapshot(game);
+}
+
+/** Le roi est tombé : partie finie, cycle suivant, plus dur. Renvoie la sauvegarde. À appeler avant l'écran de fin. */
+export function onKingFallen(game) {
+  if (!game.ended) game.cycle = cycleAfter(game.cycle);
+  game.ended = true;
+  return snapshot(game);
+}
+
+/** Partie suivante, dans un autre donjon : `game` devient cette partie, avec son profil. */
+export const nextRun = game => Object.assign(game, startRun(snapshot(game), nextSeed(game.seed)));
 
 const nextSeed = seed => (Math.imul(seed ^ 0x5bd1e995, 0x9e3779b1) + 1) >>> 0;
 
@@ -100,9 +146,12 @@ export function restHero(game) {
   game.run.hp = newDescent(maxHpOf(game)).hp;
 }
 
-/** Ajoute des pièces au sac. */
+/** Ajoute des pièces au sac, au niveau 1 si elles sont nouvelles. */
 export function grant(game, pieces) {
-  for (const p of pieces) game.owned.add(p);
+  for (const p of pieces) {
+    game.owned.add(p);
+    game.levels[p] ??= 1;
+  }
 }
 
 /**

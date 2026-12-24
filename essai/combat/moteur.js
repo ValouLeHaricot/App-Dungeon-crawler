@@ -71,11 +71,11 @@ export class Combat {
   /**
    * @param {{ scene: Scene, foes: { id: string, elite?: boolean, boss?: boolean }[],
    *   hero: { stats: object, hp: number, skills: object }, rng: { next(): number },
-   *   floorIndex: number, auto?: { offset?: number, wrong?: boolean, pick?: Function } | null,
+   *   floorIndex: number, cycle?: number, auto?: { offset?: number, wrong?: boolean, pick?: Function } | null,
    *   onEnd?: (r: { won: boolean, hp: number, perfects: number, xp: number, gold: number }) => void,
    *   now?: () => number }} ctx  `now` : horloge en secondes (par défaut `performance.now() / 1000`).
    */
-  constructor({ scene, foes, hero, rng, floorIndex = 0, auto = null, onEnd = () => {}, now }) {
+  constructor({ scene, foes, hero, rng, floorIndex = 0, cycle = 0, auto = null, onEnd = () => {}, now }) {
     this.scene = scene;
     this.stats = hero.stats;
     this.skills = hero.skills ?? {};
@@ -86,7 +86,7 @@ export class Combat {
     this.now = now ?? (() => performance.now() / 1000);
     // Un combat oppose le héros à 1, 2 ou 3 créatures.
     this.list = foes.map((f) => {
-      const def = enemyScaled(f.id, floorIndex, 0, foes.length);
+      const def = enemyScaled(f.id, floorIndex, cycle, foes.length);
       return { id: f.id, elite: f.elite ?? !!def.elite, boss: f.boss ?? !!def.boss, def, ehp: def.maxHp, emax: def.maxHp, poison: 0, burn: 0, stun: false, phase2: false, lastFoe: '', dead: false };
     });
     this.cur = 0;

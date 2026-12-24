@@ -25,15 +25,15 @@ ITEMS.plastron_templier = {
 
 /**
  * Profil attendu par `heroStats` pour la tenue `worn` ; une case vide ne porte aucun objet, sauf l'armure :
- * torse nu = Haillons de pèlerin (+1 souffle, spec niveau section 6).
+ * torse nu = Haillons de pèlerin (+1 souffle, spec niveau section 6). `levels` : { pièce: niveau }, 1 par défaut.
  */
-export function profileFor(worn) {
+export function profileFor(worn, levels = {}) {
   const items = {};
   const equipped = {};
   for (const piece of worn) {
     const id = ITEM_FOR[piece];
     if (!id) continue;
-    items[id] = { lvl: 1 };
+    items[id] = { lvl: levels[piece] ?? 1 };
     equipped[ITEMS[id].slot] = id;
   }
   if (!equipped.armor) {
