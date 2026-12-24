@@ -36,15 +36,15 @@ export function fight({ worn, level = 1, foes, floorIndex = 0, cycle = 0, skills
     hero: { stats, hp: Math.min(hp, stats.maxHp), skills, worn }, now: () => clock, onEnd: r => { over = r; },
   });
   c.start();
-  let rested = false;
+  let last = '';
   while (!over) {
     clock += DT;
     c.update(DT);
     if (c.mode === 'choose') {
-      const { hp: left, max, breath } = c.s, skill = c.acts.filter(a => a.skill && a.cost <= breath).sort((a, b) => b.cost - a.cost)[0];
-      const tired = left < max * 0.3 && !rested;
-      rested = tired;
-      c.act(tired ? 'guard' : skill?.id ?? (breath >= 2 ? 'heavy' : 'light'));
+      // Une compétence dès que le souffle le permet, la Lame de sang quand elle soigne, le coup de bouclier jamais deux fois de suite ; à bout, la Garde.
+      const { hp: left, max, breath } = c.s, skill = c.acts.filter(a => a.skill && a.cost <= breath && (a.id !== 'sang' || left < max * 0.7) && (a.id !== 'bouclier' || last !== 'bouclier')).sort((a, b) => b.cost - a.cost)[0];
+      last = left < max * 0.3 && last !== 'guard' ? 'guard' : skill?.id ?? (breath >= 2 ? 'heavy' : 'light');
+      c.act(last);
     }
     if (c.cue !== cue) {
       cue = c.cue;

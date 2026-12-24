@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { winBattle, chooseSkill, offerFor } from './descente.js';
 import { xpToNext } from '../regles/niveaux.js';
 import { SKILLS } from '../regles/data.js';
+import { offerSkills } from '../regles/regles.js';
 import { makeRng } from '../regles/util.js';
 
 const MAX = 100;
@@ -40,7 +41,20 @@ test('compétences : une de plus par choix, rang plafonné au max ; l’offre ex
   let run = RUN;
   for (let i = 0; i < 5; i++) run = chooseSkill(run, 'souffle');
   assert.equal(run.skills.souffle, SKILLS.souffle.max);
-  const offer = offerFor(run, makeRng(3));
+  const offer = offerFor(run, makeRng(3), ['epee_1', 'bouclier_1']);
   assert.equal(new Set(offer).size, 3);
   assert.ok(!offer.includes('souffle'));
+});
+
+test('coup de bouclier : offert avec un bouclier seulement ; déjà appris, il reste acquis', () => {
+  const offers = (worn, skills = {}) => new Set(Array.from({ length: 300 }, (_, i) => offerFor({ ...RUN, skills }, makeRng(i + 1), worn)).flat());
+  assert.ok(offers(['epee_1', 'bouclier_1']).has('bouclier'));
+  for (const worn of [['epee_1'], ['epee_longue'], ['hache_double', 'casque_1']]) {
+    assert.deepEqual([offers(worn).has('bouclier'), offers(worn, { bouclier: 1 }).size], [false, Object.keys(SKILLS).length - 1]);
+  }
+  const run = { ...RUN, skills: { bouclier: 1 } };
+  offerFor(run, makeRng(1), ['epee_1']);
+  assert.deepEqual(run.skills, { bouclier: 1 });
+  // Avec un bouclier, mêmes tirages que La Crypte.
+  for (let i = 1; i < 50; i++) assert.deepEqual(offerFor(RUN, makeRng(i), ['bouclier_1']), offerSkills({}, makeRng(i)));
 });

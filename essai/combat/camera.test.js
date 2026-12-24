@@ -56,7 +56,8 @@ test('tout écran de 360 à 440 × 640 à 956 : l’image couvre la largeur, mar
 
 /** Tout ce qu'un plan large doit montrer : chevalier équipé, et chaque créature à chaque place qu'elle peut avoir. */
 const cast = () => [
-  silhouette('hero-combat/corps', hero), silhouette('hero-combat/epee_longue', hero), silhouette('hero-combat/bouclier_1', hero),
+  silhouette('hero-combat/corps', hero), silhouette('hero-combat/epee_1', hero), silhouette('hero-combat/bouclier_1', hero),
+  ...['epee2/corps', 'epee2/epee_longue', 'hache2/corps', 'hache2/hache_double'].map(f => silhouette(`hero-combat-${f}`, hero)),
   ...['ghoul', 'skeleton', 'jailer', 'king'].map(id => silhouette(`monstres/${id}/corps`, foes[0])),
   ...['ghoul', 'skeleton'].flatMap(id => [1, 2].map(i => silhouette(`monstres/${id}/corps`, foes[i]))),
 ];

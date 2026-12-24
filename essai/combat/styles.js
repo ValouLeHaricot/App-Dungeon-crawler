@@ -27,17 +27,17 @@ export const STYLES = {
   },
   epee2: {
     hands: 2, combat: 'hero-combat-epee2/', exploration: 'hero-epee2/',
-    light: { gestures: 3, dmg: 11, gap: 0.58, final: 20 },
-    heavy: { gestures: 3, dmg: 18, gap: 0.6, final: 34, all: false },
-    guard: { soft: 1.15, stance: 1, clip: 'block' },
-    mastery: 0.06, riposte: 6,
+    light: { gestures: 3, dmg: 7, gap: 0.58, final: 28 },
+    heavy: { gestures: 3, dmg: 17, gap: 0.6, final: 46, all: false },
+    guard: { soft: 1.2, stance: 1, clip: 'block' },
+    mastery: 0.052, riposte: 5,
   },
   hache2: {
     hands: 2, combat: 'hero-combat-hache2/', exploration: 'hero-hache2/',
-    light: { gestures: 2, dmg: 27, gap: 1, final: 46 },
-    heavy: { gestures: 2, dmg: 26, gap: 1.05, final: 50, all: true, side: 0.7 },
-    guard: { soft: 1.35, stance: 1.6, clip: 'block' },
-    mastery: 0.06, riposte: 0,
+    light: { gestures: 2, dmg: 32, gap: 1, final: 60 },
+    heavy: { gestures: 2, dmg: 27, gap: 1.05, final: 42, all: true, side: 0.51 },
+    guard: { soft: 1.32, stance: 1.6, clip: 'block' },
+    mastery: 0.07, riposte: 0,
   },
 };
 

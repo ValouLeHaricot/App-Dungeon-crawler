@@ -88,3 +88,86 @@ test('pendant un combat : une pièce qui arrive reste hors du GPU, et s’affich
   assert.equal(k.on(), 'casque_2 corps epee_1');
   assert.equal(k.seen(), k.on());
 });
+
+/** Chevalier dont chaque jeu de planches a sa cellule ; `late` : fichiers en route, `arrive(jeu/pièce)` les termine. */
+function changing() {
+  const gpu = new Set(), late = new Map(), mixes = [];
+  const sizes = { bouclier: 100, epee2: 120, hache2: 140 };
+  const sheet = (set, name) => ({ meta: meta({ cell: [sizes[set], 75] }), texture: { image: { width: 1, height: 1 }, dispose() { gpu.delete(`${set}/${name}`); }, file: `${set}/${name}` } });
+  const renderer = { initTexture(t) { gpu.add(t.file); if (new Set([...gpu].map(f => f.split('/')[0])).size > 1) mixes.push([...gpu]); } };
+  const set = (id, pieces) => ({ id, names: ['corps', ...pieces], load: name => new Promise((ok, no) => late.set(`${id}/${name}`, { ok: () => ok(sheet(id, name)), no })) });
+  const sets = { bouclier: set('bouclier', ['casque_1', 'casque_2', 'epee_1', 'bouclier_1']), epee2: set('epee2', ['casque_1', 'casque_2', 'epee_longue']), hache2: set('hache2', ['casque_1', 'casque_2', 'hache_double']) };
+  const hero = new HeroLayers(renderer, sheet('bouclier', 'corps'), sets.bouclier);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const end = how => async (...files) => { for (const f of files) { late.get(f)[how](new Error('absente')); late.delete(f); await flush(); } };
+  return { hero, sets, late, mixes, arrive: end('ok'), fail: end('no'), flush, on: () => [...gpu].sort().join(' ') };
+}
+
+const SHIELD = 'bouclier/bouclier_1 bouclier/casque_1 bouclier/corps bouclier/epee_1';
+async function shielded() {
+  const k = changing();
+  void k.hero.setWorn(['casque_1', 'epee_1', 'bouclier_1'], k.sets.bouclier);
+  await k.arrive('bouclier/casque_1', 'bouclier/epee_1', 'bouclier/bouclier_1');
+  assert.equal(k.on(), SHIELD);
+  return k;
+}
+
+test('changer de style : l’ancien jeu reste entier jusqu’à ce que le nouveau soit là, puis tout change d’un coup', async () => {
+  const k = await shielded();
+  k.hero.play('idle', 3);
+  const done = k.hero.setWorn(['casque_1', 'epee_longue'], k.sets.epee2);
+  for (const f of ['epee2/epee_longue', 'epee2/corps']) { await k.arrive(f); assert.deepEqual([k.on(), k.hero.cell.w], [SHIELD, 100]); }
+  await k.arrive('epee2/casque_1');
+  assert.equal(await done, true);
+  assert.deepEqual([k.on(), k.hero.cell.w, k.hero.state.dir, k.mixes], ['epee2/casque_1 epee2/corps epee2/epee_longue', 120, 3, []]);
+  assert.ok(Object.values(k.hero.layers).every(l => l.mesh.visible));
+  assert.deepEqual(k.hero.worn, ['casque_1', 'epee_longue']);
+  // Retour au bouclier, puis à une autre pièce du même jeu.
+  void k.hero.setWorn(['casque_1', 'epee_1', 'bouclier_1'], k.sets.bouclier);
+  await k.arrive('bouclier/corps', 'bouclier/casque_1', 'bouclier/epee_1', 'bouclier/bouclier_1');
+  assert.deepEqual([k.on(), k.mixes], [SHIELD, []]);
+});
+
+test('changer d’avis en route : la dernière demande seule compte ; un fichier de l’autre jeu ne s’y mêle jamais', async () => {
+  const k = await shielded();
+  const a = k.hero.setWorn(['epee_longue'], k.sets.epee2);
+  await k.arrive('epee2/corps');
+  const b = k.hero.setWorn(['hache_double'], k.sets.hache2);
+  await k.arrive('epee2/epee_longue');
+  assert.deepEqual([await a, k.on()], [false, SHIELD]);
+  void k.hero.setWorn(['casque_2', 'epee_1', 'bouclier_1'], k.sets.bouclier);           // revenu au bouclier, un casque en route
+  await k.arrive('hache2/corps', 'hache2/hache_double');
+  assert.deepEqual([await b, k.on()], [false, SHIELD]);
+  const c = k.hero.setWorn(['casque_2', 'hache_double'], k.sets.hache2);
+  await k.arrive('hache2/corps', 'hache2/hache_double', 'hache2/casque_2');
+  assert.equal(await c, true);
+  await k.arrive('bouclier/casque_2');                                                   // trop tard : son jeu n'est plus là
+  assert.deepEqual([k.on(), k.mixes], ['hache2/casque_2 hache2/corps hache2/hache_double', []]);
+});
+
+test('jeu incomplet : la tenue d’avant reste entière, et l’échec le dit ; l’essai suivant ne redemande que ce qui manque', async () => {
+  const k = await shielded();
+  const lost = assert.rejects(k.hero.setWorn(['casque_1', 'epee_longue'], k.sets.epee2), e => e.set === true);
+  await k.arrive('epee2/corps', 'epee2/casque_1');
+  await k.fail('epee2/epee_longue');
+  await lost;
+  assert.deepEqual([k.on(), k.hero.worn.length], [SHIELD, 3]);
+  const again = k.hero.setWorn(['casque_1', 'epee_longue'], k.sets.epee2);
+  assert.deepEqual([...k.late.keys()], ['epee2/epee_longue']);
+  await k.arrive('epee2/epee_longue');
+  assert.deepEqual([await again, k.on()], [true, 'epee2/casque_1 epee2/corps epee2/epee_longue']);
+});
+
+test('changement de style arrivé pendant un combat : hors du GPU, montré à la fin ; tout se libère', async () => {
+  const k = await shielded();
+  void k.hero.setWorn(['hache_double'], k.sets.hache2);
+  k.hero.park();
+  await k.arrive('hache2/corps', 'hache2/hache_double');
+  assert.equal(k.on(), '');
+  k.hero.unpark();
+  assert.deepEqual([k.on(), k.mixes], ['hache2/corps hache2/hache_double', []]);
+  void k.hero.setWorn(['epee_1'], k.sets.bouclier);
+  k.hero.dispose();
+  await k.arrive('bouclier/corps', 'bouclier/epee_1');
+  assert.equal(k.on(), '');
+});

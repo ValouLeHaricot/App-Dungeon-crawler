@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  PIECES, NAMES, lootName, rollLoot, takeLoot, equip, rarityOf, rarityColor, bonusText, changes, bagRows, LOOT_GOLD,
+  PIECES, NAMES, lootName, rollLoot, takeLoot, equip, rarityOf, rarityColor, bonusText, changes, bagRows, handsNote, dress, LOOT_GOLD,
 } from './butin.js';
 import { newGame, maxHpOf, onVictory, GUARD } from './partie.js';
 import { ITEM_FOR } from '../regles/equipement.js';
@@ -15,7 +15,7 @@ const draws = (n, opts) => Array.from({ length: n }, (_, i) => rollLoot(makeRng(
 const start = () => new Set(['epee_1']);
 
 test('les 11 pièces : celles des planches du héros, liées à un objet, nommées, avec une icône', () => {
-  assert.deepEqual([...PIECES].sort(), json('hero/index.json').calques.filter(n => n !== 'corps').sort());
+  assert.deepEqual([...PIECES].sort(), [...new Set(['hero', 'hero-epee2', 'hero-hache2'].flatMap(d => json(`${d}/index.json`).calques))].filter(n => n !== 'corps').sort());
   assert.deepEqual([...PIECES].sort(), Object.keys(ITEM_FOR).sort());
   assert.deepEqual(Object.keys(NAMES).sort(), [...PIECES].sort());
   assert.deepEqual(json('icones/pieces.json').names.slice(0, PIECES.length), PIECES);
@@ -60,6 +60,60 @@ test('équiper : une pièce par emplacement, retoucher retire, jamais sans arme'
     assert.equal(new Set(slots).size, slots.length);
     assert.ok(slots.includes('epee'));
   }
+});
+
+test('Review Focus 3 — deux mains : une telle arme retire le bouclier, le bouclier remet la dernière arme à une main', () => {
+  for (const two of ['epee_longue', 'hache_double']) {
+    assert.deepEqual(equip(['epee_1', 'bouclier_1', 'casque_1'], two), ['casque_1', two]);
+    assert.deepEqual(equip([two, 'casque_1'], 'bouclier_1', 'hache_bucheron'), ['casque_1', 'bouclier_1', 'hache_bucheron']);
+    assert.deepEqual(equip([two], 'bouclier_1'), ['bouclier_1', 'epee_1']);
+    assert.deepEqual(equip([two], 'epee_1'), ['epee_1']);
+  }
+  assert.deepEqual(equip(['epee_longue'], 'hache_double'), ['hache_double']);
+  assert.deepEqual(equip(['hache_bucheron'], 'bouclier_1', 'epee_1'), ['hache_bucheron', 'bouclier_1']);
+  // Au hasard, dans tous les sens : jamais un bouclier avec une arme à deux mains, et l'arme à une main revient.
+  const rng = makeRng(8), g = newGame(1);
+  let last = 'epee_1';
+  for (let i = 0; i < 3000; i++) {
+    const piece = rng.pick(PIECES), had = g.worn;
+    dress(g, equip(g.worn, piece, g.oneHanded));
+    const weapon = g.worn.find(n => slotOf(n) === 'epee'), shield = g.worn.includes('bouclier_1');
+    assert.ok(weapon && !(shield && ['epee_longue', 'hache_double'].includes(weapon)));
+    if (piece === 'bouclier_1' && !had.includes(piece)) assert.ok(shield && weapon === last, `${had} → ${g.worn}`);
+    if (['epee_1', 'hache_bucheron'].includes(weapon)) last = weapon;
+    assert.equal(g.oneHanded, last);
+  }
+});
+
+test('bouclier trouvé, arme à deux mains en main : il va au sac, l’arme reste', () => {
+  let found = 0;
+  for (let seed = 1; seed < 400; seed++) {
+    const g = newGame(1);
+    g.owned.add('hache_double');
+    dress(g, ['hache_double']);
+    const r = takeLoot(g, 'guard', makeRng(seed));
+    if (r.piece !== 'bouclier_1') continue;
+    found++;
+    assert.deepEqual([r.worn, g.worn, g.owned.has('bouclier_1')], [false, ['hache_double'], true]);
+  }
+  assert.ok(found > 0);
+});
+
+test('le sac dit d’avance ce que devient l’autre main, et l’écart compte les deux effets', () => {
+  const plain = t => t.replaceAll('\u00a0', ' '), texts = (...a) => changes(...a).map(c => plain(c.text));
+  assert.equal(handsNote(['epee_1', 'bouclier_1'], 'epee_longue'), 'À deux mains : retire le bouclier');
+  assert.equal(handsNote(['epee_1'], 'hache_double'), 'À deux mains');
+  assert.equal(handsNote(['epee_longue'], 'bouclier_1', 'hache_bucheron'), 'Reprend l’arme à une main : Hache de bûcheron');
+  for (const [worn, piece] of [[['epee_1'], 'bouclier_1'], [['epee_longue'], 'epee_longue'], [['epee_longue'], 'epee_1'], [['epee_longue'], 'casque_1']]) assert.equal(handsNote(worn, piece, 'epee_1'), '', piece);
+  assert.deepEqual(texts(['epee_1', 'bouclier_1'], 'hache_double'), ['+20 % dégâts', '−42 % blocage']);
+  assert.deepEqual(texts(['hache_double'], 'bouclier_1', {}, 'hache_bucheron'), ['−7 % dégâts', '+42 % blocage']);
+  // Dans les rangées : l'arme gardée est celle de la partie.
+  const g = newGame(1);
+  g.owned = new Set(PIECES);
+  dress(g, ['hache_bucheron']);
+  dress(g, ['epee_longue']);
+  const shield = bagRows(g)[3].pieces[0];
+  assert.deepEqual([shield.note, shield.changes.map(c => plain(c.text))], ['Reprend l’arme à une main : Hache de bûcheron', ['−17 % dégâts']]);
 });
 
 test('trouvaille : pièce nouvelle au niveau 1, portée si l’emplacement est vide, sinon au sac ; sans soigner', () => {
@@ -165,7 +219,7 @@ test('bonus en français, tirés de l’objet lié', () => {
 
 test('niveaux : bonus et écarts du sac au niveau de chaque pièce', () => {
   assert.deepEqual([bonusText('casque_1', 2), bonusText('plastron_templier', 5), bonusText('epee_longue', 3)].map(t => t.replaceAll('\u00a0', ' ')),
-    ['+2 % de temps par geste', '+62 vie, 9 % d’armure', 'Dégâts ×1,55, brûle l’ennemi']);
+    ['+2 % de temps par geste', '+62 vie, 9 % d’armure', 'Dégâts ×1,71, brûle l’ennemi']);
   const g = newGame(1), cell = p => bagRows(g).flatMap(r => r.pieces).find(q => q.piece === p);
   g.owned = new Set(['epee_1', 'plastron_2', 'plastron_templier']);
   Object.assign(g, { levels: { epee_1: 1, plastron_2: 5, plastron_templier: 1 }, worn: ['epee_1', 'plastron_templier'] });

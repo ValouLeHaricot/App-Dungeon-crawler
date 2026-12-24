@@ -6,37 +6,27 @@ import { xpFor } from '../regles/niveaux.js';
 import { GESTURES } from '../regles/data.js';
 import { makeRng } from '../regles/util.js';
 import { profileFor } from '../regles/equipement.js';
+import { STYLES, styleOf, statsFor } from './styles.js';
+import { blindScene, strikesOf, shieldTrace } from './rejeu.js';
 
-// Animations disponibles (spec 6.7) : la scène factice répond à `has` comme la vraie.
-const CLIPS = {
-  hero: 'idle walk run attack slashr upper thrust finish dodge parry block hit death',
-  ghoul: 'idle walk run attack leap reap scream hit death knock',
-  skeleton: 'attack death hit idle run spin thrust walk',
-  jailer: 'attack charge death hit idle run scream slam walk',
-  king: 'attack cast combo death hit idle run scream sweep walk',
-};
-
-/** Scène factice : enregistre chaque appel `[méthode, ...arguments]`. */
-function fakeScene(foes) {
+/** Scène factice : enregistre chaque appel `[méthode, ...arguments]` ; animations d'après les planches livrées. */
+function fakeScene(foes, folder) {
   const calls = [];
-  const rec = (name) => (...args) => void calls.push([name, ...args]);
-  const scene = { calls };
-  for (const m of ['play', 'moveTo', 'hop', 'shot', 'slow', 'shake', 'flash', 'fx', 'ui', 'sfx']) scene[m] = rec(m);
-  scene.has = (actor, clip) => CLIPS[actor === 'hero' ? 'hero' : foes[actor].id].split(' ').includes(clip);
-  return scene;
+  return Object.assign(blindScene(foes, folder, (m, args) => void calls.push([m, ...args])), { calls });
 }
 
 const DT = 1 / 60;
 
-function make({ foes, auto = null, seed = 7, floorIndex = 0, cycle, worn = ['epee_1', 'bouclier_1'] }) {
-  const stats = heroStats(profileFor(worn), {});
-  const scene = fakeScene(foes);
+function make({ foes, auto = null, seed = 7, floorIndex = 0, cycle, worn = ['epee_1', 'bouclier_1'], skills = {} }) {
+  const stats = statsFor(worn, {}, skills), folder = STYLES[styleOf(worn)].combat;
+  const scene = fakeScene(foes, folder);
   let ended = null;
   let clock = 1000;
   const c = new Combat({
     scene,
     foes,
-    hero: { stats, hp: stats.maxHp, skills: {} },
+    hero: { stats, hp: stats.maxHp, skills, worn },
+    coups: strikesOf(folder),
     rng: makeRng(seed),
     floorIndex,
     cycle,
@@ -261,4 +251,152 @@ test('cycle : les ennemis ont plus de vie et frappent plus fort ; cycle 0 sans l
     assert.deepEqual(first, enemyScaled(id, 1, 1, 1));
     assert.ok(base.maxHp < first.maxHp && first.maxHp < second.maxHp && base.dmgMul < first.dmgMul && first.dmgMul < second.dmgMul, id);
   }
+});
+
+test('style bouclier : 200 combats rejoués à l’identique d’avant les styles, image par image', () => {
+  // Empreinte relevée sur le moteur d'avant (commit 1b62cd8) avec le même rejeu.js.
+  assert.equal(shieldTrace(Combat, Array.from({ length: 200 }, (_, i) => i + 1)), '634944a60faa1f1ed51ce319e20245c41d32ed198a6986afc81407945955d0d8');
+});
+
+const until = (m, cond) => { for (let i = 0; i < 60 * 120 && !cond(); i++) m.step(); assert.ok(cond(), 'jamais arrivé'); };
+const uiCalls = (m, event) => m.scene.calls.filter(c => c[0] === 'ui' && c[1] === event).map(c => c[2]);
+/** Combat prêt au choix, au premier tour. */
+function ready(opts) {
+  const m = make(opts);
+  m.c.start();
+  until(m, () => m.c.state.mode === 'choose');
+  return m;
+}
+/** Joue `act` avec des gestes à `offset` s de l'instant idéal ; au tour suivant, personne ne choisit. */
+function strike(m, act, offset = 0) {
+  m.c.auto = { offset, pick: () => 'rien' };
+  m.c.act(act);
+}
+const AXE = ['hache_double'], SWORD = ['epee_longue'], PACK = [{ id: 'ghoul' }, { id: 'skeleton' }, { id: 'ghoul' }];
+const lifeOf = c => c.list.map((f, i) => (i === c.cur ? c.s.ehp : f.ehp));
+
+test('boutons : les vrais nombres de chaque style', () => {
+  const subs = (worn, skills) => ready({ foes: [{ id: 'ghoul' }], worn, skills }).c.acts.map(a => a.sub);
+  assert.deepEqual(subs(['epee_1']), ['2 gestes, +1 souffle', '3 gestes, −2 souffles', 'Soigne, dégâts ÷ 2']);
+  assert.deepEqual(subs(SWORD), ['3 gestes, +1 souffle', '3 gestes, −2 souffles', 'Soigne, dégâts ÷ 2']);
+  assert.deepEqual(subs(AXE), ['2 gestes, +1 souffle', '2 gestes, frappe tout le groupe, −2 souffles', 'Soigne, dégâts −20 %']);
+  assert.equal(subs(SWORD, { double: 2 })[0], '5 gestes, +1 souffle');
+  for (const [worn, n] of [[['epee_1'], 2], [SWORD, 3], [AXE, 2]]) {
+    const m = ready({ foes: [{ id: 'ghoul' }], worn });
+    m.c.act('light');
+    assert.equal(uiCalls(m, 'seq').at(-1).list.length, n);
+  }
+});
+
+test('Review Focus 5 — coup de bouclier : ni affiché ni jouable sans bouclier, appris ou non ; il revient avec', () => {
+  const skills = { bouclier: 1, tourbillon: 1 };
+  for (const worn of [['epee_1'], SWORD, AXE]) {
+    const m = ready({ foes: [{ id: 'ghoul' }], worn, skills });
+    assert.deepEqual(m.c.acts.map(a => a.id), ['light', 'heavy', 'guard', 'tourbillon']);
+    m.c.act('bouclier');
+    assert.equal(m.c.state.mode, 'choose');
+  }
+  const m = ready({ foes: [{ id: 'ghoul' }], skills });
+  assert.ok(m.c.acts.some(a => a.id === 'bouclier'));
+  m.c.act('bouclier');
+  assert.equal(m.c.state.mode, 'battle');
+});
+
+test('Review Focus 4 — tournoiement : chaque créature vivante touchée, son chiffre sur elle ; les mortes, non', () => {
+  for (const foes of [PACK.slice(0, 1), PACK.slice(0, 2), PACK]) {
+    for (const dead of foes.length === 3 ? [[], [1], [2]] : [[]]) {
+      const m = ready({ foes, worn: AXE });
+      for (const i of dead) Object.assign(m.c.list[i], { ehp: 0, dead: true });
+      const before = lifeOf(m.c), at = m.scene.calls.length;
+      strike(m, 'heavy');
+      until(m, () => uiCalls(m, 'seqMark').length === 1);
+      const nums = m.scene.calls.slice(at).filter(c => c[0] === 'ui' && c[1] === 'num').map(c => c[2]), alive = foes.map((f, i) => i).filter(i => !dead.includes(i));
+      assert.deepEqual(nums.map(n => n.actor).sort(), alive);
+      const lost = before.map((v, i) => v - lifeOf(m.c)[i]);
+      assert.deepEqual(alive.map(i => lost[i]), alive.map(i => nums.find(n => n.actor === i).text));
+      for (const i of alive.filter(i => i)) assert.ok(lost[i] < lost[0], 'la créature visée prend le plus');
+      for (const i of dead) assert.equal(lost[i], 0);
+      assert.equal(m.c.s.perf, 1, 'un geste, une perfection');
+    }
+  }
+});
+
+test('Review Focus 4 — tournoiement : la créature visée meurt, le tour continue ; elle ne joue plus, les autres attaquent', () => {
+  const m = ready({ foes: PACK, worn: AXE, cycle: 3 });
+  m.c.s.ehp = 5;
+  strike(m, 'heavy');
+  until(m, () => m.c.state.mode === 'choose' || m.ended());
+  assert.equal(uiCalls(m, 'seqMark').filter(Boolean).length >= 2, true, 'les deux gestes sont joués');
+  assert.deepEqual([m.c.list[0].dead, m.c.alive(), m.c.cur], [true, [1, 2], 1]);
+  assert.deepEqual([...attackersOf(m.scene.calls)].sort(), [1, 2]);
+  assert.equal(m.scene.calls.filter(c => c[0] === 'play' && c[1] === 0 && c[2] === 'death').length + m.scene.calls.filter(c => c[0] === 'play' && c[1] === 0 && c[2] === 'knock').length, 1);
+});
+
+test('Review Focus 4 — tournoiement : les dernières créatures tombent ensemble, au premier ou au second geste : victoire, tout compté', () => {
+  for (const life of [1, 60]) {
+    const m = ready({ foes: PACK, worn: AXE });
+    m.c.s.ehp = life;
+    m.c.list[1].ehp = m.c.list[2].ehp = Math.min(life, 40);
+    strike(m, 'heavy');
+    until(m, () => m.ended());
+    assert.deepEqual([m.ended().won, m.ended().xp, attackersOf(m.scene.calls).size], [true, 2 * xpFor('ghoul') + xpFor('skeleton'), 0], `${life}`);
+  }
+});
+
+test('tournoiement : coup final seulement quand il reste une créature, porté sur elle', () => {
+  const finals = foes => {
+    const m = ready({ foes, worn: AXE });
+    strike(m, 'heavy');
+    until(m, () => uiCalls(m, 'seq').some(s => s?.foe) || m.ended());
+    return m.scene.calls.filter(c => c[0] === 'shot' && c[1] === 'final').length;
+  };
+  assert.deepEqual([finals([{ id: 'jailer' }]), finals([{ id: 'jailer' }, { id: 'jailer' }])], [1, 0]);
+  const m = ready({ foes: [{ id: 'ghoul' }, { id: 'jailer' }], worn: AXE });
+  m.c.s.ehp = 5;
+  strike(m, 'heavy');
+  until(m, () => m.scene.calls.some(c => c[0] === 'shot' && c[1] === 'final'));
+  assert.ok(m.scene.calls.some(c => c[0] === 'moveTo' && c[1] === 'hero' && c[2].front === 1), 'il va jusqu’à elle');
+});
+
+/** Un tour ennemi, contre un geôlier : toucher juste à `offset` s de l'instant idéal. */
+function foeTurn(worn, offset, act = 'light') {
+  const m = ready({ foes: [{ id: 'jailer' }], worn });
+  strike(m, act, offset);
+  until(m, () => m.c.state.mode === 'choose' || m.ended());
+  return m;
+}
+
+test('épée longue : une parade parfaite déclenche une riposte visible ; pas une parade moyenne, ni un autre style', () => {
+  const ripostes = m => uiCalls(m, 'msg').filter(x => x.text === 'Riposte').length;
+  const m = foeTurn(SWORD, 0);
+  assert.equal(ripostes(m), 1);
+  const at = m.scene.calls.findIndex(c => c[0] === 'ui' && c[1] === 'msg' && c[2].text === 'Riposte'), after = m.scene.calls.slice(at, at + 200);
+  assert.ok(after.some(c => c[0] === 'play' && c[1] === 'hero' && c[2] === 'tap'), 'le chevalier frappe');
+  const hit = after.find(c => c[0] === 'ui' && c[1] === 'num' && c[2].actor === 0);
+  assert.ok(hit[2].text > 10, `la créature perd ${hit[2].text}`);
+  assert.deepEqual([ripostes(foeTurn(SWORD, 0.12)), ripostes(foeTurn(AXE, 0)), ripostes(foeTurn(['epee_1', 'bouclier_1'], 0))], [0, 0, 0]);
+});
+
+test('riposte mortelle : la créature tombe une fois, et c’est la victoire', () => {
+  const m = ready({ foes: [{ id: 'jailer' }], worn: SWORD });
+  m.c.s.ehp = 14;
+  strike(m, 'guard');
+  until(m, () => m.ended());
+  assert.equal(m.ended().won, true);
+  assert.equal(m.scene.calls.filter(c => c[0] === 'play' && c[1] === 0 && c[2] === 'death').length, 1);
+});
+
+test('garde faible de la hache : un geste « Bien » et « Garde » protègent moins qu’à l’épée longue, mais toujours un peu', () => {
+  const taken = (worn, res, guard) => {
+    const m = ready({ foes: [{ id: 'jailer' }], worn }), hp = m.c.s.hp;
+    m.c.s.guard = guard;
+    m.c.cue = { res };
+    m.c.foeHits('left', 40, false);
+    return hp - m.c.s.hp;
+  };
+  for (const guard of [false, true]) {
+    assert.ok(taken(AXE, 'good', guard) > taken(SWORD, 'good', guard) && taken(SWORD, 'good', guard) > taken(['epee_1', 'bouclier_1'], 'good', guard), `${guard}`);
+    assert.ok(taken(AXE, 'good', guard) < taken(AXE, 'miss', guard) && taken(AXE, 'perfect', guard) === 0);
+  }
+  assert.deepEqual([taken(AXE, 'miss', true), taken(SWORD, 'miss', true), taken(AXE, 'miss', false)], [32, 20, 40]);
 });

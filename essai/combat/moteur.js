@@ -399,7 +399,7 @@ export class Combat {
     let dmgBase = move.dmg;
     // Les compétences gardent le rythme de La Crypte, quel que soit le style.
     const pace = kind === 'light' || heavy ? move.gap : HERO_MOVES.light.gap;
-    if (kind === 'tourbillon') (n = 4), (gapMul = 0.72), (dmgBase = 9 * (1 + 0.4 * sk.tourbillon));
+    if (kind === 'tourbillon') (n = 4), (gapMul = 0.72), (dmgBase = this.skillDmg(9) * (1 + 0.4 * sk.tourbillon));
     if (kind === 'sang') (n = 3), (dmgBase = 10);
     if (kind === 'bouclier') (n = 1), (dmgBase = 6 + (sk.bouclier > 1 ? 15 : 0));
     const seq = [];
@@ -571,6 +571,11 @@ export class Combat {
     for (const i of struck) this.play(i, 'idle', null, 1, 0.2);
     yield* wait(0.15);
     yield* this.foeTurn();
+  }
+
+  /** Dégâts `base` d'une compétence de La Crypte, à la mesure des coups lourds du style. */
+  skillDmg(base) {
+    return (base * this.style.heavy.dmg) / HERO_MOVES.heavy.dmg;
   }
 
   /** Tournoiement (`move`) : le même coup touche chaque créature vivante, la visée d'abord et le plus fort. Renvoie vrai s'il n'en reste aucune. */

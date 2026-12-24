@@ -31,12 +31,15 @@ test('emplacements : une hache occupe celui de l\'arme, le capuchon celui du cas
 test('emplacements : un préfixe inconnu est refusé, chaque pièce livrée a le sien', () => {
   assert.throws(() => slotOf('cape_1'), /cape_1.*emplacement inconnu/);
   assert.throws(() => slotOf('toString_1'), /emplacement inconnu/);
-  for (const dir of ['hero', 'hero-combat']) {
+  const seen = new Set();
+  for (const dir of ['hero', 'hero-epee2', 'hero-hache2', 'hero-combat', 'hero-combat-epee2', 'hero-combat-hache2']) {
     const { calques } = JSON.parse(readFileSync(new URL(`../assets/${dir}/index.json`, import.meta.url), 'utf8'));
     const pieces = calques.filter(n => n !== 'corps');
-    assert.ok(pieces.length >= 11);
+    assert.equal(pieces.length, dir.includes('2') ? 7 : 9, dir);      // une arme à deux mains n'est que dans son propre jeu
+    for (const name of pieces) seen.add(name);
     for (const name of pieces) assert.ok(Object.values(SLOT_OF).includes(slotOf(name)), `${dir}/${name}`);
   }
+  assert.equal(seen.size, 11);
 });
 
 test('tenue la plus lourde : un calque par emplacement, le plus lourd, plus le corps', () => {

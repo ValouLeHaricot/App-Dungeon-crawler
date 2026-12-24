@@ -14,7 +14,7 @@ const saveWith = more => ({ ...newSave(), ...more });
 const runWith = more => ({ seed: 5, floorIndex: 1, hp: 60, level: 2, xp: 3, skills: { fer: 1 }, taken: [0, 'guard'], ...more });
 
 test('première visite : épée rouillée de niveau 1, ni or ni partie en cours', () => {
-  assert.deepEqual(newSave(), { v: 1, gold: 0, owned: ['epee_1'], levels: { epee_1: 1 }, worn: ['epee_1'], cycle: 0, run: null });
+  assert.deepEqual(newSave(), { v: 1, gold: 0, owned: ['epee_1'], levels: { epee_1: 1 }, worn: ['epee_1'], oneHanded: 'epee_1', cycle: 0, run: null });
   assert.deepEqual(load(memory()), newSave());
 });
 
@@ -69,6 +69,17 @@ test('Review Focus 1 — pièces disparues du jeu, en double, non possédées, d
     [['casque_1', 'casque_2', 'epee_1'], { casque_1: 4, casque_2: 1, epee_1: 1 }, ['casque_1', 'epee_1']]);
   // Liste des pièces abîmée, niveaux intacts : aucune pièce perdue.
   assert.deepEqual([...repair(saveWith({ owned: null, levels: { epee_1: 2, bouclier_1: 3 } })).owned].sort(), ['bouclier_1', 'epee_1']);
+});
+
+test('arme à deux mains : jamais de bouclier avec ; dernière arme à une main gardée si elle est possédée', () => {
+  const owned = ['epee_1', 'hache_bucheron', 'epee_longue', 'bouclier_1'], of = more => { const r = repair(saveWith({ owned, ...more })); return [r.worn, r.oneHanded]; };
+  assert.deepEqual(of({ worn: ['epee_longue', 'bouclier_1'], oneHanded: 'hache_bucheron' }), [['epee_longue'], 'hache_bucheron']);
+  assert.deepEqual(of({ worn: ['bouclier_1', 'epee_longue'], oneHanded: 'hache_double' }), [['epee_longue'], 'epee_1']);
+  for (const bad of [undefined, null, 3, 'epee_longue', 'casque_1', {}]) assert.deepEqual(of({ worn: ['epee_longue'], oneHanded: bad }), [['epee_longue'], 'epee_1'], String(bad));
+  assert.deepEqual(of({ worn: ['hache_bucheron', 'bouclier_1'], oneHanded: 'epee_1' }), [['hache_bucheron', 'bouclier_1'], 'hache_bucheron']);
+  // Aller-retour par la partie.
+  const game = startRun(repair(saveWith({ owned, worn: ['epee_longue'], oneHanded: 'hache_bucheron' })), 3);
+  assert.deepEqual([game.oneHanded, snapshot(game).oneHanded, snapshot(game).worn], ['hache_bucheron', 'hache_bucheron', ['epee_longue']]);
 });
 
 test('Review Focus 1 — partie en cours : réparée, ou oubliée si l’étage ne peut pas être refait ; le profil reste', () => {
