@@ -140,8 +140,9 @@
   #combat .c-msg.foe { color: #f29936; font-size: 18px; }
   @keyframes c-pop { from { transform: scale(1.4); } to { transform: scale(1); } }
   #combat .c-toast {
-    position: absolute; left: 0; right: 0; top: 64px; margin: 0; text-align: center; pointer-events: none;
-    font-size: 13px; color: #d6bba6; text-shadow: 0 2px 0 #03030b;
+    position: absolute; left: 50%; top: 64px; transform: translateX(-50%); margin: 0; pointer-events: none;
+    box-sizing: border-box; width: max-content; max-width: calc(100% - 20px); padding: 4px 10px; text-align: center;
+    font-size: 13px; color: #d6bba6; background: #15141f; border: 2px solid #453635;
   }
   /* Tiers bas : suite de gestes, vie et souffle, actions. */
   #combat .c-bas {

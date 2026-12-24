@@ -29,7 +29,7 @@ export class Adventure {
    * `page` : ce que main.js fournit —
    *   openBattle(opts) (libère d'abord les planches d'exploration : budget de 120 Mo), transition, screens (LevelScreens), freeze(oui) (commandes cachées ou rendues),
    *   arrive() (chevalier à l'entrée, caméra posée), floorBuilt() (nouvel étage en place), wornChanged() → Promise,
-   *   otherBytes() (GPU hors monstres), onScreen(gx, gy) (un monstre là serait tout entier à l'écran), notice(texte),
+   *   fightLikely() (un monstre se lance à la poursuite du chevalier, ou le touche), otherBytes() (GPU hors monstres), onScreen(gx, gy) (un monstre là serait tout entier à l'écran), notice(texte),
    *   hideNotice(texte), hint(texte), gained(butin) (takeLoot : pièce ou or qui vient d'être gagné), found(butin) (l'annoncer).
    */
   constructor({ game, renderer, scene, lightUniforms, decor, sheets, player, radius, rng, auto = null, noMonsters = false, page }) {
@@ -163,6 +163,7 @@ export class Adventure {
       if (!this.creatures.awake(f.id)) continue;
       const mayStart = this.level.fog.shade(tile(f.ai.gx), tile(f.ai.gy)) === 1 && this.page.onScreen(f.ai.gx, f.ai.gy);
       const ai = foeAt(this.game, f.index).ai = stepMonster(f.ai, this.player, dt, this.blockedForFoes, mayStart);
+      if (ai.mode === 'chase' && f.ai.mode !== 'chase') this.page.fightLikely();
       if (ai.contact) { void this.encounter(f.index); return; }
     }
     this.checkChests();
@@ -227,6 +228,7 @@ export class Adventure {
     const foe = foeAt(this.game, index);
     foe.ai = { ...foe.ai, anim: 'idle' };
     this.prepareFight(foe.encounter.foes.map(f => f.id));       // le temps de la transition
+    this.page.fightLikely();
     await this.page.transition.play('enter');
     await this.fight(index);
   }

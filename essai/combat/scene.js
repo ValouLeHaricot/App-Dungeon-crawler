@@ -1,4 +1,4 @@
-// Écran de combat pixel art : l'arène (décor existant), le chevalier et 1 à 3 créatures en sprites, la
+// Écran de combat pixel art : le décor peint de l'étage (arene.js), le chevalier et 1 à 3 créatures en sprites, la
 // caméra 2D (camera.js), les effets pixel (effets.js), l'interface (interface.js) et les bruitages de
 // La Crypte (sons/audio.js). Implémente l'interface `Scene` que pilote le moteur (moteur.js).
 //
@@ -6,18 +6,18 @@
 // déplacements et effets avancent de ce pas ; la caméra, les torches et les messages au temps réel.
 import * as THREE from 'three';
 import { HeroLayers } from '../hero.js';
-import { GAME, gridToScreen, topLeftFor, drawOrder } from '../iso.js';
+import { GAME, topLeftFor } from '../iso.js';
 import {
-  Sprite, loadTexture, placeDecor, makeLightUniforms, makePost, torchFlicker, lightFlames, MAX_LIGHTS,
+  Sprite, loadTexture, makeLightUniforms, makePost, torchFlicker, DK, QUAD, TORCH, MAX_LIGHTS,
 } from '../rendu.js';
-import { loadJSON } from '../chargement.js';
+import { loadJSON, prefetch } from '../chargement.js';
 import { textureBytes, MAX_TEXTURE_SIDE } from '../memoire.js';
 import { Camera, shotTarget } from './camera.js';
 import { Effects, C } from './effets.js';
 import { CombatUI } from './interface.js';
 import { Gestures } from './gestes.js';
 import { Combat } from './moteur.js';
-import { arenaDecor, homeOf, dirOf, frontOf } from './arene.js';
+import { backdropFor, PLAIN, SHADOW, BODY, toWorld, homeOf, gazeOf, frontOf, asideFor, entranceOf } from './arene.js';
 import { sfx } from '../sons/audio.js';
 import { heroStats } from '../regles/regles.js';
 import { profileFor } from '../regles/equipement.js';
@@ -27,10 +27,16 @@ import { ENEMIES } from '../regles/data.js';
 const METER = 60;                 // pixels du monde par mètre de La Crypte (chevalier ≈ 1,85 m, 112 px)
 const SHAKE_PX = 40;              // tremblement : pixels de jeu par unité de La Crypte
 const LOOPS = new Set(['idle', 'walk', 'run']);
-// Lumière d'appoint sur le chevalier : il montre son dos à la lumière cuite de face et se tient le plus
-// loin des torches ; sans elle il paraît plus sombre que les créatures (rayon, intensité).
-const FILL = { r: 150, k: 1.5 };
-const TORCH_DIM = 0.6;            // les torches de l'arène sont près de l'affrontement : moins fortes que dans la salle
+// Éclairage des personnages, accordé au décor peint : une ambiance chaude, la lueur de chaque torche peinte qui descend
+// sur le sol devant elle (`y` : hauteur dans l'image, rayon, intensité), et une lumière d'appoint sur le chevalier : il
+// montre son dos à la lumière cuite de face et se tient le plus loin des torches ; sans elle il paraît plus sombre que
+// les créatures. L'image, elle, porte déjà sa lumière : elle est montrée telle quelle.
+const AMBIENT = new THREE.Color(0.76, 0.6, 0.49);
+const TORCHLIGHT = { y: 250, r: 340, k: 1.15 };
+const FILL = { r: 150, k: 1.6 };
+const HALO = { r: 11 * DK, k: 0.32 };   // halo discret autour des flammes peintes (rayon, intensité)
+const BACKDROP_WAIT = 500;        // ms : tout le reste prêt, le décor en retard n'est plus attendu ; il viendra en cours de combat
+const ASIDE_TIME = 0.3;           // s : un monstre s'écarte devant le chevalier, et revient
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels de flamme émissifs autour de chaque point
 // Ruling C17 : la garde du chevalier (« En garde », armé des créatures). Vu en mouvement, 'block' lève
 // le bouclier au-dessus du casque, vu par la tranche depuis k = 5 : il se lit comme une caisse sur la
@@ -39,13 +45,48 @@ const HERO_GUARD = 'idle';
 const NUM_COLOR = { perfect: C.spark, good: C.bone, miss: C.boneDim, heal: C.sparkHot, poison: C.orange };
 const sizeOf = id => (ENEMIES[id]?.boss ? 1.3 : id === 'jailer' ? 1.18 : 1);   // La Crypte
 
+/** Ombre de contact : ellipse au sol en pixels, plus dense au milieu. */
+function shadowTexture() {
+  const { rx, ry } = SHADOW, cv = document.createElement('canvas');
+  cv.width = 2 * rx; cv.height = 2 * ry;
+  const g = cv.getContext('2d');
+  for (let y = 0; y < cv.height; y++) {
+    for (let x = 0; x < cv.width; x++) {
+      const d = Math.hypot((x + 0.5 - rx) / rx, (y + 0.5 - ry) / ry);
+      if (d > 1) continue;
+      g.fillStyle = `rgba(3, 3, 11, ${d > 0.72 ? 0.3 : 0.55})`;
+      g.fillRect(x, y, 1, 1);
+    }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.magFilter = t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  return t;
+}
+
+/** Image plate non éclairée (décor, ombres), en pixels du monde. */
+function flatMesh(map, w, h, transparent) {
+  const mesh = new THREE.Mesh(QUAD, new THREE.MeshBasicMaterial({ map, transparent, depthTest: false, depthWrite: false }));
+  mesh.frustumCulled = false;
+  mesh.scale.set(w, h, 1);
+  return mesh;
+}
+
+/** Demande d'avance le décor de combat de l'étage (compressé : rien sur le GPU). Ne rejette jamais. */
+export async function prefetchBackdrop(floorIndex) {
+  await prefetch('fonds/index.json', { priority: 'low' });
+  const index = await loadJSON('fonds/index.json').catch(() => null);
+  const file = index?.[backdropFor(floorIndex, index)]?.file;
+  if (file) await prefetch(`fonds/${file}`, { priority: 'low' });
+}
+
 /** Un acteur : planche(s) composée(s) par HeroLayers, posée comme un sprite éclairé. */
 class Actor {
   constructor(key, id, layers, lightUniforms, home) {
     this.key = key;
     this.id = id;
     this.layers = layers;
-    this.dir = dirOf(key);
+    this.dir = layers.meta.anims.idle.rects.findIndex(frames => frames?.length);   // la planche n'a qu'une direction
     this.sprite = new Sprite(layers.texture, layers.cell.w, layers.cell.h, lightUniforms);
     this.home = { ...home };
     this.pos = { ...home };
@@ -62,8 +103,7 @@ class Actor {
     const idle = layers.meta.anims.idle.rects[this.dir].filter(r => r[2] > 0);
     this.h = Math.round(layers.anchor.y - Math.min(...idle.map(r => r[5])));
     this.w = Math.round(Math.max(...idle.map(r => r[2])) * 0.8);
-    const f = Math.cos(Math.atan2(-40, 80));    // regard à l'écran : k = 5 vers le haut à droite
-    this.face = this.dir === 5 ? { x: f, y: -Math.sqrt(1 - f * f) } : { x: -f, y: Math.sqrt(1 - f * f) };
+    this.face = gazeOf(key);
   }
 
   has(clip) { return !!this.layers.meta.anims[clip]; }
@@ -87,17 +127,21 @@ class Actor {
     this.tween = { from: { ...this.pos }, to: { ...to }, dur, t: 0, height };
   }
 
+  /** À terre : la chute est finie. */
+  get down() {
+    return (this.clip === 'death' || this.clip === 'knock') && this.layers.frame === this.layers.meta.anims[this.clip].frames - 1;
+  }
+
   /** Point du monde (pixels) : pieds, avec saut, impulsion et esquive. */
   get feet() {
-    const s = gridToScreen(this.pos.gx, this.pos.gy);
+    const s = toWorld(this.pos);
     return { x: s.x + this.kick.x + this.side.x, y: s.y + this.kick.y + this.side.y };
   }
 
   /** Point du corps : `Head`, `Spine02` (poitrine) ou les pieds. */
   bone(name) {
     const f = this.feet;
-    const k = name === 'Head' ? 0.85 : name === 'Spine02' ? 0.55 : 0;
-    return { x: f.x, y: f.y - this.lift - this.h * k };
+    return { x: f.x, y: f.y - this.lift - this.h * (BODY[name] ?? 0) };
   }
 
   update(dt) {
@@ -108,7 +152,11 @@ class Actor {
       const k = Math.min(1, tw.t / tw.dur);
       this.pos = { gx: tw.from.gx + (tw.to.gx - tw.from.gx) * k, gy: tw.from.gy + (tw.to.gy - tw.from.gy) * k };
       this.lift = tw.height * 4 * k * (1 - k);
-      if (k >= 1) { this.tween = null; this.lift = 0; }
+      if (k >= 1) {
+        this.tween = null;
+        this.lift = 0;
+        if (this.clip === tw.stepping) this.play('idle');
+      }
     }
     // Ressort de l'impulsion, esquive vers sa cible, teinte qui retombe.
     const kk = this.kick;
@@ -159,11 +207,10 @@ class Actor {
 }
 
 /**
- * Écran de combat. `shared` : { renderer, gameTarget, decor (pièces chargées par la salle, partagées),
- * layer (élément DOM de la couche de combat), view: () => disposition courante (main.js), present(postScene) }.
+ * Écran de combat. `shared` : { renderer, gameTarget, layer (élément DOM de la couche de combat), view: () => disposition courante (main.js), present(postScene) }.
  * Renvoie { openBattle, frame(dt), active, debug }.
  */
-export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, present }) {
+export function makeBattleScreen({ renderer, gameTarget, layer, view, present }) {
   let battle = null;
   let opening = false;   // mise en place en cours (chargements)
   let halted = false;    // jeu arrêté pour de bon : la pause ne se lève plus
@@ -180,24 +227,26 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
    * d'après la tenue `worn` sinon) ; `worn` : pièces portées (calques de assets/hero-combat).
    * `exit(result)` : attendu (promesse) une fois le combat fini, avant de fermer l'écran — l'écran de
    * combat reste dessiné pendant ce temps (écrans de fin, transition de sortie).
-   * Options de test : `auto` (jeu automatique du moteur), `seed`, `floorIndex`.
+   * `floorIndex` : étage, qui choisit le décor. Options de test : `auto` (jeu automatique du moteur), `seed`.
    * Résout { won, hp, perfects, xp, gold } une fois l'écran de fin passé (onEnd aussi appelé).
    */
   async function openBattle({ foes, hero = {}, worn = [], onEnd = () => {}, exit = null, auto = null, seed = Date.now() % 1e9, floorIndex = 0 }) {
     if (battle || opening) throw new Error('un combat est déjà ouvert');
     opening = true;
     const list = foes.slice(0, 3).map(f => (typeof f === 'string' ? { id: f } : f));
-    const lightUniforms = makeLightUniforms();
+    const lightUniforms = { ...makeLightUniforms(), ambient: { value: AMBIENT } };
     const scene = new THREE.Scene();
     const camera3 = new THREE.OrthographicCamera(0, 1, 0, -1, -10, 10);
-    const post = makePost(gameTarget, GAME);
+    const post = makePost(gameTarget, GAME, { vignette: 0 });
     // Tout ce que le combat crée, libéré à la fin — ou dès un échec de la mise en place (planche
     // introuvable, erreur du moteur…) : rien ne reste sur le GPU, la couche de combat se referme.
-    const groups = { floor: [], back: [] };
+    let backdrop = null, closed = false;   // backdrop : { name, mesh, texture } une fois l'image arrivée
+    const shadow = shadowTexture(), shadows = new Map();
     const species = new Map();
     const actors = {};
     let heroLayers = null, effects = null, ui = null, gestures = null, listening = null;
     function dispose() {
+      closed = true;
       gestures?.disable();
       if (listening) {
         layer.removeEventListener('pointerdown', listening.onDown);
@@ -217,20 +266,31 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       // au lieu de l'ajouter (et de l'envoyer au GPU).
       heroLayers?.dispose();
       for (const sp of species.values()) sp.texture.dispose();   // planches chargées sans acteur (échec)
-      for (const g of Object.values(groups)) for (const it of g) it.sprite.mesh.material.dispose();
+      for (const mesh of shadows.values()) mesh.material.dispose();
+      shadow.dispose();
+      backdrop?.mesh.material.dispose();
+      backdrop?.texture.dispose();
       post.mesh.material.dispose();
       post.mesh.geometry.dispose();
     }
     try {
 
-      // Décor : sol (5 × 5, plus le sol décoratif devant), murs du fond, arche, 2 torches.
-      const flames = [];
-      for (const p of arenaDecor()) {
-        const { sprite, flames: lit } = placeDecor(decor[p.name], p.name, gridToScreen(p.gx, p.gy), lightUniforms, p.flip);
-        scene.add(sprite.mesh);
-        groups[p.group].push({ ...p, sprite });
-        flames.push(...lit);
-      }
+      // Décor peint de l'étage : s'il tarde ou se perd, le combat s'ouvre sur un fond uni ; il s'affiche en arrivant.
+      let place = PLAIN;
+      const paint = color => { scene.background = new THREE.Color().setStyle(color, THREE.LinearSRGBColorSpace); };
+      paint(place.fill);
+      const painted = (async () => {
+        const index = await loadJSON('fonds/index.json'), name = backdropFor(floorIndex, index);
+        const texture = await loadTexture(`fonds/${index[name].file}`);
+        if (closed) { texture.dispose(); return; }
+        place = index[name];
+        paint(place.fill);
+        const mesh = flatMesh(texture, place.w, place.h, false);
+        mesh.position.set(place.w / 2, -place.h / 2, 0);
+        mesh.renderOrder = -1;
+        scene.add(mesh);
+        backdrop = { name, mesh, texture };
+      })().catch(err => console.warn(`décor de combat : ${err.message}`));
 
       // Planches : tenue de combat du chevalier, une planche par espèce de créature (partagée). Toutes demandées
       // ensemble ; une pièce perdue fait échouer setWorn, plus bas.
@@ -248,28 +308,28 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
         return new Actor(i, f.id, layers, lightUniforms, homeOf(i, list.length));
       });
       foeActors.forEach((a, i) => (actors[i] = a));
-      for (const a of Object.values(actors)) scene.add(a.sprite.mesh);
+      for (const a of Object.values(actors)) {
+        const mesh = flatMesh(shadow, 2 * Math.round(SHADOW.rx * a.size), 2 * Math.round(SHADOW.ry * a.size), true);
+        mesh.renderOrder = 2;
+        shadows.set(a, mesh);
+        scene.add(mesh, a.sprite.mesh);
+      }
       // Le chevalier entre en courant (le moteur le fait courir jusqu'à sa place).
-      actors.hero.pos = { gx: actors.hero.home.gx + 1.2, gy: actors.hero.home.gy + 1.2 };
+      actors.hero.pos = entranceOf();
+      await Promise.race([painted, new Promise(done => { setTimeout(done, BACKDROP_WAIT); })]);
 
-      const floorOrder = groups.floor.length + 1;
+      const floorOrder = 1;           // taches de sang : sur le décor, sous les ombres (2) et les acteurs
       effects = new Effects(scene, { floorOrder, topOrder: 1000 });
       ui = new CombatUI(layer, { onAct: id => combat?.act(id) });
       layer.hidden = false;
 
       let combat = null;
       const actor = k => actors[k];
-      const alive = () => (combat ? combat.alive() : list.map((_, i) => i));
       const box = a => ({ x: a.feet.x, y: a.feet.y, w: a.w, h: a.h });
       const camera = new Camera({
         view: GAME,
-        plan: name => {
-          const cur = combat ? combat.cur : 0;
-          const foesBoxes = alive().map(i => box(actors[i]));
-          const target = box(actors[cur]);
-          const attacker = name === 'foe' ? target : box(actors.hero);
-          return shotTarget(name, { view: GAME, hero: box(actors.hero), foes: foesBoxes.length ? foesBoxes : [target], attacker, target });
-        },
+        backdrop: PLAIN,              // mêmes mesures pour tous les décors
+        plan: name => shotTarget(name, { view: GAME, backdrop: PLAIN, hero: box(actors.hero), target: box(actors[combat ? combat.cur : 0]) }),
       });
       let flash = 0;
       const blade = () => {
@@ -282,7 +342,25 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       const spot = (who, s) => {
         if (s === 'home') return actor(who).home;
         const target = actor(s.front), me = actor(who);
-        return frontOf(target.pos, me.home, Math.max(me.size, target.size));
+        return frontOf(target.pos, who, Math.max(me.size, target.size));
+      };
+
+      /** Un monstre qui n'est pas visé laisse au chevalier la place d'où il frappe ; il la reprend quand il recule. */
+      const makeRoom = s => {
+        for (const i of combat.alive()) {
+          const foe = actors[i];
+          if (s !== 'home' && i === s.front) continue;
+          const to = s === 'home' ? foe.aside && foe.home : asideFor(spot('hero', s), foe.home);
+          if (!to) continue;
+          foe.aside = s !== 'home';
+          foe.play('walk');
+          foe.moveTo(to, ASIDE_TIME);
+          foe.tween.stepping = 'walk';       // arrivé, il se remet en garde
+        }
+      };
+      const goTo = (a, s, dur, height = 0) => {
+        actor(a).moveTo(spot(a, s), dur, height);
+        if (a === 'hero') makeRoom(s); else actor(a).aside = false;
       };
 
       const scenery = {
@@ -291,9 +369,10 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
           actor(a).play(clip, opts);
         },
         has: (a, clip) => actor(a).has(clip),
-        moveTo: (a, s, dur) => actor(a).moveTo(spot(a, s), dur),
-        hop: (a, s, dur, height) => actor(a).moveTo(spot(a, s), dur, height * METER),
-        shot: (name, speed) => camera.shot(name, speed),
+        moveTo: (a, s, dur) => goTo(a, s, dur),
+        hop: (a, s, dur, height) => goTo(a, s, dur, height * METER),
+        // Seul le cri d'un gardien (geôlier, roi) rapproche la caméra ; pour les autres monstres elle reste en arrière.
+        shot: (name, speed) => camera.shot(name === 'scream' && actors[combat.cur].size === 1 ? 'wide' : name, speed),
         slow: () => {},
         shake: (k, opts) => camera.shake(k * SHAKE_PX, opts),
         flash: k => { flash = Math.max(flash, k); },
@@ -363,7 +442,9 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
           else if (event === 'num') {
             const p = actor(data.actor).bone('Head');   // au-dessus de la tête, lisible
             const hurtHero = data.actor === 'hero' && String(data.text).startsWith('-');
-            effects.text(p.x, p.y - 4, data.text, hurtHero && data.kind === 'miss' ? C.bloodLit : NUM_COLOR[data.kind] ?? C.bone);
+            // Coup reçu : rouge sang cerné de clair ; le poison d'une créature, orange cerné de sombre comme les autres.
+            if (hurtHero && data.kind === 'miss') effects.text(p.x, p.y - 16, data.text, C.bloodLit, C.sparkHot);
+            else effects.text(p.x, p.y - 16, data.text, NUM_COLOR[data.kind] ?? C.bone);
           } else {
             if (event === 'bars') {
               // Marque de cible : seulement quand plusieurs créatures restent.
@@ -445,14 +526,18 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
         flash *= Math.exp(-dt * 9);
         if (flash < 0.02) flash = 0;
         const s = Math.floor(time * 12);
-        if (s !== flickerStep) { flickerStep = s; flicker = torchFlicker(s, flames.length); }
-        lightFlames(flames, flicker, lightUniforms, post.uniforms.glows.value, (x, y) => camera.toScreen(x, y), camera.zoom);
-        for (let i = 0; i < flames.length; i++) lights[i].w *= TORCH_DIM;
-        for (let i = flames.length; i < MAX_LIGHTS; i++) lights[i].set(0, 0, 0, 0);
+        if (s !== flickerStep) { flickerStep = s; flicker = torchFlicker(s, place.torches.length); }
+        lights.forEach(l => l.set(0, 0, 0, 0));
+        place.torches.forEach((t, i) => {
+          const f = flicker[i] ?? 1, at = camera.toScreen(t.x, t.y);
+          lights[i].set(t.x, TORCHLIGHT.y, TORCHLIGHT.r, TORCHLIGHT.k * (0.7 + 0.3 * f));
+          colors[i].copy(TORCH);
+          post.uniforms.glows.value[i].set(at.x, at.y, HALO.r * (0.8 + 0.2 * f) * camera.zoom, backdrop ? HALO.k * f : 0);
+        });
         // Lumière d'appoint sur le chevalier (comme la lumière qui le suit en exploration).
-        const hf = actors.hero.feet;
-        lights[flames.length].set(hf.x, hf.y - 32, FILL.r, FILL.k * (0.9 + 0.1 * (flicker[0] ?? 1)));
-        colors[flames.length].setRGB(1.0, 0.68, 0.38);
+        const hf = actors.hero.feet, fill = place.torches.length;
+        lights[fill].set(hf.x, hf.y - 32, FILL.r, FILL.k * (0.9 + 0.1 * (flicker[0] ?? 1)));
+        colors[fill].setRGB(1.0, 0.68, 0.38);
         post.uniforms.flash.value.set(0.5, 0.06, 0.04).multiplyScalar(0.2 * Math.min(1.5, flash));   // La Crypte : flash × (0,5 ; 0,06 ; 0,04), adouci (sans le bloom)
         if (result && !closing && (endT += dt) > 0.6) {
           closing = true;
@@ -464,11 +549,15 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       function render() {
         const list = Object.values(actors);
         for (const a of list) a.draw();
-        let order = 0;
-        for (const it of drawOrder(groups.floor)) it.sprite.mesh.renderOrder = order++;
-        order = floorOrder + 1;
-        for (const it of drawOrder(groups.back)) it.sprite.mesh.renderOrder = order++;
-        for (const a of [...list].sort((p, q) => p.pos.gx + p.pos.gy - (q.pos.gx + q.pos.gy))) a.sprite.mesh.renderOrder = order++;
+        // Les corps à terre d'abord, puis du plus loin au plus près : qui a les pieds plus bas est devant.
+        let order = 10;
+        const depth = a => (a.down ? 0 : 1e4) + toWorld(a.pos).y;
+        for (const a of [...list].sort((p, q) => depth(p) - depth(q))) a.sprite.mesh.renderOrder = order++;
+        for (const [a, mesh] of shadows) {
+          const f = a.feet;
+          mesh.position.set(Math.round(f.x), -Math.round(f.y), 0);
+          mesh.material.opacity = a.down ? 0 : 1 / (1 + a.lift / 40);
+        }
         const tl = camera.topLeft, z = camera.zoom;
         camera3.left = tl.x; camera3.right = tl.x + GAME.w / z;
         camera3.top = -tl.y; camera3.bottom = -(tl.y + GAME.h / z);
@@ -494,7 +583,7 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
           ...Object.values(heroLayers.layers).map(l => l.texture.image),
           ...[...species.values()].map(s => s.texture.image),
           ...Object.values(actors).map(a => a.layers.cell),
-          ...[...new Set(arenaDecor().map(p => p.name))].map(n => decor[n].texture.image),
+          ...(backdrop ? [backdrop.texture.image] : []),
           { w: GAME.w, h: GAME.h },
         ].map(s => ({ w: s.width ?? s.w, h: s.height ?? s.h }));
         return { bytes: sizes.reduce((s, t) => s + textureBytes(t.w, t.h), 0), maxSide: Math.max(...sizes.map(t => Math.max(t.w, t.h))) };
@@ -529,8 +618,18 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
         return out;
       };
 
+      /** Boîte des pixels de chaque acteur à l'écran, pièces portées comprises : [x0, y0, x1, y1] (pixels de jeu). */
+      const boxes = () => Object.fromEntries(Object.entries(actors).map(([k, a]) => {
+        const { state, frame } = a.layers;
+        const rects = Object.values(a.layers.layers).map(l => l.meta.anims[state.name].rects[state.dir][frame]).filter(r => r[2] > 0);
+        const from = camera.toScreen(a.sprite.x + Math.min(...rects.map(r => r[4])), a.sprite.y + Math.min(...rects.map(r => r[5])));
+        const to = camera.toScreen(a.sprite.x + Math.max(...rects.map(r => r[4] + r[2])), a.sprite.y + Math.max(...rects.map(r => r[5] + r[3])));
+        return [k, [from.x, from.y, to.x, to.y]];
+      }));
+
       battle = {
-        step, render, combat, camera, actors, effects, ui, gpu, luminance,
+        step, render, combat, camera, actors, effects, ui, gpu, luminance, boxes,
+        get backdrop() { return backdrop?.name ?? null; },
         get result() { return result; },
       };
       camera.snap();
@@ -561,7 +660,7 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
       const b = battle;
       return {
         mode: b.combat.state.mode, cue: b.combat.cue, cur: b.combat.cur, alive: b.combat.alive(),
-        shot: b.camera.name, zoom: b.camera.zoom, moving: b.camera.moving, hp: b.combat.s.hp, ehp: b.combat.s.ehp,
+        shot: b.camera.name, zoom: b.camera.zoom, topLeft: b.camera.topLeft, backdrop: b.backdrop, moving: b.camera.moving, hp: b.combat.s.hp, ehp: b.combat.s.ehp,
         clips: Object.fromEntries(Object.entries(b.actors).map(([k, a]) => [k, a.clip])),
         screen: Object.fromEntries(Object.entries(b.actors).map(([k, a]) => [k, b.camera.toScreen(a.feet.x, a.feet.y)])),
         effects: b.effects.counts, message: b.ui.message, gpu: b.gpu(), result: b.result, timeScale: b.combat.timeScale, worn: b.actors.hero.layers.worn,
@@ -570,5 +669,6 @@ export function makeBattleScreen({ renderer, gameTarget, decor, layer, view, pre
     get combat() { return battle?.combat ?? null; },
     /** Luminance à l'écran du chevalier et des créatures vivantes (vérification). */
     get luminance() { return battle?.luminance() ?? null; },
+    get boxes() { return battle?.boxes() ?? null; },
   };
 }

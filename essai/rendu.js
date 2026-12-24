@@ -83,6 +83,7 @@ uniform vec2 size;
 uniform vec4 glows[${MAX_LIGHTS}];     // halo dans l'air autour des flammes : x, y, rayon, intensité
 uniform vec3 glowColor;
 uniform vec3 sparks[${MAX_SPARKS}];    // x, y, éclat (0 = éteinte)
+uniform float vignette;                // coins assombris : 1, ou 0 (décor peint, qui porte déjà sa lumière)
 uniform vec3 flash;                    // éclair d'écran ajouté (La Crypte : rouge orangé), par paliers
 varying vec2 vUv;
 out vec4 fragColor;
@@ -103,7 +104,7 @@ void main() {
   }
   // Coins assombris, par paliers.
   vec2 v = (p / size - 0.5) * vec2(1.3, 1.0);
-  c *= 1.0 - floor(clamp(dot(v, v) * 2.2 - 0.25, 0.0, 0.75) * 4.0 + bayer4(p)) / 4.0 * 0.6;
+  c *= 1.0 - floor(clamp(dot(v, v) * 2.2 - 0.25, 0.0, 0.75) * 4.0 + bayer4(p)) / 4.0 * 0.6 * vignette;
   c += floor(flash * 4.0 + bayer4(p) * 0.999) / 4.0;
   fragColor = vec4(min(c, vec3(1.0)), 1.0);
 }`;
@@ -236,7 +237,7 @@ export function makeLightUniforms() {
 }
 
 // Passe finale : l'image de jeu (pixels de jeu) agrandie au facteur entier sur l'écran.
-export function makePost(gameTarget, size) {
+export function makePost(gameTarget, size, { vignette = 1 } = {}) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: POST_VERTEX, fragmentShader: POST_FRAGMENT,
     depthTest: false, depthWrite: false,
@@ -247,6 +248,7 @@ export function makePost(gameTarget, size) {
       glowColor: { value: new THREE.Color(0.55, 0.26, 0.08) },
       sparks: { value: Array.from({ length: MAX_SPARKS }, () => new THREE.Vector3()) },
       flash: { value: new THREE.Vector3() },
+      vignette: { value: vignette },
     },
   }));
   mesh.frustumCulled = false;
@@ -259,15 +261,15 @@ export function torchFlicker(step, count) {
 }
 
 // Lumières des flammes (sol au pied du mur) et halo dans l'air ; `toScreen` : pixels du monde → pixels de
-// la fenêtre de jeu, `zoom` : pixels de jeu par pixel du monde. Une flamme peut porter `level` (0 à 1 : elle
+// la fenêtre de jeu. Une flamme peut porter `level` (0 à 1 : elle
 // s'allume ou s'éteint) et `haze` (idem pour son halo ; par défaut `level`).
-export function lightFlames(flames, flicker, lightUniforms, glows, toScreen, zoom = 1) {
+export function lightFlames(flames, flicker, lightUniforms, glows, toScreen) {
   const lights = lightUniforms.lights.value, colors = lightUniforms.lightColors.value;
   flames.forEach((f, i) => {
     const level = f.level ?? 1;
     lights[i].set(f.x, f.ground !== undefined ? f.ground - 6 * DK : f.y + 14 * DK, 92 * DK * (0.94 + 0.06 * flicker[i]), 2.0 * flicker[i] * level);
     colors[i].copy(TORCH);
     const s = toScreen(f.x, f.y);
-    glows[i].set(s.x, s.y, (16 + 3 * flicker[i]) * DK * zoom, 0.9 * flicker[i] * (f.haze ?? level));
+    glows[i].set(s.x, s.y, (16 + 3 * flicker[i]) * DK, 0.9 * flicker[i] * (f.haze ?? level));
   });
 }

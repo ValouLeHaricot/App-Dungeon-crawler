@@ -1,77 +1,88 @@
-// Arène de combat : décor et places des acteurs — fonctions pures, sans Three.js (testées par node:test).
+// Décor peint et places du combat — fonctions pures, sans Three.js (testées par node:test).
 //
-// Sol du décor sur 5 × 5 cases de la grille isométrique (iso.js), murs du fond (droit et gauche en
-// miroir, coin par-dessus le raccord), l'arche dans le mur droit entre les 2 torches.
+// Une image par étage (assets/fonds, préparée par tools/pixel/fond_combat.py). Pixels du monde du combat = pixels de
+// l'image, depuis son coin haut-gauche : les pieds, les torches et la caméra s'y repèrent. Le moteur, lui, compte en
+// cases d'une grille : `toGrid` et `toWorld` font la conversion, ici seulement.
 //
-// Places des acteurs : les cases d'arène (colonne, rangée) du plan — chevalier (1, 3), monstres (3, 1),
-// (4, 2), (2, 0) — sont lues à l'écran (colonne vers la droite, rangée vers le bas, une demi-case
-// isométrique de 80 × 40 px chacune), ce qui donne la diagonale Pokémon de la spec (6.3) : chevalier en
-// bas à gauche, monstres en haut à droite, chacun exactement dans la direction du regard de l'autre
-// (k = 5 / k = 1). Lues comme cases de la grille isométrique, ces mêmes cases mettraient chevalier et
-// monstre à la même hauteur, regards parallèles. `cellToGrid` fait la conversion : (1, 3) → (2, 3),
-// (3, 1) → (2, 1), (4, 2) → (3, 1), (2, 0) → (1, 1) — des cases entières du sol 5 × 5.
+// Vue en arrière, façon Pokémon : le chevalier de dos en bas à gauche, les monstres en haut à droite, face à face le
+// long d'une diagonale. Tout ce qui dépend de l'angle de vue des planches de combat est ici, dans « Prise de vue » ; la
+// direction rendue, la taille et les pieds de chaque personnage se lisent dans sa planche (scene.js, Actor).
 
-export const ARENA = 5;
-// Sol et murs décoratifs autour de l'arène (hors des cases de placement) : en plan large, le sol 5 × 5
-// s'arrêtait 1,5 case devant le chevalier et laissait du noir entre le sol et l'interface ; il continue
-// jusqu'à 8 × 8 (les torches ne l'éclairent plus, il se perd dans l'ombre et le vignettage).
-export const FLOOR = 8;
-export const HERO_CELL = [1, 3];
-export const FOE_CELLS = [[3, 1], [4, 2], [2, 0]];
-export const HERO_DIR = 5;              // vers le haut à droite (R3)
-export const FOE_DIR = 1;               // vers le bas à gauche
-export const FOOT_WIDTH = 64;           // largeur au sol d'une créature à l'écran (pixels du monde)
-const REACH = 0.8;                      // place d'attaque : distance à la cible (cases), × taille (les sprites ne se chevauchent pas)
+// --- prise de vue ------------------------------------------------------------------------------------
+/** Une case de la grille du moteur : demi-largeur et demi-hauteur à l'écran (le sol est vu en raccourci). */
+export const GROUND = { x: 80, y: 40 };
+/** Raccourci du sol : hauteur d'un cercle posé par terre, pour une largeur de 1. */
+export const FLATNESS = GROUND.y / GROUND.x;
+/** Pieds des personnages (points d'ancre), dans l'image. L'axe des regards va du chevalier au premier monstre. */
+export const HERO_FEET = { x: 185, y: 510 };
+export const FOE_FEET = [{ x: 375, y: 405 }, { x: 305, y: 370 }, { x: 435, y: 368 }];
+/** Hauteurs du corps (noms d'os du moteur), en parts de la hauteur debout. */
+export const BODY = { Head: 0.85, Spine02: 0.55 };
+/** Pixels sous le point d'ancre du chevalier : son pied avancé. */
+export const UNDER_HERO = 22;
+/** Ombre de contact sous un personnage de taille 1 (demi-axes, pixels). */
+export const SHADOW = { rx: 30, ry: 9 };
+const REACH = 64;                       // place d'attaque : pixels en largeur jusqu'à la cible, × taille (les sprites ne se chevauchent pas)
 
-/** Case d'arène (colonne, rangée à l'écran) → point de la grille isométrique. */
-export function cellToGrid(c, r) {
-  return { gx: (c + r) / 2, gy: (r - c) / 2 + 2 };
+/** Point de la grille → pixels du monde. */
+export const toWorld = ({ gx, gy }) => ({ x: (gx - gy) * GROUND.x, y: (gx + gy) * GROUND.y });
+
+/** Pixels du monde → point de la grille. */
+export function toGrid({ x, y }) {
+  const u = x / GROUND.x, v = y / GROUND.y;
+  return { gx: (u + v) / 2, gy: (v - u) / 2 };
+}
+
+const AXIS = { x: FOE_FEET[0].x - HERO_FEET.x, y: FOE_FEET[0].y - HERO_FEET.y };
+
+/** Regard d'un acteur à l'écran (vecteur unitaire). */
+export function gazeOf(actor) {
+  const n = Math.hypot(AXIS.x, AXIS.y) * (actor === 'hero' ? 1 : -1);
+  return { x: AXIS.x / n, y: AXIS.y / n };
+}
+
+/** `p` (grille) décalé de `dx` pixels en largeur le long de l'axe des regards. */
+function along(p, dx) {
+  const w = toWorld(p);
+  return toGrid({ x: w.x + dx, y: w.y + dx * AXIS.y / AXIS.x });
+}
+
+// --- décors et places --------------------------------------------------------------------------------
+/** Décor de chaque étage. */
+export const BACKDROP_NAMES = ['crypte', 'geoles', 'trone'];
+/** Sans image (pas encore arrivée, ou perdue) : un fond uni aux mesures des décors, torches là où celui de la crypte les a. */
+export const PLAIN = { w: 573, h: 860, top: 10, fill: '#0d080a', torches: [{ x: 204, y: 129 }, { x: 414, y: 130 }] };
+
+const ENTRANCE = 180;                   // pixels en largeur que le chevalier parcourt en entrant
+const CROWDED = { x: 45, y: 30 };       // pixels : un monstre plus près que ça de la place d'attaque gêne le chevalier
+const ASIDE = { x: 56, y: 48 };         // … et s'écarte d'autant, vers le bas à droite
+
+/** Nom du décor de l'étage `floorIndex` ; `index` (assets/fonds/index.json) : les décors livrés, la crypte sert aux autres. */
+export function backdropFor(floorIndex, index = null) {
+  const name = BACKDROP_NAMES[floorIndex];
+  return name && (!index || index[name]) ? name : BACKDROP_NAMES[0];
 }
 
 /** Place de l'acteur (`'hero'` ou index de monstre) ; `count` : nombre de monstres du combat. */
 export function homeOf(actor, count = 1) {
-  if (actor === 'hero') return cellToGrid(...HERO_CELL);
-  if (actor < 0 || actor >= Math.min(count, FOE_CELLS.length)) throw new Error(`pas de place pour le monstre ${actor}`);
-  return cellToGrid(...FOE_CELLS[actor]);
+  if (actor === 'hero') return toGrid(HERO_FEET);
+  if (actor < 0 || actor >= Math.min(count, FOE_FEET.length)) throw new Error(`pas de place pour le monstre ${actor}`);
+  return toGrid(FOE_FEET[actor]);
 }
 
-export const dirOf = actor => (actor === 'hero' ? HERO_DIR : FOE_DIR);
+/** D'où le chevalier entre en courant : en bas à gauche, hors de l'écran. */
+export const entranceOf = () => along(homeOf('hero'), -ENTRANCE);
 
 /**
- * Place d'attaque devant `target` (point de grille), du côté de `from` (l'attaquant), à une distance
- * qui croît avec le facteur de taille `size` de la plus grande des deux (La Crypte : roi 1,3, geôlier 1,18).
+ * Place d'attaque de `attacker` devant `target` (point de grille) : sur l'axe des regards — les planches de combat
+ * n'ont qu'une direction, les coups portent donc toujours. La distance croît avec le facteur de taille `size` de la
+ * plus grande des deux créatures (La Crypte : roi 1,3, geôlier 1,18).
  */
-export function frontOf(target, from, size = 1) {
-  const dx = from.gx - target.gx, dy = from.gy - target.gy;
-  const d = Math.hypot(dx, dy) || 1;
-  const r = REACH * size;
-  return { gx: target.gx + dx / d * r, gy: target.gy + dy / d * r };
+export const frontOf = (target, attacker, size = 1) => along(target, (attacker === 'hero' ? -REACH : REACH) * size);
+
+/** Où s'écarte un monstre placé en `place` pour laisser le chevalier frapper depuis `spot` ; null s'il ne gêne pas. */
+export function asideFor(spot, place) {
+  const s = toWorld(spot), p = toWorld(place);
+  if (Math.abs(p.x - s.x) >= CROWDED.x || Math.abs(p.y - s.y) >= CROWDED.y) return null;
+  return toGrid({ x: s.x + ASIDE.x, y: s.y + ASIDE.y });
 }
-
-// Murs du fond : droit (cases (g, 0)) et gauche (miroir, cases (0, g)). L'arche derrière le monstre
-// principal, une torche de chaque côté (les deux variantes à torche cuite, ruling R20).
-const BACK_RIGHT = ['mur_arriere_droit_c', 'mur_arriere_droit', 'arche_grille', 'mur_arriere_droit_b'];
-const wallAt = (row, g) => row[g] ?? 'mur_arriere_droit_c';
-
-/**
- * Pièces de décor de l'arène : { group: 'floor' | 'back', name, gx, gy, layer, flip, deco }. `deco` : sol
- * ou mur décoratif, hors des 5 × 5 cases de l'arène.
- */
-export function arenaDecor() {
-  const out = [];
-  for (let gx = 0; gx < FLOOR; gx++) {
-    for (let gy = 0; gy < FLOOR; gy++) {
-      const deco = gx >= ARENA || gy >= ARENA;
-      out.push({ group: 'floor', name: (gx * 7 + gy * 13) % 3 === 0 ? 'sol_dalles_b' : 'sol_dalles_a', gx, gy, layer: 0, flip: false, deco });
-    }
-  }
-  for (let g = 0; g < FLOOR; g++) {
-    const deco = g >= ARENA;
-    out.push({ group: 'back', name: wallAt(BACK_RIGHT, g), gx: g, gy: 0, layer: 0, flip: false, deco });
-    out.push({ group: 'back', name: wallAt([], g), gx: 0, gy: g, layer: 0, flip: true, deco });
-  }
-  out.push({ group: 'back', name: 'mur_arriere_coin', gx: 0, gy: 0, layer: 1, flip: false });
-  return out;
-}
-
-export const ARENA_DECOR_NAMES = [...new Set(arenaDecor().map(p => p.name))];

@@ -22,8 +22,8 @@ import { icon } from './icones.js';
 import { Bag } from './niveau/sac.js';
 import { Hud } from './niveau/hud.js';
 import { newGame, enterFloor, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
-import { makeBattleScreen } from './combat/scene.js';
-import { ARENA_DECOR_NAMES } from './combat/arene.js';
+import { makeBattleScreen, prefetchBackdrop } from './combat/scene.js';
+import { combatViewport } from './combat/camera.js';
 import { Transition } from './combat/transition.js';
 import { LevelScreens } from './combat/niveau-ui.js';
 import { makeRng } from './regles/util.js';
@@ -55,9 +55,9 @@ const WAIT_MS = 1000;             // écran noir depuis plus longtemps : « Char
 const MAX_FAULTS = 10;            // images de suite en erreur : le jeu ne reprendra pas
 const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus d'aide au premier pas
 
-// Pièces de décor de l'étage et de l'arène de combat. Leur placement (`place`), leur ancre et leurs
+// Pièces de décor de l'étage. Leur placement (`place`), leur ancre et leurs
 // flammes cuites (`lights`, ruling R18) sont des données de l'index du décor (convention : iso.js).
-const DECOR_NAMES = [...new Set([...FLOOR_DECOR_NAMES, ...ARENA_DECOR_NAMES])];
+const DECOR_NAMES = FLOOR_DECOR_NAMES;
 
 // --- chargement ------------------------------------------------------------------------------
 /**
@@ -95,13 +95,13 @@ async function loadHeroLayer(name, attempt = load => load()) {
 // l'écran (un pixel de canvas = un pixel physique : le navigateur ne rééchantillonne rien). La fenêtre de
 // jeu (GAME, mise à jour en place) est l'écran divisé par le facteur entier `scale`, arrondie au pixel
 // de jeu supérieur et centrée (décalage ≤ 0 : rien de noir autour). L'interface reste dans la zone sûre.
-function layout(canvas, renderer) {
+function layout(canvas, renderer, viewport) {
   const dpr = window.devicePixelRatio || 1;
   const cw = canvas.clientWidth, ch = canvas.clientHeight;
   const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
   renderer.setPixelRatio(1);
-  renderer.setSize(bw, bh, false);
-  const { scale, w, h } = gameViewport(bw, bh);
+  if (canvas.width !== bw || canvas.height !== bh) renderer.setSize(bw, bh, false);     // la taille redonnée efface l'écran
+  const { scale, w, h } = viewport(bw, bh);
   GAME.w = w; GAME.h = h;
   const pw = w * scale, ph = h * scale;
   const ox = Math.floor((bw - pw) / 2), oy = Math.floor((bh - ph) / 2);   // haut-gauche, pixels physiques
@@ -276,12 +276,15 @@ async function main() {
     };
   };
   let view, adventure;
+  // De la mise en place d'un combat à sa fermeture, la salle n'est pas dessinée (elle renverrait au GPU les planches
+  // qui viennent d'en sortir), et la fenêtre de jeu est celle du combat.
+  let inBattle = false;
   const showDebug = () => {
     debug.textContent = `échelle ×${view.scale} · dpr ${view.dpr} · ${GAME.w}×${GAME.h} · textures ${megabytes(gpu().bytes)} Mo`;
   };
   const transition = new Transition(document.getElementById('transition'), { speed: 1 / (+(/(?:^#|&)lent=(\d+)/.exec(location.hash)?.[1] ?? 1) || 1) });
   const relayout = () => {
-    view = layout(canvas, renderer);
+    view = layout(canvas, renderer, inBattle ? combatViewport : gameViewport);
     transition.layout(GAME.w, GAME.h, { x: view.ox / view.dpr, y: view.oy / view.dpr, w: view.pw / view.dpr, h: view.ph / view.dpr });
     // La fenêtre de jeu suit l'écran : image de jeu, caméra et post-traitement à la nouvelle taille.
     gameTarget.setSize(GAME.w, GAME.h);
@@ -416,15 +419,13 @@ async function main() {
   // coupé, et les planches d'exploration (héros, monstres) quittent le GPU (budget R32 : seules la tenue de
   // combat et les créatures y sont) ; celles du héros y reviennent à la sortie, celles des monstres proches ensuite.
   const battleLayer = document.getElementById('combat');
-  battle = makeBattleScreen({ renderer, gameTarget, decor, layer: battleLayer, view: () => view, present });
-  // De la mise en place à la fermeture, la salle n'est pas dessinée (elle renverrait au GPU les planches
-  // qui viennent d'en sortir).
-  let inBattle = false;
+  battle = makeBattleScreen({ renderer, gameTarget, layer: battleLayer, view: () => view, present });
   async function openBattle(opts) {
     ui.hidden = true;
     bag.toggle(false);
     release({ pointerId: stick.id });
     inBattle = true;
+    relayout();
     adventure.creatures.pool.clear();
     // Une pièce de tenue encore en chargement n'est pas attendue : le combat a ses propres planches, et celle-ci
     // reste hors du GPU jusqu'à la fin.
@@ -438,6 +439,7 @@ async function main() {
       fight = null;
       over();
       inBattle = false;
+      relayout();
       ui.hidden = adventure.paused;
     }
   }
@@ -475,6 +477,8 @@ async function main() {
         const p = gridToScreen(gx, gy), x = p.x - cam.px, y = p.y - cam.py, side = ACTOR_BOX.half + SEEN_MARGIN;
         return x >= side && x <= GAME.w - side && y - ACTOR_BOX.h >= SEEN_MARGIN && y <= GAME.h - SEEN_MARGIN;
       },
+      // Décor de combat perdu en route : redemandé (déjà là, ou en chemin : rien ne part).
+      fightLikely: () => { void prefetchBackdrop(game.floorIndex); },
       otherBytes: () => bytesOf(ownSizes()),
       notice: showNotice, hideNotice, hint: showHint,
     },
@@ -503,6 +507,14 @@ async function main() {
       void prefetch('hero-combat/index.json', { priority: 'low' });
       for (const layer of ['corps', ...game.worn]) for (const ext of ['json', 'png']) void prefetch(`hero-combat/${layer}.${ext}`, { priority: 'low' });
     });
+  }
+
+  // Décor de combat de l'étage, demandé une fois l'étage affiché.
+  let backdropAsked = null;
+  function askBackdrop() {
+    if (backdropAsked === game.floorIndex) return;
+    backdropAsked = game.floorIndex;
+    void adventure.creatures.pool.settled().then(() => prefetchBackdrop(backdropAsked));
   }
 
   const cost = { frames: 0, total: 0, max: 0, draws: 0 };   // temps CPU des images de l'étage (ms), appels de dessin
@@ -541,6 +553,7 @@ async function main() {
     }
     transition.update(dt);
     if (!launchScreen.hidden && (battle.active || !inBattle)) firstImage();
+    if (!inBattle) askBackdrop();
     // Écran noir qui dure (planches en route) : le dire.
     dark = transition.closed ? dark || now : 0;
     waiting.hidden = !dark || now - dark < WAIT_MS;
@@ -660,6 +673,7 @@ async function main() {
     get battle() { return battle.debug; },
     get combat() { return battle.combat; },
     battleLuminance: () => battle.luminance,
+    battleBoxes: () => battle.boxes,
     /** Textures vivantes sur le GPU (Three.js). */
     get gpuTextures() { return renderer.info.memory.textures; },
     /** Géométries vivantes sur le GPU (Three.js). */
@@ -667,11 +681,12 @@ async function main() {
     get ready() { return launchScreen.hidden; },
   };
 
-  // `#combat=ghoul,skeleton` (test) : combat isolé, hors de la partie (ids ; `elite`/`boss` déduits des règles).
+  // `#combat=ghoul,skeleton` (test) : combat isolé, hors de la partie (ids ; `elite`/`boss` déduits des règles) ;
+  // avec `#etage=N`, à cet étage-là.
   const direct = /(?:^#|&)combat=([^&]*)/.exec(location.hash);
   if (direct) {
     const foes = decodeURIComponent(direct[1]).split(',').filter(Boolean);
-    openBattle({ foes, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: hashNumber('graine') ?? 7 })
+    openBattle({ foes, floorIndex: game.floorIndex, auto: /(?:^#|&)auto(?:&|$)/.test(location.hash) ? {} : null, seed: hashNumber('graine') ?? 7 })
       .then(r => { window.__essai.battleResult = r; }, err => { console.error(err); showNotice(`Combat impossible : ${err.message}`); });
   }
 }

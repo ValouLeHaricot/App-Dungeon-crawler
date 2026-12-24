@@ -1,4 +1,4 @@
-// Caméra 2D de l'écran de combat (façon Clair Obscur) — fonctions pures, sans Three.js (testées par node:test).
+// Caméra 2D de l'écran de combat — fonctions pures, sans Three.js (testées par node:test).
 //
 // La caméra est un point du monde (pixels du monde, y vers le bas) posé au centre de la fenêtre de jeu,
 // et un zoom (pixels de jeu par pixel du monde). Un plan est une cible { x, y, zoom } calculée à chaque
@@ -6,22 +6,35 @@
 // `shot(pos, look, fov, speed)` de La Crypte (src/render/engine.js : rapprochement 1 − e^(−dt·speed)).
 // Le zoom des plans est entier : à l'arrêt, chaque pixel du monde fait exactement zoom × zoom pixels de
 // jeu (rendu net) ; pendant le mouvement, il passe par des échelles non entières.
+//
+// Elle reste en arrière (façon Pokémon) : un seul plan large, fixe, pour tout le combat, sur le décor peint. Seuls le
+// coup final et le cri d'un monstre s'en rapprochent, deux fois. Elle ne montre jamais un bord de l'image, secousse
+// comprise ; sous l'image, le bas uni continue.
+import { gameViewport } from '../iso.js';
+import { HERO_FEET, UNDER_HERO, BODY } from './arene.js';
 
 export const SHOTS = ['wide', 'push', 'foe', 'final', 'scream', 'dead', 'win'];
 
 // Bande de la fenêtre de jeu où se joue l'action (fractions de la hauteur) : au-dessus de l'interface
 // du tiers bas, sous la barre du monstre en haut.
 export const STAGE = { top: 0.1, bottom: 0.64 };
-const MARGIN = 10;                 // pixels du monde autour des acteurs cadrés
-const PUSH_ZOOM = 2, CLOSE_ZOOM = 3;
-const ATTACKER_WEIGHT = 0.6;       // poussée : l'attaquant pèse 60 % du cadrage, sa cible 40 %
+const CLOSE_ZOOM = 2;              // coup final et cri
+const COMBAT_MIN = { w: 340, h: 500 };   // plus petite fenêtre de jeu du combat
 const SNAP_ZOOM = 0.02, SNAP_POS = 0.25;
 
-/** Boîte englobante d'acteurs { x, y (pieds), w, h } en pixels du monde. */
-export function boundsOf(actors) {
-  const xs0 = actors.map(a => a.x - a.w / 2), xs1 = actors.map(a => a.x + a.w / 2);
-  const ys0 = actors.map(a => a.y - a.h), ys1 = actors.map(a => a.y);
-  return { x0: Math.min(...xs0), x1: Math.max(...xs1), y0: Math.min(...ys0), y1: Math.max(...ys1) };
+/**
+ * Fenêtre de jeu du combat sur un écran de `physW` × `physH` pixels physiques (gameViewport). Le combat a son propre
+ * facteur : son cadre tient dans moins de hauteur que l'étage, et le décor doit couvrir toute la largeur — avec le
+ * facteur de l'étage, un iPhone aux barres du navigateur affichées aurait 660 px à remplir.
+ */
+export const combatViewport = (physW, physH) => gameViewport(physW, physH, COMBAT_MIN);
+
+/** Plan large : coin haut-gauche dans le monde. L'image est centrée ; sur un écran court, son haut est coupé. */
+export function wideView(view, backdrop) {
+  return {
+    x0: (backdrop.w - view.w) / 2,
+    y0: Math.max(backdrop.top, Math.ceil(HERO_FEET.y + UNDER_HERO - STAGE.bottom * view.h)),
+  };
 }
 
 /** Centre de caméra qui pose le point (fx, fy) du monde au centre de la bande d'action. */
@@ -30,59 +43,30 @@ function centerFor(fx, fy, zoom, view) {
   return { x: fx, y: fy + (0.5 - stageMid) * view.h / zoom, zoom };
 }
 
-/** Plus grand zoom entier (≥ 1, ≤ max) qui fait tenir une boîte dans la bande d'action. */
-export function fitZoom(b, view, max = 4) {
-  const w = b.x1 - b.x0 + 2 * MARGIN, h = b.y1 - b.y0 + 2 * MARGIN;
-  const z = Math.floor(Math.min(view.w / w, (STAGE.bottom - STAGE.top) * view.h / h));
-  return Math.max(1, Math.min(max, z));
-}
-
-/** Cadre une boîte au plus grand zoom entier où elle tient. */
-export function frame(b, view, max = 4) {
-  const zoom = fitZoom(b, view, max);
-  return centerFor((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, zoom, view);
-}
-
 /**
- * Cible d'un plan. `ctx` : { view: {w, h}, hero, foes: [acteur], attacker, target } (acteurs
- * { x, y (pieds), w, h } ; `foes` : les créatures vivantes ; `attacker`/`target` : acteurs du coup en cours).
+ * Cible d'un plan. `ctx` : { view: {w, h}, backdrop: {w, top}, hero, target } (acteurs { x, y (pieds), w, h } ;
+ * `target` : la créature visée ou qui crie).
  */
-export function shotTarget(name, { view, hero, foes, attacker = hero, target = foes[0] ?? hero }) {
-  const chest = a => ({ x: a.x, y: a.y - a.h * 0.55 });
-  switch (name) {
-    case 'wide': return frame(boundsOf([hero, ...foes]), view, 2);
-    case 'foe': return frame(boundsOf([hero, attacker]), view, 2);
-    case 'push': {
-      // Poussée sur l'attaquant : il pèse 60 % du cadrage, la cible reste dans le champ.
-      const a = chest(attacker), t = chest(target);
-      return centerFor(a.x + (t.x - a.x) * (1 - ATTACKER_WEIGHT), a.y + (t.y - a.y) * (1 - ATTACKER_WEIGHT), PUSH_ZOOM, view);
-    }
-    case 'final': {
-      // Gros plan sur l'impact : entre le chevalier et sa cible.
-      const t = chest(target), h = chest(hero);
-      return centerFor((t.x + h.x) / 2, (t.y + h.y) / 2, CLOSE_ZOOM, view);
-    }
-    case 'scream': {
-      // Gros plan sur la créature qui crie : le haut du corps, à un zoom où elle tient (le roi est grand).
-      const zoom = Math.max(2, Math.min(4, Math.floor((STAGE.bottom - STAGE.top) * view.h * 0.8 / target.h)));
-      return centerFor(target.x, target.y - target.h * 0.6, zoom, view);
-    }
-    case 'dead':
-    case 'win': {
-      const h = chest(hero);
-      return centerFor(h.x, h.y, PUSH_ZOOM, view);
-    }
-    default: throw new Error(`plan inconnu : ${name}`);
-  }
+export function shotTarget(name, { view, backdrop, hero, target }) {
+  if (!SHOTS.includes(name)) throw new Error(`plan inconnu : ${name}`);
+  const { x0, y0 } = wideView(view, backdrop);
+  // Gros plan sur l'impact, entre le chevalier et sa cible.
+  const chest = a => a.y - a.h * BODY.Spine02;
+  if (name === 'final') return centerFor((hero.x + target.x) / 2, (chest(hero) + chest(target)) / 2, CLOSE_ZOOM, view);
+  // Gros plan sur la créature qui crie, entière (le roi est grand).
+  if (name === 'scream') return centerFor(target.x, target.y - target.h / 2, CLOSE_ZOOM, view);
+  return { x: x0 + view.w / 2, y: y0 + view.h / 2, zoom: 1 };
 }
 
 export class Camera {
   /**
-   * @param {{ view: { w: number, h: number }, plan: (name: string) => { x: number, y: number, zoom: number },
-   *   random?: () => number }} opts  `view` : fenêtre de jeu (lue à chaque image) ; `plan` : cible d'un plan.
+   * @param {{ view: { w: number, h: number }, backdrop: { w: number }, random?: () => number,
+   *   plan: (name: string) => { x: number, y: number, zoom: number } }} opts  `view` : fenêtre de jeu (lue à chaque
+   *   image) ; `backdrop` : image du décor, dont la caméra ne sort pas ; `plan` : cible d'un plan.
    */
-  constructor({ view, plan, random = Math.random }) {
+  constructor({ view, backdrop, plan, random = Math.random }) {
     this.view = view;
+    this.backdrop = backdrop;
     this.plan = plan;
     this.random = random;
     this.name = 'wide';
@@ -143,15 +127,16 @@ export class Camera {
 
   /**
    * Coin haut-gauche de la fenêtre dans le monde. Au zoom entier, il tombe sur un pixel de jeu entier
-   * (multiple de 1/zoom) : les pixels du monde restent des blocs nets de zoom × zoom.
+   * (multiple de 1/zoom) : les pixels du monde restent des blocs nets de zoom × zoom. Tremblement compris, il reste
+   * dans l'image (en haut et sur les côtés ; un écran plus large qu'elle la centre).
    */
   get topLeft() {
     const z = this.zoom;
     const snap = v => (Number.isInteger(z) ? Math.round(v * z) / z : v);
-    return {
-      x: snap(this.pos.x - this.view.w / 2 / z) + this.offset.x / z,
-      y: snap(this.pos.y - this.view.h / 2 / z) + this.offset.y / z,
-    };
+    const x = snap(this.pos.x - this.view.w / 2 / z) + this.offset.x / z;
+    const y = snap(this.pos.y - this.view.h / 2 / z) + this.offset.y / z;
+    const room = this.backdrop.w - this.view.w / z;
+    return { x: room > 0 ? Math.max(0, Math.min(x, Math.floor(room * z) / z)) : x, y: Math.max(0, y) };
   }
 
   /** Pixels du monde → pixels de la fenêtre de jeu. */
