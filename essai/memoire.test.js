@@ -88,10 +88,10 @@ test('combat : tenue complète + 3 monstres < 120 Mo de GPU, côtés ≤ 4096', 
     if (r.bytes > worst.bytes) worst = { ...r, group: g };
   }
   assert.ok(worst.bytes < GPU_BUDGET, `${worst.group} : ${(worst.bytes / 2 ** 20).toFixed(1)} Mo`);
-  // C9 avec les vraies planches : roi 3486 × 3832 px (51,0 Mo), geôlier 2798 × 2620 (28,0 Mo) ; le pire
+  // C9 avec les vraies planches : roi 4038 × 2939 px (45,3 Mo), geôlier 2366 × 2735 (24,7 Mo) ; le pire
   // combat est le roi et le geôlier face à la tenue la plus lourde.
-  assert.deepEqual(size('monstres/king/corps.png'), { w: 3486, h: 3832 });
-  assert.equal((monsters.king.bytes / 2 ** 20).toFixed(1), '51.0');
+  assert.deepEqual(size('monstres/king/corps.png'), { w: 4038, h: 2939 });
+  assert.equal((monsters.king.bytes / 2 ** 20).toFixed(1), '45.3');
   assert.deepEqual([...worst.group].sort(), ['jailer', 'king']);
   // Tenue de combat la plus lourde (nouvelles pièces comprises) + goule, squelette et geôlier, et
   // avec le roi seul.
@@ -102,4 +102,25 @@ test('combat : tenue complète + 3 monstres < 120 Mo de GPU, côtés ≤ 4096', 
   assert.ok(outfit.bytes + monsters.king.bytes < GPU_BUDGET);
   const kingJailer = battleBytes({ hero, heroCell: cellOf('hero-combat/corps.json'), monsters, group: ['king', 'jailer'], decor, game: { w: 393, h: 852 } });
   assert.ok(kingJailer.bytes < GPU_BUDGET, `roi + geôlier : ${(kingJailer.bytes / 2 ** 20).toFixed(1)} Mo`);
+});
+
+test('styles à deux mains : quatre calques portés, côtés ≤ 4096, plus légers que la tenue au bouclier', () => {
+  const root = new URL('../assets/', import.meta.url);
+  const outfit = dir => {
+    const { calques } = JSON.parse(readFileSync(new URL(`${dir}/index.json`, root), 'utf8'));
+    return heaviestOutfit(Object.fromEntries(calques.map(n => {
+      const b = readFileSync(new URL(`${dir}/${n}.png`, root));
+      const w = b.readUInt32BE(16), h = b.readUInt32BE(20);
+      assert.ok(Math.max(w, h) <= MAX_TEXTURE_SIDE, `${dir}/${n} : ${w} × ${h}`);
+      return [n, textureBytes(w, h)];
+    })));
+  };
+  for (const base of ['hero-combat', 'hero']) {
+    const shield = outfit(base);
+    for (const style of ['epee2', 'hache2']) {
+      const two = outfit(`${base}-${style}`);
+      assert.equal(two.names.length, 4);              // corps, casque, plastron, arme : jamais de bouclier
+      assert.ok(!two.names.some(n => n.startsWith('bouclier')) && two.bytes < shield.bytes);
+    }
+  }
 });
