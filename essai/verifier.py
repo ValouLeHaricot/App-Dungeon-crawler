@@ -1622,6 +1622,8 @@ def check_run(pw, base: str, args, failures: list, errors: list, seed: int = 2, 
                     break
                 fights_until(f"{gone} || Math.hypot({E}.player.gx - {round(now['gx'])}, {E}.player.gy - {round(now['gy'])}) < 0.3",
                              round(now["gx"]), round(now["gy"]))
+                if not page.evaluate(gone):   # déjà sur sa case, et lui sur le bord d'à côté : lui laisser le temps de bouger
+                    page.wait_for_timeout(700)
             check(page.evaluate(gone), f"étage {index} : le plus grand groupe ({big['group']}) rencontré à pied et vaincu", failures)
             page.evaluate(f"{E}.partie.guard.ai = {{ ...{E}.partie.guard.ai, calm: 0 }}")
             stage(f"étage {index}, grand groupe")
