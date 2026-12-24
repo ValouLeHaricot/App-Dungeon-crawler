@@ -279,7 +279,7 @@ test('boutons : les vrais nombres de chaque style', () => {
   const subs = (worn, skills) => ready({ foes: [{ id: 'ghoul' }], worn, skills }).c.acts.map(a => a.sub);
   assert.deepEqual(subs(['epee_1']), ['2 gestes, +1 souffle', '3 gestes, −2 souffles', 'Soigne, dégâts ÷ 2']);
   assert.deepEqual(subs(SWORD), ['3 gestes, +1 souffle', '3 gestes, −2 souffles', 'Soigne, dégâts ÷ 2']);
-  assert.deepEqual(subs(AXE), ['2 gestes, +1 souffle', '2 gestes, frappe tout le groupe, −2 souffles', 'Soigne, dégâts −20 %']);
+  assert.deepEqual(subs(AXE), ['2 gestes, +1 souffle', '2 gestes sur tous, −2 souffles', 'Soigne, dégâts −20\u00a0%']);
   assert.equal(subs(SWORD, { double: 2 })[0], '5 gestes, +1 souffle');
   for (const [worn, n] of [[['epee_1'], 2], [SWORD, 3], [AXE, 2]]) {
     const m = ready({ foes: [{ id: 'ghoul' }], worn });

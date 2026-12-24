@@ -68,10 +68,12 @@ WALL_OVER_HERO = (2.05, 2.35)        # R35 : murs ≈ 2,2 × le héros
 STICK_AT = (W / 2, H * 0.55)         # où le pouce se pose (pixels CSS) : bas de l'écran, au-dessus des boutons
 MAX_TEXTURE = 4096                   # R32 : taille de texture simulée (garantie sur les téléphones)
 GPU_BUDGET_MB = 120                  # R32 : tenue complète portée
-# Tenue des vérifications (100 PV) et tenue la plus lourde en exploration (51,1 Mo avec le corps).
+# Tenue des vérifications (100 PV) et tenue la plus lourde (au bouclier : les jeux à deux mains pèsent moins).
 OUTFIT = "casque_1,epee_1,bouclier_1"
-HEAVIEST = "casque_1,plastron_2,epee_longue,bouclier_1"
-ALL_PIECES = ",".join(n for n in json.loads((ROOT / "assets/hero/index.json").read_text())["calques"] if n != "corps")
+HEAVIEST = "casque_1,plastron_2,hache_bucheron,bouclier_1"
+ALL_PIECES = ",".join(n for n in json.loads((ROOT / "assets/icones/pieces.json").read_text())["names"] if n not in ("sac", "or"))
+# Styles à deux mains : arme, dossiers des planches (exploration, combat).
+TWO_HANDED = {"epee2": ("epee_longue", "hero-epee2", "hero-combat-epee2"), "hache2": ("hache_double", "hero-hache2", "hero-combat-hache2")}
 # Appareil simulé : MAX_TEXTURE_SIZE plafonné, et relevé des envois de textures (taille ; fait ou non
 # pendant le dessin d'une image, c.-à-d. au premier affichage d'une texture).
 GPU_PROBE = """
@@ -367,7 +369,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
     cells = page.evaluate("""[...document.querySelectorAll('.s-piece')].map(b => { const r = b.getBoundingClientRect();
         return { n: b.dataset.piece, w: r.width, h: r.height, y: r.y, b: r.bottom, over: b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight }; })""")
     box = page.evaluate("(() => { const e = document.getElementById('inventaire'), r = e.getBoundingClientRect(); return { y: r.y, b: r.bottom, scroll: e.scrollHeight - e.clientHeight }; })()")
-    check(sorted(c["n"] for c in cells) == sorted(n for n in layers if n != "corps") and all(c["w"] >= 44 and c["h"] >= 44 and not c["over"] for c in cells),
+    check(sorted(c["n"] for c in cells) == sorted(ALL_PIECES.split(",")) and all(c["w"] >= 44 and c["h"] >= 44 and not c["over"] for c in cells),
           f"sac : une case ≥ 44 px par pièce, aucun texte coupé ({[(c['n'], round(c['w']), round(c['h'])) for c in cells]})", failures)
     check(box["y"] >= H * 0.48 and box["b"] <= H - SAFE["bottom"] + 0.5 and box["scroll"] <= 0,
           f"sac avec toutes les pièces : dans la moitié basse, sans défiler ({box})", failures)
@@ -1843,15 +1845,25 @@ def check_loot(pw, base: str, args, failures: list, errors: list) -> None:
     chests = page.evaluate(f"{E}.floor.chests.length")
     seen = []
     for i in range(chests):
+        had = page.evaluate(f"({{ n: {E}.partie.owned.size, gold: {E}.partie.gold }})")
         open_chest(page, touch, i)
         text = page.evaluate("document.getElementById('indice').hidden ? '' : document.getElementById('indice').innerText")
-        g = page.evaluate(f"({{ owned: [...{E}.partie.owned], worn: {E}.partie.worn, hp: {E}.run.hp }})")
-        seen.append(g["owned"][-1])
+        g = page.evaluate(f"({{ owned: [...{E}.partie.owned], gold: {E}.partie.gold, hp: {E}.run.hp }})")
+        more = len(g["owned"]) - had["n"]
+        seen.append(g["owned"][-1] if more else f"{g['gold'] - had['gold']} or")
         snap(page, args, f"h2-coffre-{i}")
         touch("touchEnd", [])
-        check(len(g["owned"]) == 2 + i and text.startswith("Trouvé : ") and g["hp"] == 100, f"coffre {i} ouvert en marchant : {seen[-1]}, « {' / '.join(text.split(chr(10)))} », vie inchangée", failures)
+        check((more == 1) != (20 <= g["gold"] - had["gold"] <= 30) and text.startswith("Trouvé : ") and (more or text.strip() == f"Trouvé : {seen[-1]}") and g["hp"] == 100, f"coffre {i} ouvert en marchant : {seen[-1]}, « {' / '.join(text.split(chr(10)))} », vie inchangée", failures)
         page.wait_for_timeout(1700)
         check(page.evaluate("document.getElementById('indice').hidden"), "« Trouvé » s'efface seul", failures)
+    # Une fois sur deux un coffre ne donne que de l'or : le premier est refermé jusqu'à ce qu'il donne une pièce nouvelle.
+    for _ in range(20):
+        if page.evaluate(f"{E}.partie.owned.size") > 1:
+            break
+        page.evaluate(f"{E}.floor.chests[0].open = false")
+        open_chest(page, touch, 0)
+        touch("touchEnd", [])
+    snap(page, args, "h2b-piece-trouvee")
     check(page.evaluate("document.getElementById('pouce').hidden"), "aide au premier pas : partie dès la première marche", failures)
     worn = page.evaluate(f"{E}.partie.worn")
     page.wait_for_function(f"{json.dumps(sorted(worn))}.join() === [...{E}.hero.worn].sort().join()", timeout=15000)
@@ -1893,30 +1905,149 @@ def check_loot(pw, base: str, args, failures: list, errors: list) -> None:
     # Butin du gardien : sur l'écran de victoire, avant tout le reste.
     page.evaluate(f"""(() => {{ const e = {E}, g = e.floor.guard, q = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(d => [g.gx + d[0], g.gy + d[1]]).find(q => !e.blocked(...q));
         e.partie.monsters.forEach(m => {{ m.alive = false; }}); e.partie.guard.ai = {{ ...e.partie.guard.ai, calm: 0 }}; e.teleport(...q); }})()""")
-    n = page.evaluate(f"{E}.partie.owned.size")
+    pieces = f"Object.values({E}.partie.levels).reduce((a, b) => a + b, 0)"      # une pièce de plus, ou un niveau de plus
+    n = page.evaluate(pieces)
     page.wait_for_function(f"!!{E}.battle && {E}.battle.mode !== 'intro'", timeout=60000)
     page.evaluate(f"{E}.combat.finish(true)")
     page.wait_for_function(f"{E}.endScreen === 'victoire'", timeout=20000)
     page.wait_for_timeout(400)
     snap(page, args, "h6-victoire-butin")
-    got = page.evaluate(f"({{ n: {E}.partie.owned.size, text: document.querySelector('.n-trouve')?.innerText ?? '' }})")
-    check(got["n"] == n + 1 and got["text"].startswith("Trouvé : "), f"gardien vaincu : une pièce, annoncée sur l'écran de victoire ({got['text']!r})", failures)
+    got = page.evaluate(f"({{ n: {pieces}, text: document.querySelector('.n-trouve')?.innerText ?? '' }})")
+    check(got["n"] == n + 1 and got["text"].startswith("Trouvé : "), f"gardien vaincu : une pièce, ou un niveau de la sienne, annoncée sur l'écran de victoire ({got['text']!r})", failures)
     finish_fight(page, touch, args)
     page.wait_for_function(f"[...{E}.partie.worn].sort().join() === [...{E}.hero.worn].sort().join()", timeout=15000)
 
     # Tout possédé : de l'or.
-    gold = page.evaluate(f"(() => {{ const e = {E}; for (const p of {json.dumps(ALL_PIECES.split(','))}) e.partie.owned.add(p); e.floor.chests[0].open = false; return e.partie.gold; }})()")
+    gold = page.evaluate(f"(() => {{ const e = {E}; for (const p of {json.dumps(ALL_PIECES.split(','))}) {{ e.partie.owned.add(p); e.partie.levels[p] = 5; }} e.floor.chests[0].open = false; return e.partie.gold; }})()")
     open_chest(page, touch, 0)
     text = page.evaluate("document.getElementById('indice').innerText")
     touch("touchEnd", [])
     won = page.evaluate(f"{E}.partie.gold") - gold
     snap(page, args, "h7-coffre-or")
-    check(20 <= won <= 30 and text.strip() == f"Trouvé : {won} or" and page.inner_text(".h-or").strip() == str(gold + won), f"toutes les pièces trouvées : le coffre donne de l'or ({text.strip()!r})", failures)
+    check(20 <= won <= 30 and text.strip() == f"Trouvé : {won} or" and page.inner_text(".h-or").strip() == str(gold + won), f"toutes les pièces au niveau 5 : le coffre donne de l'or ({text.strip()!r})", failures)
     # L'aide au premier pas ne revient plus, même à la visite suivante.
     page.reload()
     page.wait_for_function("window.__essai && window.__essai.ready", timeout=30000)
     check(page.evaluate("document.getElementById('pouce').hidden"), "visite suivante : plus d'aide au premier pas", failures)
     browser.close()
+
+
+# À chaque image : le chevalier porte une arme et une seule, du jeu de planches chargé, jamais avec un bouclier si elle est à deux mains.
+OUTFIT_WATCH = """(() => { const e = window.__essai, two = { epee_longue: 'epee2', hache_double: 'hache2' }; window.__tenues = { n: 0, bad: [], seen: [] };
+    (function look() { const on = Object.entries(e.hero.layers).filter(([, l]) => l.mesh.visible).map(([n]) => n), arms = on.filter(n => /^(epee|hache)_/.test(n));
+        const set = e.hero.source.id, text = `${set} ${on}`;
+        if (!on.includes('corps') || arms.length !== 1 || (two[arms[0]] ?? 'bouclier') !== set || (set !== 'bouclier' && on.includes('bouclier_1'))) __tenues.bad.push(text);
+        if (__tenues.seen.at(-1) !== text) __tenues.seen.push(text);
+        __tenues.n++; requestAnimationFrame(look); })(); })()"""
+
+
+def check_styles(pw, base: str, args, failures: list, errors: list) -> None:
+    """Styles d'armes, sans juger la prise de vue : au sac, dans les deux sens (jeu de planches changé d'un coup, même quand un
+    fichier tarde ou manque) ; mémoire de chaque style, en exploration et en combat ; tournoiement et riposte à l'écran."""
+    browser, page, touch = open_page(pw, base, args, f"sans-monstre&graine=1&tenue={OUTFIT},plastron_1", errors)
+    worn = lambda: page.evaluate(f"[[...{E}.partie.worn].sort(), [...{E}.hero.worn].sort()]")
+    page.wait_for_function(f"{E}.hero.worn.length === 4", timeout=15000)
+    page.evaluate(OUTFIT_WATCH)
+    page.evaluate(f"for (const p of {json.dumps(ALL_PIECES.split(','))}) {E}.partie.owned.add(p)")
+    folders = lambda: sorted({u.split('/assets/')[1].split('/')[0] for u in page.evaluate("performance.getEntriesByType('resource').map(e => e.name)") if '/assets/hero' in u})
+    tap_el(page, touch, "#sac")
+    page.wait_for_timeout(300)
+    snap(page, args, "s0-sac-au-bouclier")
+    notes = page.evaluate("Object.fromEntries([...document.querySelectorAll('.s-piece')].map(b => [b.dataset.piece, b.querySelector('.s-mains')?.textContent ?? '']))")
+    cut = page.evaluate("[...document.querySelectorAll('.s-piece')].filter(b => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight).map(b => b.dataset.piece)")
+    check(notes["epee_longue"] == notes["hache_double"] == "À deux mains : retire le bouclier" and not notes["epee_1"] and not cut,
+          f"sac, bouclier au bras : les armes à deux mains le disent avant d'être touchées ({notes['epee_longue']!r}), rien de coupé ({cut})", failures)
+    before = page.evaluate(f"{E}.gpu.bytes") / MB
+    memory = {"bouclier": round(before, 1)}
+    for style, (weapon, folder, combat) in TWO_HANDED.items():
+        page.evaluate(f"(() => {{ __mem.peak = __mem.live; {E}.hero.source.id; }})()")
+        start = page.evaluate("__mem.live") / MB
+        tap_el(page, touch, f"[data-piece={weapon}]")
+        page.wait_for_function(f"{E}.hero.worn.includes('{weapon}')", timeout=20000)
+        page.wait_for_timeout(400)
+        snap(page, args, f"s1-{style}-au-sac")
+        want = sorted(["casque_1", "plastron_1", weapon])
+        memory[style] = round(page.evaluate(f"{E}.gpu.bytes") / MB, 1)
+        peak = page.evaluate("__mem.peak") / MB
+        check(worn() == [want, want] and memory[style] <= before and peak <= start + 1,
+              f"{style} au sac : tenue {want}, sans bouclier, {memory[style]} Mo contre {before:.1f} au bouclier, sans pic en changeant ({start:.1f} → {peak:.1f} Mo)", failures)
+        page.wait_for_function(f"performance.getEntriesByType('resource').some(e => e.name.includes('/{combat}/corps.png'))", timeout=15000)
+        check(combat in folders(), f"{style} : ses planches de combat partent d'avance", failures)
+        note = page.evaluate("document.querySelector('[data-piece=bouclier_1] .s-mains')?.textContent")
+        check(note == "Reprend l’arme à une main : Épée rouillée", f"{style} : le bouclier dit quelle arme il remet ({note!r})", failures)
+        tap_el(page, touch, "[data-piece=bouclier_1]")
+        page.wait_for_function(f"{E}.hero.worn.includes('bouclier_1')", timeout=20000)
+        want = sorted(["casque_1", "plastron_1", "epee_1", "bouclier_1"])
+        check(worn() == [want, want], f"{style} → bouclier : l'épée à une main revient avec lui ({worn()[1]})", failures)
+    # La dernière arme à une main, pas la première.
+    for n in ("hache_bucheron", "hache_double", "bouclier_1"):
+        tap_el(page, touch, f"[data-piece={n}]")
+        page.wait_for_function(f"{E}.hero.worn.includes('{n}')", timeout=20000)
+    check("hache_bucheron" in worn()[1], f"le bouclier remet la dernière arme à une main portée ({worn()[1]})", failures)
+    # Le corps du jeu tarde (la page a oublié ce jeu en le quittant) : l'ancienne tenue reste entière ; perdu : elle est gardée.
+    page.evaluate("""(() => { const f = window.fetch; window.__fetch = f; window.fetch = async (u, o) => {
+        if (String(u).includes('hero-epee2/corps.png')) { await new Promise(r => { window.__laisse = r; }); if (window.__perdu) return new Response('absent', { status: 404 }); } return f(u, o); }; })()""")
+    tap_el(page, touch, "[data-piece=epee_longue]")
+    page.wait_for_timeout(1200)
+    waiting = worn()
+    page.evaluate("window.__laisse()")
+    page.wait_for_function(f"{E}.hero.worn.includes('epee_longue')", timeout=15000)
+    check("bouclier_1" in waiting[1] and "hache_bucheron" in waiting[1], f"jeu en retard : l'ancienne tenue reste entière ({waiting[1]}), puis tout change", failures)
+    tap_el(page, touch, "[data-piece=bouclier_1]")
+    page.wait_for_function(f"{E}.hero.worn.includes('bouclier_1')", timeout=20000)
+    page.evaluate("window.__perdu = true; window.__laisse = null")
+    known = len(errors)
+    tap_el(page, touch, "[data-piece=epee_longue]")
+    page.wait_for_function("!!window.__laisse", timeout=10000)
+    page.evaluate("window.__laisse()")
+    page.wait_for_function("document.getElementById('indice').textContent.includes('Épée longue : chargement impossible')", timeout=10000)
+    page.wait_for_timeout(500)
+    a, b = worn()
+    check(a == b and "bouclier_1" in a and "hache_bucheron" in a, f"jeu perdu : arme et bouclier d'avant gardés, sur le chevalier et dans la partie ({a})", failures)
+    del errors[known:]                                       # l'échec voulu est écrit dans la console
+    page.evaluate("window.fetch = window.__fetch; 0")      # 0 : Playwright appellerait la fonction renvoyée
+    w = page.evaluate("window.__tenues")
+    check(w["n"] > 50 and not w["bad"], f"{w['n']} images : jamais deux jeux mêlés, ni d'arme absente, ni de bouclier à deux mains ({w['bad'][:3]})", failures)
+    # Allures d'exploration de chaque style, dans huit directions.
+    tap_el(page, touch, "#sac")
+    for style, (weapon, _, _) in TWO_HANDED.items():
+        page.evaluate(f"{E}.setWorn(['casque_1', 'plastron_1', '{weapon}'])")
+        page.wait_for_function(f"{E}.hero.worn.includes('{weapon}')", timeout=20000)
+        for k, (dx, dy) in enumerate(((50, 0), (0, 50), (-50, 0), (0, -50))):
+            page.evaluate(f"{E}.teleport({E}.floor.start.gx, {E}.floor.start.gy)")
+            touch("touchStart", [{"x": STICK_AT[0], "y": STICK_AT[1], "id": 1}])
+            touch("touchMove", [{"x": STICK_AT[0] + dx, "y": STICK_AT[1] + dy, "id": 1}])
+            page.wait_for_timeout(350)
+            snap(page, args, f"s2-{style}-marche-{k}")
+            touch("touchEnd", [])
+    browser.close()
+
+    # Combat : mémoire, tournoiement sur trois créatures, riposte.
+    fights = {}
+    for style, (weapon, _, combat) in {"bouclier": ("hache_bucheron,bouclier_1", "", "hero-combat"), **TWO_HANDED}.items():
+        browser, page = open_battle(pw, base, args, f"combat=ghoul,skeleton,jailer&etage=1&tenue=casque_1,plastron_2,{weapon}", errors)
+        page.wait_for_function(f"{BATTLE}.mode === 'choose'", timeout=60000)
+        b = page.evaluate(BATTLE)
+        fights[style] = round(b["gpu"]["bytes"] / 2 ** 20, 1)
+        subs = page.evaluate("[...document.querySelectorAll('#combat .c-actions small')].map(e => e.textContent)")
+        over = page.evaluate("[...document.querySelectorAll('#combat .c-actions button')].some(e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight)")
+        check(fights[style] < GPU_BUDGET_MB and b["gpu"]["maxSide"] <= MAX_TEXTURE and sorted(b["worn"]) == sorted(["casque_1", "plastron_2", *weapon.split(",")]) and not over,
+              f"combat {style} : {fights[style]} Mo, tenue {b['worn']}, boutons {subs}", failures)
+        battle_shot(page, args, f"s3-{style}-combat")
+        if style == "hache2":
+            page.evaluate("""(() => { const c = window.__essai.combat; window.__vie = c.list.map((f, i) => (i === c.cur ? c.s.ehp : f.ehp));
+                c.auto = { pick: () => 'rien' }; c.act('heavy'); })()""")
+            page.wait_for_function("(() => { const c = window.__essai.combat; return c.list.every((f, i) => (i === c.cur ? c.s.ehp : f.ehp) < window.__vie[i]); })()", timeout=30000, polling=16)
+            labels = page.evaluate(f"{BATTLE}.effects.labels")
+            battle_shot(page, args, "s4-tournoiement")
+            check(labels >= 3, f"tournoiement : les trois créatures touchées, un chiffre sur chacune ({labels})", failures)
+        if style == "epee2":
+            page.evaluate("(() => { const c = window.__essai.combat; c.auto = { pick: () => 'light' }; c.act('light'); })()")
+            page.wait_for_function(f"{BATTLE}.message === 'Riposte' && {BATTLE}.clips.hero === 'tap'", timeout=60000, polling=16)
+            battle_shot(page, args, "s5-riposte")
+            check(True, "parade parfaite à l'épée longue : riposte à l'écran", failures)
+        browser.close()
+    print(f"     mémoire par style (Mo) : étage {memory}, combat goule + squelette + geôlier {fights}")
 
 
 def check_piece_failure(pw, base: str, args, failures: list) -> None:
@@ -1967,7 +2098,7 @@ def check_outfit_budget(pw, base: str, args, failures: list, errors: list) -> No
     page.wait_for_timeout(200)
     tap_el(page, touch, "[data-piece=plastron_templier]")
     shown = []
-    for n in ("epee_1", "hache_bucheron", "hache_double", "casque_2", "casque_capuche"):
+    for n in ("epee_1", "hache_bucheron", "epee_1", "casque_2", "casque_capuche"):
         tap_el(page, touch, f"[data-piece={n}]")
         page.wait_for_function(f"{E}.hero.worn.includes('{n}')", timeout=10000)
         shown.append(len(page.evaluate(f"{E}.gpu.layers")))
