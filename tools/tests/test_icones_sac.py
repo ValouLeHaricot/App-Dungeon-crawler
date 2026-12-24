@@ -4,7 +4,7 @@ import json
 import numpy as np
 from PIL import Image
 
-from pixel.icones_sac import CELL, DRAWINGS, VIEWS, build, piece
+from pixel.icones_sac import CELL, DRAWINGS, KEPT, VIEWS, build, piece
 from pixel.palette import ASSETS, load_palette
 
 
@@ -20,7 +20,7 @@ def test_every_piece_of_the_hero_has_its_icon_pixel_for_pixel(tmp_path):
     build(tmp_path)
     icons = cells(tmp_path)
     layers = [n for n in json.loads((ASSETS / "hero/index.json").read_text())["calques"] if n != "corps"]
-    assert sorted(icons) == sorted([*layers, *DRAWINGS])
+    assert sorted(icons) == sorted([*layers, *KEPT, *DRAWINGS])
     for name in layers:
         a = icons[name][..., 3] > 0
         ys, xs = np.nonzero(a)

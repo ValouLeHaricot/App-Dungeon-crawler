@@ -5,7 +5,8 @@
 Écrit `pieces.png` (une rangée de cases de CELL px, fond transparent) et `pieces.json` ({ cell, names }, dans l'ordre
 des cases). Chaque pièce est la première image de `idle` dans la direction où elle se lit le mieux (VIEWS), telle
 quelle : pixels, palette et contour d'un pixel de la planche. Le sac et la pièce d'or sont dessinés ici, en palette.
-À relancer après `fabriquer_heros.sh`.
+À relancer après `fabriquer_heros.sh`. Les armes à deux mains (KEPT) ne sont plus dans l'atlas du héros, où une seule main
+les tenait bien dégagées : leur case est reprise de la planche livrée.
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ VIEWS = {
     "epee_1": 7, "epee_longue": 7, "hache_bucheron": 7, "hache_double": 7,
     "bouclier_1": 1,
 }
+KEPT = ("epee_longue", "hache_double")
 # Dessins : une lettre par pixel → indice de palette ; '.' = transparent.
 INKS = {"#": 1, "d": 8, "b": 12, "m": 16, "l": 19, "h": 22, "r": 9, "R": 13, "o": 23, "y": 28, "Y": 30}
 DRAWINGS = {
@@ -76,6 +78,13 @@ def piece(folder: Path, name: str, direction: int) -> np.ndarray:
         return np.array(im.convert("RGBA").crop((x, y, x + w, y + h)))
 
 
+def delivered(name: str) -> np.ndarray:
+    """Case de la pièce dans la planche livrée (assets/icones)."""
+    x = CELL * json.loads((ASSETS / "icones/pieces.json").read_text())["names"].index(name)
+    with Image.open(ASSETS / "icones/pieces.png") as im:
+        return np.array(im.convert("RGBA").crop((x, 0, x + CELL, CELL)))
+
+
 def drawing(name: str) -> np.ndarray:
     rows = DRAWINGS[name].split()
     palette = load_palette()
@@ -88,7 +97,7 @@ def drawing(name: str) -> np.ndarray:
 
 
 def build(out: Path, hero: Path = ASSETS / "hero") -> list[str]:
-    images = {name: piece(hero, name, k) for name, k in VIEWS.items()}
+    images = {name: delivered(name) if name in KEPT else piece(hero, name, k) for name, k in VIEWS.items()}
     images |= {name: drawing(name) for name in DRAWINGS}
     sheet = np.zeros((CELL, CELL * len(images), 4), np.uint8)
     for i, (name, img) in enumerate(images.items()):

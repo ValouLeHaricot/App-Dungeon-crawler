@@ -26,7 +26,7 @@
 # Usage (depuis tools/) : sh fabriquer_heros.sh [animations]
 #                        sh fabriquer_heros.sh combat [animations]
 #                        sh fabriquer_heros.sh combat-epee2|combat-hache2|exploration-epee2|exploration-hache2
-#                        SEULS=epee_longue sh fabriquer_heros.sh [combat]   (refait ces calques seuls ; les
+#                        SEULS=hache_bucheron sh fabriquer_heros.sh [combat]   (refait ces calques seuls ; les
 #                          autres sont recadrés sans rendu si la cellule commune change)
 #                        REPRISE=/tmp/x sh fabriquer_heros.sh …   (garde les images rendues dans ce dossier, un
 #                          par cible : la même commande relancée après une coupure ne refait que le reste)
@@ -43,7 +43,7 @@ C=../incoming/crypte
 ln -sf hood_helmet.glb $P/casque_capuche.glb
 ARMURES="$M/casque_1.glb $M/casque_2.glb $P/casque_capuche.glb $M/plastron_1.glb $M/plastron_2.glb $P/plastron_templier.glb"
 PIECES="$M/casque_1.glb $M/casque_2.glb $M/plastron_1.glb $M/plastron_2.glb $M/epee_1.glb $M/bouclier_1.glb \
-    $P/casque_capuche.glb $P/plastron_templier.glb $P/epee_longue.glb $P/hache_bucheron.glb $P/hache_double.glb"
+    $P/casque_capuche.glb $P/plastron_templier.glb $P/hache_bucheron.glb"
 VUE="--dirs 5 --fps 10 --elevation 18 --vue 4.8"
 COMMUNS=idle,run,dodge,parry,block,hit,death
 COUPS=tap,left,right,up,down
@@ -51,8 +51,7 @@ case $1 in
     combat)
         ANIMS=${2:-idle,attack,slashr,upper,thrust,finish,dodge,parry,block,hit,death,run}
         DEST=../assets/hero-combat
-        set -- $VUE --style bouclier --anims-from $C/hero.glb --in-place --keep-root-motion death --shield-hold combat \
-            --fit epee_longue=1.25 ;;
+        set -- $VUE --style bouclier --anims-from $C/hero.glb --in-place --keep-root-motion death --shield-hold combat ;;
     combat-epee2 | exploration-epee2)
         PIECES="$ARMURES $P/epee_longue.glb"
         STYLE="--style epee2 --fit epee_longue=1.25 --source hero=$C/hero.glb --source meshy=$M/heros_corps.glb" ;;
@@ -63,7 +62,7 @@ case $1 in
     *)
         ANIMS=${1:-idle=Idle_11,walk=Walking,attack=Right_Hand_Sword_Slash,hit=Hit_Reaction}
         DEST=../assets/hero
-        set -- --anims-from $M/heros_corps.glb --fit epee_longue=1.25 ;;
+        set -- --anims-from $M/heros_corps.glb ;;
 esac
 case $1 in
     combat-*)

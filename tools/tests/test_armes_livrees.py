@@ -11,7 +11,7 @@ from PIL import Image
 from factory.coups import COUPS
 
 ASSETS = Path(__file__).resolve().parents[2] / "assets"
-WEAPONS = ("epee_1", "epee_longue", "hache_bucheron", "hache_double")
+WEAPONS = ("epee_1", "hache_bucheron")      # une arme à deux mains n'est que dans son propre jeu
 TARGETS = ("hero", "hero-combat")
 TWO_HANDED = {"epee2": "epee_longue", "hache2": "hache_double"}
 SETS = [(t, w) for t in TARGETS for w in WEAPONS] + \
@@ -54,9 +54,9 @@ def test_weapon_is_in_one_piece_in_every_frame(target, weapon):
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_long_sword_reads_longer_than_the_rusty_one(target):
-    def longest(weapon):
-        return max(math.hypot(m.shape[0] - 1, m.shape[1] - 1) for *_, m in _shapes(target, weapon))
-    assert longest("epee_longue") / longest("epee_1") >= 1.2
+    def longest(folder, weapon):
+        return max(math.hypot(m.shape[0] - 1, m.shape[1] - 1) for *_, m in _shapes(folder, weapon))
+    assert longest(f"{target}-epee2", "epee_longue") / longest(target, "epee_1") >= 1.2
 
 
 @pytest.mark.parametrize("folder,style", [("hero-combat", "bouclier"), ("hero-combat-epee2", "epee2"),
