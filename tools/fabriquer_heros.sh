@@ -15,8 +15,8 @@
 # Pièces du niveau (../incoming/meshy-plus/) : épée longue, haches (tenues au manche, fer vers l'avant :
 # HAFTED_PREFIXES de factory/rig.py), plastron templier, et le capuchon `hood_helmet.glb`, rendu sous le
 # nom casque_capuche (le nom du calque est celui du fichier et son préfixe donne l'emplacement).
-# Prise de vue du combat (toutes les cibles « combat ») : caméra à 18° comme les décors peints, tournée à
-# k = 4,8 pour que le chevalier regarde ses ennemis ; la direction garde l'étiquette 5 (`vue` dans corps.json).
+# Prise de vue du combat (toutes les cibles « combat ») : caméra à 4° (hauteur des yeux), tournée à
+# k = 4,55 pour que le chevalier regarde ses ennemis ; la direction garde l'étiquette 5 (`vue` dans corps.json).
 #
 # Styles d'armes à deux mains (factory/coups.py, factory/deux_mains.py) : epee2 (épée longue) et hache2
 # (double hache), chacun avec le corps, les casques, les plastrons et son arme seulement.
@@ -44,7 +44,7 @@ ln -sf hood_helmet.glb $P/casque_capuche.glb
 ARMURES="$M/casque_1.glb $M/casque_2.glb $P/casque_capuche.glb $M/plastron_1.glb $M/plastron_2.glb $P/plastron_templier.glb"
 PIECES="$M/casque_1.glb $M/casque_2.glb $M/plastron_1.glb $M/plastron_2.glb $M/epee_1.glb $M/bouclier_1.glb \
     $P/casque_capuche.glb $P/plastron_templier.glb $P/hache_bucheron.glb"
-VUE="--dirs 5 --fps 10 --elevation 18 --vue 4.8"
+VUE="--dirs 5 --fps 10 --elevation 4 --vue 4.55"
 COMMUNS=idle,run,dodge,parry,block,hit,death
 COUPS=tap,left,right,up,down
 case $1 in

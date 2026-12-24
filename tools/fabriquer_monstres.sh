@@ -4,8 +4,8 @@
 # Taille : hauteur au repos = 112 px × facteur de taille de La Crypte (goule 1, squelette 1, geôlier 1,18,
 # roi 1,3). Animations « sur place » comme dans La Crypte (déplacement retiré sauf death et knock).
 # Deux atlas par monstre, pour que le combat ne charge que le sien (budget mémoire, 120 Mo) :
-#   <id>/corps.png|json             toutes les animations, direction de combat k = 1 seule, caméra à 18° comme
-#                                   les décors peints et tournée à k = 0,75, face au chevalier (`vue`) ;
+#   <id>/corps.png|json             toutes les animations, direction de combat k = 1 seule, caméra à 4°, hauteur des yeux,
+#                                   tournée à k = 0,55, face au chevalier (`vue`) ;
 #   <id>/exploration/corps.png|json idle et walk dans les 8 directions (salle d'exploration),
 #                                   couleur seule (sans profondeur : un seul calque, moitié moins de mémoire).
 # Accessoires de La Crypte cuits dans le corps (C10) : armes en main droite, yeux luisants de la goule.
@@ -66,7 +66,7 @@ for id in ${*:-ghoul skeleton jailer king}; do
     scale=$(scale_of "$id")
     tmp="$DEST/$id.nouveau"   # le dossier du monstre n'est remplacé qu'en cas de succès
     rm -rf "$tmp"
-    if fabrique "$id" "$scale" "$anims" "$tmp" --dirs 1 --fps "$COMBAT_FPS" --elevation 18 --vue 0.75 \
+    if fabrique "$id" "$scale" "$anims" "$tmp" --dirs 1 --fps "$COMBAT_FPS" --elevation 4 --vue 0.55 \
             ${REPRISE:+--reprise "$REPRISE/$id"} &&
         if [ "$SEUL_COMBAT" ]; then
             cp -r "$DEST/$id/exploration" "$tmp/exploration"

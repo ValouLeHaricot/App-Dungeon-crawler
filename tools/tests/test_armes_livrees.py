@@ -63,7 +63,7 @@ def test_long_sword_reads_longer_than_the_rusty_one(target):
                                           ("hero-combat-hache2", "hache2")])
 def test_combat_sheets_carry_their_view_and_moves(folder, style):
     body = json.loads((ASSETS / folder / "corps.json").read_text())
-    assert body["vue"] == {"elevation": 18, "k": 4.8} and body["coups"] == COUPS[style]
+    assert body["vue"] == {"elevation": 4, "k": 4.55} and body["coups"] == COUPS[style]
     assert {"idle", "run", "dodge", "parry", "block", "hit", "death"} <= set(body["anims"])
     for gesture, m in body["coups"].items():
         clip = body["anims"][m["clip"]]
