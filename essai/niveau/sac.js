@@ -13,7 +13,7 @@ function cell(p) {
   const pips = `<i class="s-rarete" role="img" aria-label="${RARITY_NAME[p.rarity]}">${'◆'.repeat(PIPS[p.rarity])}</i>`;
   const diff = p.worn ? '<b>Porté</b>' : p.changes.map(c => `<span class="${c.better ? 'plus' : 'moins'}">${esc(c.text)}</span>`).join('');
   return `<button type="button" class="s-piece" data-piece="${p.piece}" aria-pressed="${p.worn}" style="--rarete:${p.color}">
-    ${icon(p.piece)}<span class="s-ecart">${pips}${diff}</span><span class="s-nom">${esc(p.name)}</span><span class="s-bonus">${esc(p.bonus)}</span></button>`;
+    ${icon(p.piece)}<span class="s-ecart">${pips}${diff}</span><span class="s-nom">${esc(p.name)}</span><span class="s-bonus">${esc(p.bonus)}</span>${p.note && `<span class="s-mains">${esc(p.note)}</span>`}</button>`;
 }
 
 export class Bag {
@@ -32,7 +32,7 @@ export class Bag {
     panel.addEventListener('click', e => {
       const piece = e.target.closest('[data-piece]')?.dataset.piece;
       if (!piece || !this.open) return;
-      const worn = equip(this.game.worn, piece);
+      const worn = equip(this.game.worn, piece, this.game.oneHanded);
       if (worn !== this.game.worn) this.wear(worn);
       this.render();
     });

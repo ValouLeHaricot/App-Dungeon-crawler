@@ -195,6 +195,15 @@ export class Sprite {
     this.mesh.scale.set(w, h, 1);
     this.w = w; this.h = h;
   }
+  /** L'image change de taille (jeu de planches du chevalier). */
+  resize(w, h) {
+    if (w === this.w && h === this.h) return;
+    const { texSize, cut } = this.mesh.material.uniforms;
+    texSize.value.set(w, h);
+    cut.value = w;
+    this.mesh.scale.set(w, h, 1);
+    this.w = w; this.h = h;
+  }
   // Coin haut-gauche en pixels de jeu (entiers : un texel = un pixel).
   moveTo(x, y) {
     this.x = Math.round(x); this.y = Math.round(y);

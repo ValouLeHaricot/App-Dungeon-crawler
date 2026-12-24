@@ -1,9 +1,10 @@
 // Butin de la partie : tirage des pièces, tenue, et ce que le sac en dit (noms, raretés, bonus en français).
 // Fonctions pures, sans rendu ; `takeLoot` modifie `game` (partie.js) en place.
 import { ITEMS, MAX_ITEM_LEVEL, RARITY } from '../regles/data.js';
-import { ITEM_FOR, profileFor } from '../regles/equipement.js';
-import { heroStats, itemStat } from '../regles/regles.js';
+import { ITEM_FOR } from '../regles/equipement.js';
+import { itemStat } from '../regles/regles.js';
 import { slotOf } from '../memoire.js';
+import { STYLES, styleOf, hasShield, oneHandedIn, handsFree, masteryOf, statsFor } from '../combat/styles.js';
 
 export const PIECES = ['casque_1', 'casque_2', 'casque_capuche', 'plastron_1', 'plastron_2', 'plastron_templier',
   'epee_1', 'epee_longue', 'hache_bucheron', 'hache_double', 'bouclier_1'];
@@ -56,18 +57,32 @@ export function takeLoot(game, source, rng) {
   }
   owned.add(piece);
   levels[piece] = level;
-  if (!levelUp && !game.worn.some(n => slotOf(n) === slotOf(piece))) game.worn = equip(game.worn, piece);
+  if (!levelUp && fits(game.worn, piece)) dress(game, equip(game.worn, piece));
   return { piece, level, levelUp, worn: game.worn.includes(piece), gold: 0 };
 }
 
 /** Nom d'une pièce trouvée ; son niveau, quand elle vient d'en gagner un. */
 export const lootName = ({ piece, level, levelUp }) => NAMES[piece] + (levelUp ? `, niveau ${level}` : '');
 
-/** Tenue après avoir touché `piece` : elle remplace celle du même emplacement ; déjà portée, elle est retirée (sauf l'arme). */
-export function equip(worn, piece) {
+/** Emplacement libre pour `piece`, sans rien retirer : un bouclier attend au sac tant que l'arme prend les deux mains. */
+const fits = (worn, piece) => !worn.some(n => slotOf(n) === slotOf(piece)) && handsFree([...worn, piece]).includes(piece);
+
+/**
+ * Tenue après avoir touché `piece` : elle remplace celle du même emplacement ; déjà portée, elle est retirée (sauf l'arme).
+ * Une arme à deux mains retire le bouclier ; le bouclier remet `oneHanded`, la dernière arme à une main portée.
+ */
+export function equip(worn, piece, oneHanded = 'epee_1') {
   const slot = slotOf(piece);
   if (worn.includes(piece)) return slot === 'epee' ? worn : worn.filter(n => n !== piece);
-  return [...worn.filter(n => slotOf(n) !== slot), piece];
+  const next = [...worn.filter(n => slotOf(n) !== slot), piece];
+  if (slot === 'bouclier' && !handsFree(next).includes(piece)) return equip(next.filter(n => slotOf(n) !== 'epee'), oneHanded);
+  return handsFree(next);
+}
+
+/** Le chevalier porte `worn`, sans bouclier si l'arme est à deux mains ; son arme à une main est retenue (`game.oneHanded`). */
+export function dress(game, worn) {
+  game.worn = handsFree(worn);
+  game.oneHanded = oneHandedIn(game.worn) ?? game.oneHanded;
 }
 
 // --- ce que le sac affiche ------------------------------------------------------------------------
@@ -78,7 +93,7 @@ const percent = v => `${Math.round(v * 100)}\u00a0%`;      // espace insécable
 /** Bonus d'une pièce au niveau `level` : « +30 vie, 5 % d’armure ». */
 export function bonusText(piece, level = 1) {
   const { heavyBonus, stun, burn } = itemOf(piece), stat = key => itemStat(ITEM_FOR[piece], level, key);
-  const atk = stat('atk'), block = stat('block'), hp = stat('hp'), armor = stat('armor'), focus = stat('focus');
+  const atk = stat('atk') * masteryOf(piece, level), block = stat('block'), hp = stat('hp'), armor = stat('armor'), focus = stat('focus');
   return [
     atk && `Dégâts ×${number(atk)}`,
     block && `Bloque ${percent(block)}`,
@@ -109,21 +124,29 @@ const OWN = { maxHp: 'hp' };      // clé de l'objet quand elle diffère de cell
  * Ce que porter `piece` changerait à la tenue `worn` (`levels` : niveaux des pièces) : [{ text, better, said }] ; `said` : son bonus le dit déjà (la
  * pièce portée à cet emplacement n'y apporte rien).
  */
-export function changes(worn, piece, levels = {}) {
+export function changes(worn, piece, levels = {}, oneHanded) {
   if (worn.includes(piece)) return [];
-  const stats = outfit => heroStats(profileFor(outfit, levels));
-  const now = stats(worn), then = stats(equip(worn, piece)), bare = stats(worn.filter(n => slotOf(n) !== slotOf(piece)));
+  const stats = outfit => statsFor(outfit, levels);
+  const now = stats(worn), then = stats(equip(worn, piece, oneHanded)), bare = stats(worn.filter(n => slotOf(n) !== slotOf(piece)));
   return STATS.filter(([key]) => Math.abs(then[key] - now[key]) > 1e-9)
     .map(([key, text]) => ({ text: text(now[key], then[key]), better: then[key] > now[key], said: !!itemStat(ITEM_FOR[piece], levels[piece] ?? 1, OWN[key] ?? key) && Math.abs(now[key] - bare[key]) < 1e-9 }));
 }
 
+/** Ce que toucher `piece` fait à l'autre main, dit d'avance ; '' si rien. */
+export function handsNote(worn, piece, oneHanded) {
+  if (worn.includes(piece)) return '';
+  if (STYLES[styleOf([piece])].hands === 2) return hasShield(worn) ? 'À deux mains : retire le bouclier' : 'À deux mains';
+  const back = slotOf(piece) === 'bouclier' && oneHandedIn(equip(worn, piece, oneHanded));
+  return back && !worn.includes(back) ? `Reprend l’arme à une main : ${NAMES[back]}` : '';
+}
+
 const ROWS = [['casque', 'Casque'], ['plastron', 'Plastron'], ['epee', 'Arme'], ['bouclier', 'Bouclier']];
 
-/** Rangées du sac : [{ slot, label, pieces: [{ piece, name, rarity, color, bonus, worn, changes }] }]. */
-export const bagRows = ({ owned, worn, levels }) => ROWS.map(([slot, label]) => ({
+/** Rangées du sac : [{ slot, label, pieces: [{ piece, name, rarity, color, bonus, worn, note, changes }] }]. */
+export const bagRows = ({ owned, worn, levels, oneHanded }) => ROWS.map(([slot, label]) => ({
   slot, label,
   pieces: PIECES.filter(p => owned.has(p) && slotOf(p) === slot).map(piece => ({
     piece, name: NAMES[piece], rarity: rarityOf(piece), color: rarityColor(piece), bonus: bonusText(piece, levels[piece]),
-    worn: worn.includes(piece), changes: changes(worn, piece, levels).filter(c => !c.said),
+    worn: worn.includes(piece), note: handsNote(worn, piece, oneHanded), changes: changes(worn, piece, levels, oneHanded).filter(c => !c.said),
   })),
 }));

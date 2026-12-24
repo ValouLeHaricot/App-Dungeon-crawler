@@ -4,6 +4,7 @@
 // (src/ui/ui.js : skillPick, death, victory).
 import { SKILLS } from '../regles/data.js';
 import { xpToNext } from '../regles/niveaux.js';
+import { skillText } from './styles.js';
 import { lootName, rarityColor } from '../niveau/butin.js';
 import { icon } from '../icones.js';
 
@@ -60,14 +61,14 @@ export class LevelScreens {
       <div class="n-bas"><button type="button" class="n-go" data-v="ok">Continuer</button></div>`, { autoMs: piece ? FOUND_MS : VICTORY_MS });
   }
 
-  /** « Niveau ! » : 3 compétences au choix ; résout l'id choisi. */
-  chooseSkill({ level, offer, skills }) {
+  /** « Niveau ! » : 3 compétences au choix, décrites pour la tenue `worn` ; résout l'id choisi. */
+  chooseSkill({ level, offer, skills, worn }) {
     const cards = offer.map(id => {
       const s = SKILLS[id];
       const rank = (skills[id] ?? 0) + 1;
       const tag = rank > 1 ? `rang ${rank}` : s.active ? 'nouvelle attaque' : 'nouvelle';
       return `<button type="button" class="n-carte" data-v="${id}"><span class="n-ic" aria-hidden="true">${s.icon}</span>
-        <span class="n-txt"><b>${esc(s.name)}</b> <small>${tag}</small><span>${esc(s.desc(rank))}</span></span></button>`;
+        <span class="n-txt"><b>${esc(s.name)}</b> <small>${tag}</small><span>${esc(skillText(id, rank, worn))}</span></span></button>`;
     }).join('');
     return this.show('niveau', `
       <div class="n-haut"><h2 class="n-titre">Niveau !</h2><p class="n-sous">Niveau ${level} · choisis une compétence.<br>Elle dure jusqu’à ta mort.</p></div>

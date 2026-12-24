@@ -3,6 +3,8 @@
 // niveau gagné (niveaux.js). Fonctions pures, sans rendu. Le fil de la partie est dans niveau/partie.js.
 import { offerSkills, addSkill } from '../regles/regles.js';
 import { gainXp } from '../regles/niveaux.js';
+import { SKILLS } from '../regles/data.js';
+import { canUse } from './styles.js';
 
 /**
  * Victoire (résultat de `openBattle`) : vie de fin de combat, puis « Prière des morts » (+8 PV par
@@ -15,8 +17,11 @@ export function winBattle(run, { hp, xp }, maxHp) {
   return { run: { level: state.level, xp: state.xp, hp: state.hp, skills: state.skills }, levelsGained, regen };
 }
 
-/** Trois compétences au choix pour un niveau gagné (sans celles déjà au maximum). */
-export const offerFor = (run, rng) => offerSkills(run.skills, rng);
+/** Trois compétences au choix pour un niveau gagné : ni celles déjà au maximum, ni celles que la tenue `worn` ne permet pas. */
+export function offerFor(run, rng, worn) {
+  const barred = Object.keys(SKILLS).filter(id => !canUse(id, worn));
+  return offerSkills({ ...run.skills, ...Object.fromEntries(barred.map(id => [id, SKILLS[id].max])) }, rng);
+}
 
 export function chooseSkill(run, id) {
   return { ...run, skills: addSkill(run.skills, id) };

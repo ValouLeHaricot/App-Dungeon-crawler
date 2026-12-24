@@ -1,12 +1,14 @@
 // Sauvegarde : or, pièces, niveaux, tenue et cycle survivent à la mort et à la fermeture de la page ; la partie en
 // cours reprend au début de son étage. Fonctions pures, sauf `load` et `store`, qui se passent de stockage.
 //
-//   save { v, gold, owned: [pièce], levels: { pièce: 1 à 5 }, worn: [pièce], cycle, run | null }
+//   save { v, gold, owned: [pièce], levels: { pièce: 1 à 5 }, worn: [pièce], oneHanded, cycle, run | null }
+//        `oneHanded` : dernière arme à une main portée, celle que le bouclier fait reprendre.
 //   run  { seed, floorIndex, hp, level, xp, skills, taken } : l'état à l'arrivée sur l'étage ; `taken` : ce qui y a
 //        déjà été pris, numéro d'un coffre ou 'guard' (gardien vaincu, escalier ouvert).
 import { BASE_HP, FLOORS, MAX_ITEM_LEVEL, SKILLS } from '../regles/data.js';
 import { xpToNext } from '../regles/niveaux.js';
 import { slotOf } from '../memoire.js';
+import { handsFree, oneHandedIn } from '../combat/styles.js';
 import { PIECES } from './butin.js';
 
 const KEY = 'donjon.sauvegarde';
@@ -17,7 +19,7 @@ export const MAX_CYCLE = 99;                // au-delà, comme pour le niveau : 
 const MAX_LEVEL = 99;
 
 export const newSave = () => (
-  { v: VERSION, gold: 0, owned: [STARTING_PIECE], levels: { [STARTING_PIECE]: 1 }, worn: [STARTING_PIECE], cycle: 0, run: null });
+  { v: VERSION, gold: 0, owned: [STARTING_PIECE], levels: { [STARTING_PIECE]: 1 }, worn: [STARTING_PIECE], oneHanded: STARTING_PIECE, cycle: 0, run: null });
 
 const whole = (v, min, max, otherwise = min) => (Number.isFinite(v) ? Math.min(max, Math.max(min, Math.floor(v))) : otherwise);
 const valid = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : min);
@@ -34,7 +36,8 @@ export function repair(data) {
     gold: whole(data?.gold, 0, MAX.gold),
     owned,
     levels: Object.fromEntries(owned.map(p => [p, whole(data?.levels?.[p], 1, MAX_ITEM_LEVEL)])),
-    worn,
+    worn: handsFree(worn),
+    oneHanded: oneHandedIn(worn) ?? oneHandedIn(owned.filter(p => p === data?.oneHanded)) ?? STARTING_PIECE,
     cycle: valid(data?.cycle, 0, MAX_CYCLE),
     run: repairRun(data?.run),
   };

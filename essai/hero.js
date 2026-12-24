@@ -11,6 +11,10 @@
 // Mémoire (R32) : seuls le corps et les pièces portées sont chargés ; une pièce retirée est libérée
 // (texture et matériau) ; une pièce choisie s'affiche dès qu'elle est chargée, sans attendre les autres : celle
 // qu'elle remplace reste à l'écran jusque-là, puis quitte le GPU juste avant qu'elle y entre (jamais les deux).
+//
+// Jeux de planches : chaque style d'arme a le sien (corps, casques, plastrons, arme ; combat/styles.js), de cellule et
+// d'animations différentes. Changer de style charge tout le jeu voulu hors du GPU ; l'ancien reste à l'écran jusque-là,
+// puis tout change d'un coup : jamais deux jeux mêlés, ni sur le chevalier ni sur le GPU.
 import * as THREE from 'three';
 import { slotOf } from './memoire.js';
 
@@ -66,19 +70,14 @@ export class HeroLayers {
   /**
    * @param {THREE.WebGLRenderer} renderer
    * @param {{meta: object, texture: THREE.Texture}} corps  planche du corps (toujours chargée)
-   * @param {{names: string[], load: (name: string) => Promise<{meta: object, texture: THREE.Texture}>}} source
-   *   tous les calques disponibles (corps d'abord ; l'ordre est l'ordre de dessin) et leur chargement.
+   * @param {{id?: string, names: string[], load: (name: string) => Promise<{meta: object, texture: THREE.Texture}>}} source
+   *   jeu de planches : son nom, tous les calques disponibles (corps d'abord ; l'ordre est l'ordre de dessin) et leur chargement.
    */
-  constructor(renderer, corps, { names, load }) {
+  constructor(renderer, corps, source) {
     if (!corps) throw new Error('planche « corps » manquante');
     this.renderer = renderer;
-    this.names = ['corps', ...names.filter(n => n !== 'corps')];
-    this.load = load;
-    this.meta = corps.meta;
-    const [w, h] = this.meta.cell;
-    this.cell = { w, h };
-    this.anchor = { x: this.meta.anchor[0], y: this.meta.anchor[1] };
-    this.target = new THREE.WebGLRenderTarget(w, h, {
+    this.adopt(source, corps.meta);
+    this.target = new THREE.WebGLRenderTarget(this.cell.w, this.cell.h, {
       minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
       depthBuffer: true, generateMipmaps: false,
     });
@@ -86,7 +85,7 @@ export class HeroLayers {
     this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.quad = new THREE.PlaneGeometry(2, 2);
     this.layers = {};
-    this.loading = new Map();
+    this.next = null;             // jeu de planches demandé, en chargement : { source, sheets, ready }
     this.waiting = new Map();     // pièces arrivées, pas encore sur le GPU
     this.parked = false;
     this.wanted = [];
@@ -95,6 +94,16 @@ export class HeroLayers {
     this.worn = [];
     this.state = { name: null, mode: 'still', dir: 0, t: 0 };
     this.play('idle', 0);
+  }
+
+  /** Prend le jeu `source`, dont la planche du corps a pour description `meta`. */
+  adopt(source, meta) {
+    this.source = source;
+    this.names = ['corps', ...source.names.filter(n => n !== 'corps')];
+    this.meta = meta;
+    this.cell = { w: meta.cell[0], h: meta.cell[1] };
+    this.anchor = { x: meta.anchor[0], y: meta.anchor[1] };
+    this.loading = new Map();
   }
 
   /** Noms des pièces d'équipement disponibles (hors corps), dans l'ordre de dessin. */
@@ -153,6 +162,7 @@ export class HeroLayers {
    */
   dispose() {
     this.wanted = [];
+    this.next = null;
     this.request++;
     for (const layer of Object.values(this.layers)) {
       this.scene.remove(layer.mesh);
@@ -169,20 +179,22 @@ export class HeroLayers {
   /** Charge un calque s'il ne l'est pas (un seul chargement à la fois par calque) ; il s'affiche en arrivant (settle). */
   ensure(name) {
     if (this.layers[name] || this.waiting.has(name)) return Promise.resolve();
-    if (!this.loading.has(name)) {
-      this.loading.set(name, this.load(name).then(sheet => {
+    const { source, loading } = this;
+    if (!loading.has(name)) {
+      loading.set(name, source.load(name).then(sheet => {
+        if (source !== this.source) { sheet.texture.dispose(); return; }        // jeu quitté entre-temps
         try {
           checkLayers({ corps: { meta: this.meta }, [name]: sheet });
         } catch (err) {
           sheet.texture.dispose();
           throw err;
         }
-        this.loading.delete(name);
+        loading.delete(name);
         this.waiting.set(name, sheet);
         this.settle();
-      }).catch(err => { this.loading.delete(name); throw Object.assign(err, { piece: name }); }));
+      }).catch(err => { loading.delete(name); throw Object.assign(err, { piece: name }); }));
     }
-    return this.loading.get(name);
+    return loading.get(name);
   }
 
   /**
@@ -191,6 +203,7 @@ export class HeroLayers {
    */
   settle() {
     if (this.parked) return;
+    if (this.next?.ready) this.swap();
     for (const [name, { texture }] of this.waiting) {
       if (this.wanted.includes(name)) continue;
       texture.dispose();
@@ -219,15 +232,64 @@ export class HeroLayers {
   }
 
   /**
-   * Porte les pièces `names` ; `worn` : ce qui est à l'écran. Résout à vrai une fois toute la tenue arrivée, à faux
-   * si une demande plus récente l'a remplacée. Une pièce pas chargée : rejette (`err.piece`) ; celle d'avant reste.
+   * Porte les pièces `names` du jeu `source` ; `worn` : ce qui est à l'écran. Résout à vrai une fois toute la tenue
+   * arrivée, à faux si une demande plus récente l'a remplacée. Une pièce pas chargée : rejette (`err.piece`) ; celle
+   * d'avant reste. Un autre jeu pas chargé en entier : rejette (`err.set`) ; toute la tenue d'avant reste.
    */
-  async setWorn(names) {
+  async setWorn(names, source = this.source) {
     const request = ++this.request;
+    if (source.id !== this.source.id) return this.fetchSet(names, source, request);
+    this.next = null;
     this.wanted = names.filter(n => this.items.includes(n));
     this.settle();
     await Promise.all(this.wanted.map(n => this.ensure(n)));
     return request === this.request;
+  }
+
+  /** Charge en entier la tenue `names` du jeu `source`, puis change de jeu (swap). */
+  async fetchSet(names, source, request) {
+    if (this.next?.source.id !== source.id) this.next = { source, sheets: new Map() };
+    const { next } = this, wanted = ['corps', ...names.filter(n => n !== 'corps' && source.names.includes(n))];
+    next.ready = null;
+    for (const name of wanted) if (!next.sheets.has(name)) next.sheets.set(name, source.load(name));
+    try {
+      const ready = Object.fromEntries(await Promise.all(wanted.map(async name => {
+        try {
+          return [name, await next.sheets.get(name)];
+        } catch (err) {
+          next.sheets.delete(name);
+          throw err;
+        }
+      })));
+      if (request !== this.request) return false;
+      checkLayers(ready);
+      next.ready = ready;
+    } catch (err) {
+      if (request !== this.request) return false;
+      throw Object.assign(err, { set: true });
+    }
+    this.settle();
+    return true;
+  }
+
+  /** Le jeu demandé est là en entier : l'ancien quitte le GPU, le nouveau y entre, d'un seul coup. */
+  swap() {
+    const { source, ready } = this.next;
+    this.next = null;
+    for (const [name, layer] of Object.entries(this.layers)) {
+      this.scene.remove(layer.mesh);
+      layer.mesh.material.dispose();
+      layer.texture.dispose();
+      delete this.layers[name];
+    }
+    for (const { texture } of this.waiting.values()) texture.dispose();
+    this.waiting.clear();
+    this.adopt(source, ready.corps.meta);
+    this.target.setSize(this.cell.w, this.cell.h);
+    for (const [name, sheet] of Object.entries(ready)) this.addLayer(name, sheet);
+    this.wanted = Object.keys(ready).filter(n => n !== 'corps');
+    const { wanted, dir, t } = this.state;
+    this.state = { wanted, ...resolveAnim(this.meta.anims, wanted), dir, t };
   }
 
   /** Affiche le corps et les calques chargés de `names` (sans rien charger ni libérer). */

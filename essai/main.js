@@ -13,15 +13,16 @@ import { HeroLayers } from './hero.js';
 import {
   DK, loadTexture, Sprite, makeLightUniforms, makePost, torchFlicker,
 } from './rendu.js';
-import { loadJSON, prefetch, again, launchProgress } from './chargement.js';
+import { loadJSON, prefetch, forget, again, launchProgress } from './chargement.js';
 import { FLOOR_DECOR_NAMES, MAX_TORCHES } from './niveau/rendu-etage.js';
 import { Adventure } from './niveau/aventure.js';
 import { loadCreatureSheets } from './niveau/creatures.js';
-import { NAMES, lootName, rarityColor } from './niveau/butin.js';
+import { NAMES, PIECES, lootName, rarityColor, equip, dress } from './niveau/butin.js';
 import { icon } from './icones.js';
 import { Bag } from './niveau/sac.js';
 import { Hud } from './niveau/hud.js';
 import { newGame, enterFloor, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
+import { STYLES, styleOf } from './combat/styles.js';
 import { makeBattleScreen, prefetchBackdrop } from './combat/scene.js';
 import { combatViewport } from './combat/camera.js';
 import { Transition } from './combat/transition.js';
@@ -31,7 +32,7 @@ import { textureBytes, megabytes, MAX_TEXTURE_SIDE, slotOf } from './memoire.js'
 import { sfx, unlockOn } from './sons/audio.js';
 
 const K = 2;                                        // pixels de jeu par pixel « gros » (constantes du héros)
-const CONF = { decor: 'decor/', hero: 'hero/' };
+const CONF = { decor: 'decor/' };
 
 // Héros : où la caméra le garde à l'écran (fraction de la fenêtre de jeu, au-dessus du pouce).
 const HERO_ON_SCREEN = { x: 0.5, y: 0.42 };
@@ -66,23 +67,39 @@ const DECOR_NAMES = FLOOR_DECOR_NAMES;
  * après : sans la sienne, un monstre dort.
  */
 async function loadAssets(worn) {
-  const decor = {};
-  for (const piece of worn) for (const ext of ['json', 'png']) void prefetch(`${CONF.hero}${piece}.${ext}`, { once: true });
-  const [corps, decorIndex, heroIndex, sheets] = await Promise.all([
-    loadHeroLayer('corps', again),        // seul le corps : les pièces, quand elles sont portées (R32)
-    again(() => loadJSON(`${CONF.decor}index.json`)), again(() => loadJSON(`${CONF.hero}index.json`)), loadCreatureSheets(),
+  const decor = {}, folder = STYLES[styleOf(worn)].exploration;
+  for (const piece of worn) for (const ext of ['json', 'png']) void prefetch(`${folder}${piece}.${ext}`, { once: true });
+  const [corps, decorIndex, set, sheets] = await Promise.all([
+    loadHeroLayer(folder, 'corps', again),        // seul le corps : les pièces, quand elles sont portées (R32)
+    again(() => loadJSON(`${CONF.decor}index.json`)), again(() => heroSet(styleOf(worn))), loadCreatureSheets(),
     ...DECOR_NAMES.map(async name => { decor[name] = { texture: await again(() => loadTexture(`${CONF.decor}${name}.png`)) }; }),
   ]);
   for (const name of DECOR_NAMES) {
     if (!decorIndex[name]) throw new Error(`pièce de décor « ${name} » absente de ${CONF.decor}index.json`);
     decor[name].meta = decorIndex[name];
   }
-  return { decor, corps, calques: heroIndex.calques, sheets };
+  return { decor, corps, set, sheets };
 }
 
-async function loadHeroLayer(name, attempt = load => load()) {
+/** Jeu de planches d'exploration du style (HeroLayers) : sa liste de calques est lue une fois. */
+const heroSets = new Map();
+async function heroSet(style) {
+  if (!heroSets.has(style)) {
+    const folder = STYLES[style].exploration, { calques } = await loadJSON(`${folder}index.json`);
+    heroSets.set(style, { id: style, names: calques, load: name => loadHeroLayer(folder, name) });
+  }
+  return heroSets.get(style);
+}
+
+/** Demande d'avance les planches de la tenue `worn` (`kind` : 'exploration' ou 'combat'), compressées : rien sur le GPU. */
+function prefetchOutfit(worn, kind, opts) {
+  const folder = STYLES[styleOf(worn)][kind];
+  for (const file of ['index.json', ...['corps', ...worn].flatMap(n => [`${n}.json`, `${n}.png`])]) void prefetch(`${folder}${file}`, opts);
+}
+
+async function loadHeroLayer(folder, name, attempt = load => load()) {
   const [meta, texture] = await Promise.all([
-    attempt(() => loadJSON(`${CONF.hero}${name}.json`)), attempt(() => loadTexture(`${CONF.hero}${name}.png`, false))]);
+    attempt(() => loadJSON(`${folder}${name}.json`)), attempt(() => loadTexture(`${folder}${name}.png`, false))]);
   const { width, height } = texture.image;
   if (Math.max(width, height) > MAX_TEXTURE_SIDE) {
     console.warn(`${name} : ${width} × ${height} px dépasse ${MAX_TEXTURE_SIDE} px (taille de texture garantie, R32)`);
@@ -158,6 +175,7 @@ async function main() {
   const launched = launchProgress(page.progress);
   const canvas = document.getElementById('jeu');
   const ui = document.getElementById('ui');
+  const launchScreen = document.getElementById('lancement');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'low-power' });
   if (!renderer.capabilities.isWebGL2) throw new Error('WebGL 2 indisponible sur cet appareil');
   // Contexte WebGL perdu (iPhone : mémoire reprise par le système, appli longtemps en arrière-plan) : les
@@ -187,17 +205,16 @@ async function main() {
   const hashNumber = name => { const m = new RegExp(`(?:^#|&)${name}=(\\d+)`).exec(location.hash); return m ? +m[1] : null; };
   const seed = (hashNumber('graine') ?? Math.random() * 2 ** 32) >>> 0;
   const game = newGame(seed);
-  const { decor, corps, calques, sheets } = await loadAssets(game.worn);
-
-  const hero = new HeroLayers(renderer, corps, { names: calques, load: loadHeroLayer });
-  const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
-  scene.add(heroSprite.mesh);
-  const items = hero.items;
-  const given = (/(?:^#|&)tenue=([^&]*)/.exec(location.hash)?.[1] ?? '').split(',').filter(n => items.includes(n));
+  const given = (/(?:^#|&)tenue=([^&]*)/.exec(location.hash)?.[1] ?? '').split(',').filter(n => PIECES.includes(n));
   if (given.length) {
     grant(game, given);
-    game.worn = given.filter((n, i) => given.findIndex(m => slotOf(m) === slotOf(n)) === i);
+    dress(game, given.filter((n, i) => given.findIndex(m => slotOf(m) === slotOf(n)) === i));
   }
+  const { decor, corps, set, sheets } = await loadAssets(game.worn);
+
+  const hero = new HeroLayers(renderer, corps, set);
+  const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
+  scene.add(heroSprite.mesh);
   restHero(game);
   const hp = hashNumber('pv'), stage = hashNumber('etage');
   if (hp) game.run.hp = Math.min(game.run.hp, hp);
@@ -222,26 +239,38 @@ async function main() {
 
   // Tenue `game.worn` sur le chevalier ; chaque pièce s'affiche dès qu'elle arrive. Une pièce qui ne se charge pas :
   // celle d'avant est gardée, dans la partie aussi ; sans arme d'avant, on réessaie (il en faut toujours une).
-  let outfit = 0;
+  // Un autre style d'arme change toutes les planches d'un coup, une fois toutes là ; s'il en manque une, l'arme d'avant
+  // (et le bouclier) est gardée. Les planches de combat de la tenue suivent d'avance, celles du style quitté sont oubliées.
+  let outfit = 0, dressed = styleOf(game.worn);
   let fight = null;               // combat ouvert : la tenue de la partie n'y change pas
   async function applyWorn() {
     const mine = ++outfit;
     try {
-      const done = await hero.setWorn(game.worn);
-      if (done) showDebug();
-      return done;
+      const style = styleOf(game.worn);
+      const set = await heroSet(style).catch(err => { throw Object.assign(err, { set: true }); });
+      const done = mine === outfit && await hero.setWorn(game.worn, set);
+      if (!done) return false;
+      showDebug();
+      if (style !== dressed) {
+        for (const kind of ['exploration', 'combat']) forget(STYLES[dressed][kind]);
+        dressed = style;
+      }
+      if (launchScreen.hidden) prefetchOutfit(game.worn, 'combat', { priority: 'low' });
+      return true;
     } catch (err) {
       console.error(err);
       await fight;
-      if (mine !== outfit || !err.piece) return false;
-      const slot = slotOf(err.piece), before = hero.worn.filter(n => slotOf(n) === slot);
+      if (mine !== outfit || !(err.piece || err.set)) return false;
+      // Jeu incomplet : c'est l'arme qui ne vient pas, et avec elle ce qu'elle a changé à l'autre main.
+      const lost = err.set ? game.worn.find(n => slotOf(n) === 'epee') : err.piece;
+      const slot = slotOf(lost), slots = err.set ? ['epee', 'bouclier'] : [slot], before = hero.worn.filter(n => slots.includes(slotOf(n)));
       if (slot === 'epee' && !before.length) {
-        showHint(`${NAMES[err.piece]} : chargement impossible, nouvel essai…`);
+        showHint(`${NAMES[lost]} : chargement impossible, nouvel essai…`);
         setTimeout(() => { if (mine === outfit) void applyWorn(); }, RETRY_MS);
         return false;
       }
-      game.worn = [...game.worn.filter(n => n !== err.piece), ...before];
-      showHint(`${NAMES[err.piece]} : chargement impossible, tenue d’avant gardée`);
+      dress(game, [...game.worn.filter(n => !slots.includes(slotOf(n))), ...before]);
+      showHint(`${NAMES[lost]} : chargement impossible, tenue d’avant gardée`);
       bag.mark();                   // elle attend au sac : point sur l'icône s'il est fermé
       return applyWorn();
     }
@@ -254,7 +283,7 @@ async function main() {
       return on;
     },
     wear(worn) {
-      game.worn = worn;
+      dress(game, worn);
       sfx.ui();
       void applyWorn();
     },
@@ -386,6 +415,7 @@ async function main() {
   function render(dt) {
     hero.draw();
     // Héros : pixel d'ancre (le sol sous ses pieds) sur sa position, arrondie au pixel de jeu.
+    heroSprite.resize(hero.cell.w, hero.cell.h);
     const at = topLeftFor(gridToScreen(player.gx, player.gy), hero.anchor, hero.cell.w);
     heroSprite.moveTo(at.x, at.y);
     // Caméra au pixel de jeu entier.
@@ -467,8 +497,9 @@ async function main() {
       wornChanged: applyWorn,
       gained({ piece, worn }) {
         if (!piece) return;
-        // Ses planches (étage et combat) arrivent d'avance, compressées : rien sur le GPU tant qu'elle n'est pas portée.
-        for (const base of [CONF.hero, 'hero-combat/']) for (const ext of ['json', 'png']) void prefetch(`${base}${piece}.${ext}`);
+        // Les planches (étage et combat) de la tenue qu'elle ferait arrivent d'avance ; une arme à deux mains a tout un jeu.
+        const outfit = game.worn.includes(piece) ? game.worn : equip(game.worn, piece, game.oneHanded);
+        for (const kind of ['exploration', 'combat']) prefetchOutfit(outfit, kind);
         if (!worn) bag.mark();
       },
       found(loot) {
@@ -500,14 +531,12 @@ async function main() {
 
   // Première image dessinée : l'écran de lancement s'en va, les commandes arrivent, et la tenue de combat part d'avance
   // (compressée : rien sur le GPU), après les planches des monstres proches : sans elles, pas de combat.
-  const launchScreen = document.getElementById('lancement');
   function firstImage() {
     launched();
     page.launched();
     ui.hidden = inBattle;
     void adventure.creatures.pool.settled().then(() => {
-      void prefetch('hero-combat/index.json', { priority: 'low' });
-      for (const layer of ['corps', ...game.worn]) for (const ext of ['json', 'png']) void prefetch(`hero-combat/${layer}.${ext}`, { priority: 'low' });
+      prefetchOutfit(game.worn, 'combat', { priority: 'low' });
     });
   }
 
@@ -595,7 +624,7 @@ async function main() {
     teleport(gx, gy) { Object.assign(player, { gx, gy }); arriving = true; },
 
     /** Donne et porte `names` ; résout une fois la tenue affichée. */
-    setWorn(names) { grant(game, names); game.worn = names; bag.render(); return applyWorn(); },
+    setWorn(names) { grant(game, names); dress(game, names); bag.render(); return applyWorn(); },
     /** Mémoire GPU des textures : octets, plus grand côté, calques du héros chargés. */
     get gpu() { return gpu(); },
     /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`). */

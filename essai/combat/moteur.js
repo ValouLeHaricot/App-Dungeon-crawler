@@ -7,6 +7,7 @@ import { clamp, lerp, smooth, wait } from '../regles/util.js';
 import { ENEMY_ATTACKS, HERO_MOVES, SKILLS, GESTURES } from '../regles/data.js';
 import { judge, heroHitDamage, damageTaken, enemyScaled, goldFor } from '../regles/regles.js';
 import { xpFor } from '../regles/niveaux.js';
+import { STYLES, styleOf, canUse } from './styles.js';
 
 /**
  * Interface `Scene`, appelée par le moteur (implémentée par la scène pixel art).
@@ -42,20 +43,13 @@ import { xpFor } from '../regles/niveaux.js';
  * @property {(name: string, ...args: any[]) => void} sfx  Bruitages de La Crypte (`sfx.<name>(...args)`).
  */
 
-/** Gestes du héros : animation et instants clés (armé, recul, impact, fin). */
-const MOVES = {
-  tap: { c: 'thrust', w: 0.5, r: 0.64, h: 0.8, e: 1.02 },
-  left: { c: 'attack', w: 0.18, r: 0.4, h: 0.6, e: 0.8 },
-  right: { c: 'slashr', w: 0.92, r: 1.12, h: 1.4, e: 1.62 },
-  up: { c: 'upper', w: 0.72, r: 0.96, h: 1.12, e: 1.22 },
-  down: { c: 'finish', w: 0.55, r: 0.76, h: 1.05, e: 1.2, ground: true },
-};
-const FINISHER = { c: 'finish', w: 0.2, r: 0.74, h: 1.05, e: 1.75 };
 const RECOIL = { tap: [-0.9, 0, 0], left: [-0.3, 1.5, 0.5], right: [-0.3, -1.5, -0.5], up: [-1.6, 0, 0], down: [1.5, 0, 0] };
 /** Course du héros jusqu'à sa place à l'entrée (durée minimale de La Crypte). */
 const INTRO_RUN = 0.35;
 /** Pas de temps maximal (comme la boucle de La Crypte) : un retour d'arrière-plan ne fait pas de saut. */
 const MAX_DT = 0.05;
+/** Riposte : du recul à l'impact (s). */
+const RIPOSTE_TIME = 0.24;
 
 /** Facteur de taille de La Crypte (roi 1,3, geôlier 1,18). */
 const sizeOf = (def) => (def.boss ? 1.3 : def.id === 'jailer' ? 1.18 : 1);
@@ -69,16 +63,21 @@ export class Combat {
   static FIELDS = ['ehp', 'emax', 'poison', 'burn', 'stun', 'phase2', 'lastFoe'];
 
   /**
-   * @param {{ scene: Scene, foes: { id: string, elite?: boolean, boss?: boolean }[],
-   *   hero: { stats: object, hp: number, skills: object }, rng: { next(): number },
+   * `hero.worn` : tenue, qui donne le style (styles.js). `coups` : table livrée avec les planches du style (corps.json) :
+   * pour chaque geste, `final` et, s'il y en a un, `lourd` : { clip, w, r, h, e } (armé, recul, impact, fin, en s).
+   * @param {{ scene: Scene, foes: { id: string, elite?: boolean, boss?: boolean }[], coups: object,
+   *   hero: { stats: object, hp: number, skills: object, worn: string[] }, rng: { next(): number },
    *   floorIndex: number, cycle?: number, auto?: { offset?: number, wrong?: boolean, pick?: Function } | null,
    *   onEnd?: (r: { won: boolean, hp: number, perfects: number, xp: number, gold: number }) => void,
    *   now?: () => number }} ctx  `now` : horloge en secondes (par défaut `performance.now() / 1000`).
    */
-  constructor({ scene, foes, hero, rng, floorIndex = 0, cycle = 0, auto = null, onEnd = () => {}, now }) {
+  constructor({ scene, foes, hero, coups, rng, floorIndex = 0, cycle = 0, auto = null, onEnd = () => {}, now }) {
     this.scene = scene;
     this.stats = hero.stats;
     this.skills = hero.skills ?? {};
+    this.worn = hero.worn;
+    this.style = STYLES[styleOf(hero.worn)];
+    this.coups = coups;
     this.rng = rng;
     this.floorIndex = floorIndex;
     this.auto = auto;
@@ -351,13 +350,14 @@ export class Combat {
     this.ui('seq', null);
     this.shot('wide');
     this.mode = 'choose';
+    const { light, heavy, guard } = this.style;
     const acts = [
-      { id: 'light', name: 'Frapper', sub: `${2 + (this.skills.double ?? 0)} gestes, +1 souffle` },
-      { id: 'heavy', name: 'Coup lourd', sub: '3 gestes, −2 souffles', cost: 2 },
-      { id: 'guard', name: 'Garde', sub: 'Soigne, dégâts ÷ 2' },
+      { id: 'light', name: 'Frapper', sub: `${light.gestures + (this.skills.double ?? 0)} gestes, +1 souffle` },
+      { id: 'heavy', name: 'Coup lourd', sub: `${heavy.gestures} gestes${heavy.all ? ', frappe tout le groupe' : ''}, −2 souffles`, cost: 2 },
+      { id: 'guard', name: 'Garde', sub: guard.stance === 1 ? 'Soigne, dégâts ÷ 2' : `Soigne, dégâts −${Math.round(100 - 50 * guard.stance)} %` },
     ];
     for (const id of ['tourbillon', 'sang', 'bouclier'])
-      if (this.skills[id]) acts.push({ id, name: SKILLS[id].name, sub: `${SKILLS[id].cost} souffle${SKILLS[id].cost > 1 ? 's' : ''}`, cost: SKILLS[id].cost, skill: true });
+      if (this.skills[id] && canUse(id, this.worn)) acts.push({ id, name: SKILLS[id].name, sub: `${SKILLS[id].cost} souffle${SKILLS[id].cost > 1 ? 's' : ''}`, cost: SKILLS[id].cost, skill: true });
     this.acts = acts;
     this.ui('actions', { list: acts, breath: this.s.breath });
     if (this.auto) this.autoPick = this.auto.pick?.(acts, this.s) ?? (this.s.breath >= 2 && this.s.turn % 2 === 0 ? 'heavy' : 'light');
@@ -391,11 +391,14 @@ export class Combat {
   *attack(kind) {
     const s = this.s;
     const sk = this.skills;
-    let n = 2 + (sk.double ?? 0);
+    const { light } = this.style;
+    const heavy = kind === 'heavy';
+    const move = heavy ? this.style.heavy : light;
+    let n = heavy ? move.gestures : light.gestures + (sk.double ?? 0);
     let gapMul = 1;
-    let dmgBase = HERO_MOVES.light.dmg;
-    let heavy = false;
-    if (kind === 'heavy') (n = 3), (heavy = true), (dmgBase = HERO_MOVES.heavy.dmg);
+    let dmgBase = move.dmg;
+    // Les compétences gardent le rythme de La Crypte, quel que soit le style.
+    const pace = kind === 'light' || heavy ? move.gap : HERO_MOVES.light.gap;
     if (kind === 'tourbillon') (n = 4), (gapMul = 0.72), (dmgBase = 9 * (1 + 0.4 * sk.tourbillon));
     if (kind === 'sang') (n = 3), (dmgBase = 10);
     if (kind === 'bouclier') (n = 1), (dmgBase = 6 + (sk.bouclier > 1 ? 15 : 0));
@@ -437,18 +440,18 @@ export class Combat {
     }
     for (let i = 0; i < n && !dead; i++) {
       const g = seq[i];
-      const m = MOVES[g];
-      const T = i ? (heavy ? 0.6 : 0.74) * ease * gapMul : firstT;
+      const m = (heavy && this.coups.lourd) || this.coups[g];
+      const T = i ? pace * ease * gapMul : firstT;
       const start = i ? 0 : runT;
       if (i) this.setCue(T, cueKind, g, this.cur, 'Spine02');
-      this.play('hero', m.c, m.w, 0, i ? 0.11 : 0.14);
+      this.play('hero', m.clip, m.w, 0, i ? 0.11 : 0.14);
       let t = start;
       let swung = false;
       while (t < T) {
         const dt = yield;
         t += dt;
         this.cue.t = t;
-        this.pose('hero', m.c, clipPhase(m, t - start, T - start));
+        this.pose('hero', m.clip, clipPhase(m, t - start, T - start));
         if (!swung && t - start > (T - start) * 0.6) {
           swung = true;
           this.fx('trail', 'hero', { on: true });
@@ -461,18 +464,21 @@ export class Combat {
         const dt = yield;
         late += dt;
         this.cue.t += dt;
-        this.pose('hero', m.c, m.h + late * 0.25);
+        this.pose('hero', m.clip, m.h + late * 0.25);
       }
       const [res, why] = this.closeCue();
       results.push(res);
-      const out = this.hitFoe(res, why, dmgBase, g, heavy, false, kind);
-      dead = out.dead;
-      dealt += out.dmg;
+      if (move.all) dead = this.hitAll(res, why, move, g);
+      else {
+        const out = this.hitFoe(res, why, dmgBase, g, heavy, false);
+        dead = out.dead;
+        dealt += out.dmg;
+      }
       pushed ||= !dead;
       let r = 0;
       while (r < 0.17) {
         r += yield;
-        this.pose('hero', m.c, lerp(m.h, m.e, 1 - Math.pow(1 - clamp(r / 0.17), 2)));
+        this.pose('hero', m.clip, lerp(m.h, m.e, 1 - Math.pow(1 - clamp(r / 0.17), 2)));
       }
       this.fx('trail', 'hero', { on: false });
     }
@@ -488,17 +494,22 @@ export class Combat {
     }
     const noMiss = !results.includes('miss');
     const allPerfect = results.every((r) => r === 'perfect');
-    if (!dead && (kind === 'light' || kind === 'heavy') && (heavy ? noMiss : allPerfect)) {
+    // Après un tournoiement, le coup final attend qu'il ne reste qu'une créature.
+    const closed = move.all && this.alive().length > 1;
+    if (!dead && !closed && (kind === 'light' || heavy) && (heavy ? noMiss : allPerfect)) {
       this.ui('seq', null);
       this.msg('Coup final', 'perfect', 1);
       this.shot('final', 5);
-      this.play('hero', 'finish', FINISHER.w, 0, 0.12);
+      const f = this.coups.final;
+      this.play('hero', f.clip, f.w, 0, 0.12);
+      // Le tournoiement a pu abattre la créature visée : le bond du coup final porte sur la suivante.
+      if (move.all) this.scene.moveTo('hero', { front: this.cur }, 0.4);
       let t = 0;
       let swung = false;
       const T = 0.82;
       while (t < T) {
         t += yield;
-        this.pose('hero', 'finish', clipPhase(FINISHER, t, T, 0.62));
+        this.pose('hero', f.clip, clipPhase(f, t, T, 0.62));
         if (!swung && t > T * 0.6) {
           swung = true;
           this.fx('trail', 'hero', { on: true });
@@ -506,13 +517,13 @@ export class Combat {
           this.sfx('o', 0.4, 90, 200, 0.2, 'sawtooth');
         }
       }
-      dead = this.hitFoe('perfect', '', heavy ? 26 : 16, 'down', true, true, kind).dead;
+      dead = this.hitFoe('perfect', '', move.final, 'down', true, true).dead;
       if (this.stats.burn) s.burn = Math.max(s.burn, this.stats.burn);
       this.fx('dust', this.cur);
       let p = 0;
       while (p < 0.55) {
         p += yield;
-        this.pose('hero', 'finish', lerp(FINISHER.h, FINISHER.e, smooth(p / 0.55)));
+        this.pose('hero', f.clip, lerp(f.h, f.e, smooth(p / 0.55)));
       }
       this.fx('trail', 'hero', { on: false });
       yield* wait(0.12);
@@ -543,23 +554,50 @@ export class Combat {
     this.shot('wide', 3);
     yield* this.hop('hero', 'home', 0.42, 0.2, 'dodge', 0.35);
     this.play('hero', 'idle', null, 1, 0.2);
-    this.play(this.cur, 'idle', null, 1, 0.3);
-    // Repoussée par les coups, la créature revient à sa place.
-    if (pushed) yield* this.run(this.cur, 'home', 0.35, 'walk');
-    this.play(this.cur, 'idle', null, 1, 0.2);
+    // Repoussées par les coups, les créatures touchées reviennent à leur place.
+    const struck = move.all ? this.alive() : [this.cur];
+    if (!struck.includes(this.cur)) {
+      this.bind(struck[0]);
+      this.bars();
+    }
+    for (const i of struck) this.play(i, 'idle', null, 1, 0.3);
+    if (pushed) {
+      for (const i of struck) {
+        this.play(i, 'walk', null, 1, 0.12);
+        this.scene.moveTo(i, 'home', 0.35);
+      }
+      yield* wait(0.35);
+    }
+    for (const i of struck) this.play(i, 'idle', null, 1, 0.2);
     yield* wait(0.15);
     yield* this.foeTurn();
   }
 
-  hitFoe(res, why, base, g, heavy, finisher, kind) {
+  /** Tournoiement (`move`) : le même coup touche chaque créature vivante, la visée d'abord et le plus fort. Renvoie vrai s'il n'en reste aucune. */
+  hitAll(res, why, move, g) {
+    const target = this.cur;
+    const { empowered } = this.s;
+    for (const i of this.alive().sort((a, b) => (b === target) - (a === target))) {
+      this.bind(i);
+      this.s.empowered = empowered; // un seul coup : renforcé pour toutes
+      if (this.hitFoe(res, why, move.dmg * (i === target ? 1 : move.side), g, true, false, i !== target).dead) this.markDead();
+    }
+    const rest = this.alive();
+    this.bind(rest.includes(target) || !rest.length ? target : rest[0]);
+    this.bars();
+    return !rest.length;
+  }
+
+  /** Touche la créature courante. `extra` : pas un geste de plus (autres cibles d'un tournoiement, riposte) : ni compte, ni soin, ni message. */
+  hitFoe(res, why, base, g, heavy, finisher, extra = false) {
     const s = this.s;
     const bone = g === 'up' ? 'Head' : 'Spine02';
     const dmg = heroHitDamage({ base, result: res, stats: this.stats, skills: this.skills, hp: s.hp, maxHp: s.max, finisher, heavy, empowered: s.empowered, rand: this.rng.next() });
     s.empowered = false;
     s.ehp = Math.max(0, s.ehp - dmg);
-    if (res === 'perfect') s.perf++;
+    if (res === 'perfect' && !extra) s.perf++;
     if (res !== 'miss' && this.skills.poison) s.poison += 2 * this.skills.poison;
-    if (res === 'perfect' && this.skills.vampire) {
+    if (res === 'perfect' && !extra && this.skills.vampire) {
       const h = 2 * this.skills.vampire;
       s.hp = Math.min(s.max, s.hp + h);
     }
@@ -571,7 +609,7 @@ export class Combat {
     const k = res === 'perfect' ? 1.25 : res === 'good' ? 1 : 0.5;
     this.impact(bone, res, heavy, finisher);
     this.num(this.cur, bone, dmg, res);
-    if (!finisher) this.msg(res === 'perfect' ? 'Parfait' : res === 'good' ? 'Bien' : why, res, 0.6);
+    if (!finisher && !extra) this.msg(res === 'perfect' ? 'Parfait' : res === 'good' ? 'Bien' : why, res, 0.6);
     this.bars();
     const rc = RECOIL[g];
     if (dead) {
@@ -662,6 +700,7 @@ export class Combat {
     const A = ENEMY_ATTACKS[id];
     const clip = this.has(me, A.clip) ? A.clip : 'attack';
     s.lastFoe = id;
+    let parried = 0; // parades parfaites, rendues d'un coup une fois l'assaut fini
     this.ui('seq', { list: A.hits.map((h) => h.g), foe: true, actor: me });
     this.shot('foe', 2.6);
     this.sfx('growl', d.boss ? 0.6 : d.id === 'jailer' ? 0.8 : 1);
@@ -746,7 +785,7 @@ export class Combat {
       }
       s.lateT = late;
       this.sfx('n', 0.16, 1200, 400, 0.22);
-      this.foeHits(hit.g, A.dmg * d.dmgMul, !A.run);
+      if (this.foeHits(hit.g, A.dmg * d.dmgMul, !A.run) === 'perfect' && hit.g === 'tap') parried++;
       if (!A.run) {
         this.scene.shake(0.16, { atLeast: true });
         this.fx('dust', me);
@@ -761,6 +800,7 @@ export class Combat {
       yield* this.heroDeath();
       return 'hero';
     }
+    if (parried && this.style.riposte && s.ehp > 0 && (yield* this.riposte(parried))) return 'dead';
     let c = 0;
     while (c < 0.4) {
       c += yield;
@@ -781,6 +821,32 @@ export class Combat {
     return 'ok';
   }
 
+  /** Riposte (épée longue) : une estoc aussitôt, plus forte s'il y a eu plusieurs parades parfaites. Renvoie vrai si la créature en meurt. */
+  *riposte(parries) {
+    const m = this.coups.tap;
+    this.ui('seq', null);
+    this.dodgeBack();
+    this.msg('Riposte', 'perfect', 0.9);
+    this.fx('trail', 'hero', { on: true });
+    this.sfx('whoosh');
+    let t = 0;
+    this.play('hero', m.clip, m.r, 0, 0.06);
+    while (t < RIPOSTE_TIME) {
+      t += yield;
+      this.pose('hero', m.clip, lerp(m.r, m.h, clamp(t / RIPOSTE_TIME)));
+    }
+    const { dead } = this.hitFoe('perfect', '', this.style.riposte * parries, 'tap', false, false, true);
+    let r = 0;
+    while (r < 0.25) {
+      r += yield;
+      this.pose('hero', m.clip, lerp(m.h, m.e, clamp(r / 0.25)));
+    }
+    this.fx('trail', 'hero', { on: false });
+    this.play('hero', 'idle', null, 1, 0.2);
+    if (dead) yield* wait(0.8);
+    return dead;
+  }
+
   /** Fin d'esquive : le héros revient sur sa place (le décalage de La Crypte retombe à 0). */
   dodgeBack() {
     if (!this.dodging) return;
@@ -788,10 +854,12 @@ export class Combat {
     this.fx('dodgeBack', 'hero');
   }
 
+  /** Un coup de la créature arrive ; renvoie ce que valait le geste du joueur. */
   foeHits(g, dmg, heavyBlow) {
     const s = this.s;
     const [res, why] = this.closeCue();
-    const taken = damageTaken({ dmg, result: res, stats: this.stats, guard: s.guard });
+    const { soft, stance } = this.style.guard;
+    const taken = damageTaken({ dmg: dmg * (res === 'good' ? soft : 1) * (s.guard ? stance : 1), result: res, stats: this.stats, guard: s.guard });
     s.hp = Math.max(0, s.hp - taken);
     const parry = g === 'tap';
     if (res === 'perfect') {
@@ -829,8 +897,8 @@ export class Combat {
         this.fx('impact', 'hero', { k: 0.7, at: 'blade' });
       }
       this.sfx('hurt', 0.5);
-      this.scene.shake(0.08);
-      this.fx('hurt', 'hero', { k: 0.3 });
+      this.scene.shake(0.08 * soft);
+      this.fx('hurt', 'hero', { k: 0.3 * soft });
       this.num('hero', 'Spine02', '-' + taken, 'good');
       this.fx('imp', 'hero', { v: [-4, 0, 2] });
     } else {
@@ -849,6 +917,7 @@ export class Combat {
     }
     this.bars();
     if (s.hp > 0 && s.hp <= s.max * 0.25) this.sfx('heart');
+    return res;
   }
 
   *heroDeath() {

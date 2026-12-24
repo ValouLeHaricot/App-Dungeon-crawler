@@ -19,8 +19,7 @@ import { Gestures } from './gestes.js';
 import { Combat } from './moteur.js';
 import { backdropFor, PLAIN, SHADOW, BODY, toWorld, homeOf, gazeOf, frontOf, asideFor, entranceOf } from './arene.js';
 import { sfx } from '../sons/audio.js';
-import { heroStats } from '../regles/regles.js';
-import { profileFor } from '../regles/equipement.js';
+import { STYLES, styleOf, statsFor } from './styles.js';
 import { makeRng } from '../regles/util.js';
 import { ENEMIES } from '../regles/data.js';
 
@@ -38,10 +37,6 @@ const HALO = { r: 11 * DK, k: 0.32 };   // halo discret autour des flammes peint
 const BACKDROP_WAIT = 500;        // ms : tout le reste prêt, le décor en retard n'est plus attendu ; il viendra en cours de combat
 const ASIDE_TIME = 0.3;           // s : un monstre s'écarte devant le chevalier, et revient
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels de flamme émissifs autour de chaque point
-// Ruling C17 : la garde du chevalier (« En garde », armé des créatures). Vu en mouvement, 'block' lève
-// le bouclier au-dessus du casque, vu par la tranche depuis k = 5 : il se lit comme une caisse sur la
-// tête, pas comme une garde. 'idle' (garde de combat, bouclier sur le côté, bien visible) le remplace.
-const HERO_GUARD = 'idle';
 const NUM_COLOR = { perfect: C.spark, good: C.bone, miss: C.boneDim, heal: C.sparkHot, poison: C.orange };
 const sizeOf = id => (ENEMIES[id]?.boss ? 1.3 : id === 'jailer' ? 1.18 : 1);   // La Crypte
 
@@ -224,7 +219,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
 
   /**
    * Ouvre un combat. `foes` : ids ou { id, elite, boss } (1 à 3) ; `hero` : { hp, skills, stats? } (stats
-   * d'après la tenue `worn` sinon) ; `worn` : pièces portées (calques de assets/hero-combat).
+   * d'après la tenue `worn` sinon) ; `worn` : pièces portées, dont l'arme choisit les planches et les règles (styles.js).
    * `exit(result)` : attendu (promesse) une fois le combat fini, avant de fermer l'écran — l'écran de
    * combat reste dessiné pendant ce temps (écrans de fin, transition de sortie).
    * `floorIndex` : étage, qui choisit le décor ; `cycle` : donjons déjà vaincus (ennemis plus durs).
@@ -295,10 +290,11 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
 
       // Planches : tenue de combat du chevalier, une planche par espèce de créature (partagée). Toutes demandées
       // ensemble ; une pièce perdue fait échouer setWorn, plus bas.
-      const pieces = new Map(worn.map(name => [name, load('hero-combat/', name)]));
+      const { combat: folder, guard } = STYLES[styleOf(worn)];
+      const pieces = new Map(worn.map(name => [name, load(folder, name)]));
       for (const piece of pieces.values()) piece.catch(() => {});
       const [heroIndex, heroCorps] = await Promise.all([
-        loadJSON('hero-combat/index.json'), load('hero-combat/', 'corps'),
+        loadJSON(`${folder}index.json`), load(folder, 'corps'),
         ...[...new Set(list.map(f => f.id))].map(async id => species.set(id, await load(`monstres/${id}/`, 'corps'))),
       ]);
       heroLayers = new HeroLayers(renderer, heroCorps, { names: heroIndex.calques, load: name => pieces.get(name) });
@@ -366,7 +362,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
 
       const scenery = {
         play(a, clip, opts = {}) {
-          if (a === 'hero' && clip === 'block') clip = HERO_GUARD;
+          if (a === 'hero' && clip === 'block') clip = guard.clip;
           actor(a).play(clip, opts);
         },
         has: (a, clip) => actor(a).has(clip),
@@ -463,14 +459,15 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         },
       };
 
-      const stats = hero.stats ?? heroStats(profileFor(worn), hero.skills ?? {});
+      const stats = hero.stats ?? statsFor(worn, {}, hero.skills);
       let resolve;
       const done = new Promise(r => (resolve = r));
       let result = null;
       combat = new Combat({
         scene: scenery,
         foes: list,
-        hero: { stats, hp: hero.hp ?? stats.maxHp, skills: hero.skills ?? {} },
+        hero: { stats, hp: hero.hp ?? stats.maxHp, skills: hero.skills ?? {}, worn },
+        coups: heroCorps.meta.coups,
         rng: makeRng(seed),
         floorIndex,
         cycle,

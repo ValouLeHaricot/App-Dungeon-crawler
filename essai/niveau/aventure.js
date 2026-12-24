@@ -289,9 +289,9 @@ export class Adventure {
       if (loot) this.page.gained(loot);
       await screens.victory({ loot, xp: r.xp, gold: r.gold + (loot?.gold ?? 0), totalGold: game.gold, regen, level: game.run.level, xpNow: game.run.xp });
       for (let i = levelsGained - 1; i >= 0; i--) {
-        const offer = offerFor(game.run, this.rng);
+        const offer = offerFor(game.run, this.rng, game.worn);
         if (!offer.length) break;
-        game.run = chooseSkill(game.run, await screens.chooseSkill({ level: game.run.level - i, offer, skills: game.run.skills }));
+        game.run = chooseSkill(game.run, await screens.chooseSkill({ level: game.run.level - i, offer, skills: game.run.skills, worn: game.worn }));
       }
       if (isOver(game)) await screens.complete({ level: game.run.level, gold: game.gold });
     } else {
