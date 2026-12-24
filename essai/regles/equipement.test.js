@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { ITEM_FOR, profileFor } from './equipement.js';
-import { heroStats } from './regles.js';
+import { heroStats, itemStat } from './regles.js';
 import { BASE_HP, ITEMS } from './data.js';
 
 test('équipement visible → statistiques', () => {
@@ -22,6 +22,20 @@ test('torse nu = Haillons de pèlerin : +1 souffle, aucun PV', () => {
   assert.deepEqual(profileFor([]), { items: { haillons: { lvl: 1 } }, equipped: { armor: 'haillons' } });
   const bare = heroStats(profileFor(['epee_1'])), mail = heroStats(profileFor(['epee_1', 'plastron_2']));
   assert.deepEqual([bare.maxHp, bare.breath - mail.breath], [BASE_HP, 1]);
+});
+
+test('niveaux : chaque pièce compte à son niveau, 1 par défaut ; les haillons restent au niveau 1', () => {
+  const OWN = { weapon: ['atk', 'atk'], shield: ['block', 'block'], helmet: ['focus', 'focus'], armor: ['maxHp', 'hp'] };
+  for (const [piece, id] of Object.entries(ITEM_FOR)) {
+    for (const lvl of [1, 2, 3, 4, 5]) {
+      const profile = profileFor([piece], { [piece]: lvl }), [stat, key] = OWN[ITEMS[id].slot];
+      assert.equal(profile.items[id].lvl, lvl);
+      const bare = stat === 'maxHp' ? BASE_HP : 0;
+      assert.ok(Math.abs(heroStats(profile)[stat] - bare - itemStat(id, lvl, key)) < 1e-9, `${piece} ${lvl}`);
+    }
+  }
+  assert.deepEqual(profileFor(['epee_1', 'plastron_1'], { plastron_1: 3, casque_1: 4 }).items, { epee_rouillee: { lvl: 1 }, plaques_runiques: { lvl: 3 } });
+  assert.equal(profileFor([], { haillons: 5 }).items.haillons.lvl, 1);
 });
 
 test('chaque pièce visible désigne un objet existant', () => {

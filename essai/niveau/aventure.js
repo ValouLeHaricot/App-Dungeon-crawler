@@ -4,7 +4,7 @@
 import { buildFloor, collision } from './rendu-etage.js';
 import { Creatures, creatureSizes } from './creatures.js';
 import {
-  enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, calmDown, maxHpOf,
+  enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, nextRun, living, foeAt, settle, calmDown, statsOf,
   nearbyTypes, opponentsOf, AtlasBudget, GUARD, SPAWN_CALM, FLOOR_COUNT,
 } from './partie.js';
 import { takeLoot } from './butin.js';
@@ -239,14 +239,14 @@ export class Adventure {
 
   /** Combat contre le monstre `index`, puis retour à l'étage (volet qui se retire). */
   async fight(index) {
-    const { game, page } = this, { encounter } = foeAt(game, index);
+    const { game, page } = this, { encounter } = foeAt(game, index), stats = statsOf(game);
     this.reveal = page.transition.active;
     this.dropBattleNotice();
     let result = null, retreat = false;
     try {
       result = await page.openBattle({
-        foes: encounter.foes, floorIndex: encounter.floorIndex, auto: this.auto, seed: this.rng.int(1, 1e9),
-        hero: { hp: Math.min(game.run.hp, maxHpOf(game)), skills: game.run.skills },
+        foes: encounter.foes, floorIndex: encounter.floorIndex, cycle: game.cycle, auto: this.auto, seed: this.rng.int(1, 1e9),
+        hero: { stats, hp: Math.min(game.run.hp, stats.maxHp), skills: game.run.skills },
         exit: r => this.battleEnd(index, r),
       });
     } catch (err) {
@@ -258,8 +258,7 @@ export class Adventure {
     this.reveal = false;
     void page.wornChanged();              // pièce trouvée portée ; sans attendre : la tenue d'avant reste affichée d'ici là
     try {
-      if (result && !result.won) this.restart(onDefeat);
-      else if (isOver(game)) this.restart(onKingFallen);
+      if (game.ended || isOver(game)) this.restart();
       else if (!result) {               // combat pas ouvert : le monstre est toujours là
         calmDown(game);
         settle(game, game.floor.start, this.blockedForFoes);
@@ -284,6 +283,7 @@ export class Adventure {
     if (r.won) {
       const { levelsGained, regen } = onVictory(game, index, r);
       const loot = takeLoot(game, index === GUARD ? 'guard' : 'monster', this.rng);
+      if (isOver(game)) onKingFallen(game);
       if (loot) this.page.gained(loot);
       await screens.victory({ loot, xp: r.xp, gold: r.gold + (loot?.gold ?? 0), totalGold: game.gold, regen, level: game.run.level, xpNow: game.run.xp });
       for (let i = levelsGained - 1; i >= 0; i--) {
@@ -293,14 +293,15 @@ export class Adventure {
       }
       if (isOver(game)) await screens.complete({ level: game.run.level, gold: game.gold });
     } else {
+      onDefeat(game);
       await screens.death({ level: game.run.level, floor: game.floorIndex + 1, floors: FLOOR_COUNT });
     }
     await transition.play('cover');
   }
 
-  /** Autre partie (`rule` : onDefeat ou onKingFallen), écran couvert. */
-  restart(rule) {
-    rule(this.game);
+  /** Partie suivante, écran couvert. */
+  restart() {
+    nextRun(this.game);
     this.build();
     this.page.arrive();
   }

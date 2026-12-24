@@ -2,13 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  newGame, enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, maxHpOf, grant, restHero,
+  newGame, startRun, nextRun, snapshot, statsOf, enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, maxHpOf, grant, restHero,
   nearbyTypes, opponentsOf, AtlasBudget, GUARD, SPAWN_CALM, LAST_FLOOR,
 } from './partie.js';
 import { generateFloor, isBlocked } from './etage.js';
 import { stepMonster, sees } from '../monstre.js';
 import { GPU_BUDGET, textureBytes, heaviestOutfit, slotOf } from '../memoire.js';
 import { xpToNext } from '../regles/niveaux.js';
+import { newSave } from './sauvegarde.js';
 import { visibility } from './brouillard.js';
 
 const won = (hp, xp = 0, gold = 5) => ({ won: true, hp, perfects: 0, xp, gold });
@@ -83,8 +84,9 @@ test('Review Focus 4 — mort au 3e étage : étage 0, tout à zéro ; or et pi�
   enterFloor(g, 2);
   grant(g, ['casque_1', 'plastron_1']);
   Object.assign(g, { gold: 88, worn: ['epee_1', 'casque_1', 'casque_2', 'hache_double', 'plastron_1'], run: { level: 6, xp: 3, hp: 4, skills: { fer: 2 } } });
-  const old = g.seed;
-  onDefeat(g);
+  const old = g.seed, save = onDefeat(g);
+  assert.deepEqual([save.run, save.gold, save.cycle, snapshot(g)], [null, 88, 0, save]);      // écran de mort : la partie est déjà finie
+  nextRun(g);
   assert.equal(g.floorIndex, 0);
   assert.notEqual(g.seed, old);
   assert.ok(Number.isInteger(g.seed) && g.seed >= 0 && g.seed < 2 ** 32);
@@ -98,13 +100,13 @@ test('Review Focus 4 — mort au 3e étage : étage 0, tout à zéro ; or et pi�
   // Deux pièces du même emplacement, toutes deux possédées : une seule reste.
   grant(g, ['casque_2']);
   g.worn = ['casque_1', 'casque_2'];
-  onDefeat(g);
-  assert.deepEqual(g.worn, ['casque_1']);
+  nextRun(g);
+  assert.deepEqual(g.worn, ['casque_1', 'epee_1']);       // et jamais sans arme
 });
 
 test('la graine de la partie suivante est reproductible', () => {
   const a = newGame(5), b = newGame(5);
-  onDefeat(a); onDefeat(b);
+  nextRun(a); nextRun(b);
   assert.equal(a.seed, b.seed);
 });
 
@@ -114,8 +116,26 @@ test('roi vaincu : partie finie, puis nouvelle partie qui garde or et pièces', 
   onVictory(g, GUARD, won(12, 80, 150));
   assert.ok(isOver(g));
   grant(g, ['epee_longue']);
-  onKingFallen(g);
-  assert.deepEqual([g.floorIndex, g.gold, g.run.level, isOver(g), g.owned.has('epee_longue')], [0, 150, 1, false, true]);
+  // Page fermée dès le coup final : la victoire compte déjà.
+  const early = snapshot(g), save = onKingFallen(g);
+  assert.deepEqual([early, save.cycle, save.run], [save, 1, null]);
+  assert.deepEqual([onKingFallen(g).cycle, snapshot(g).cycle], [1, 1]);
+  nextRun(g);
+  assert.deepEqual([g.floorIndex, g.gold, g.run.level, isOver(g), g.owned.has('epee_longue'), g.cycle], [0, 150, 1, false, true, 1]);
+  assert.equal(snapshot(g).run.floorIndex, 0);
+  onDefeat(g);
+  nextRun(g);
+  assert.equal(g.cycle, 1);                                // une mort ne change pas de cycle
+});
+
+test('nouvelle partie depuis une sauvegarde : niveaux et cycle repris, vie pleine de la tenue ; la sauvegarde reste intacte', () => {
+  const save = { ...newSave(), gold: 7, owned: ['epee_1', 'plastron_2'], levels: { epee_1: 3, plastron_2: 2 }, worn: ['epee_1', 'plastron_2'], cycle: 2 };
+  const copy = structuredClone(save), g = startRun(save, 4);
+  assert.deepEqual([g.gold, g.cycle, g.levels, g.run, maxHpOf(g), g.seed], [7, 2, save.levels, { level: 1, xp: 0, hp: 128, skills: {} }, 128, 4]);
+  assert.ok(Math.abs(statsOf(g).atk - 1.16) < 1e-9);
+  grant(g, ['casque_1', 'epee_1']);
+  assert.deepEqual(g.levels, { epee_1: 3, plastron_2: 2, casque_1: 1 });
+  assert.deepEqual(save, copy);
 });
 
 test('Review Focus 2 — à l\'arrivée, aucun monstre ne voit le chevalier ni ne l\'engage pendant 2,5 s', () => {

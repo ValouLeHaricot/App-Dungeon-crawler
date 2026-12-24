@@ -28,7 +28,7 @@ function fakeScene(foes) {
 
 const DT = 1 / 60;
 
-function make({ foes, auto = null, seed = 7, floorIndex = 0, worn = ['epee_1', 'bouclier_1'] }) {
+function make({ foes, auto = null, seed = 7, floorIndex = 0, cycle, worn = ['epee_1', 'bouclier_1'] }) {
   const stats = heroStats(profileFor(worn), {});
   const scene = fakeScene(foes);
   let ended = null;
@@ -39,6 +39,7 @@ function make({ foes, auto = null, seed = 7, floorIndex = 0, worn = ['epee_1', '
     hero: { stats, hp: stats.maxHp, skills: {} },
     rng: makeRng(seed),
     floorIndex,
+    cycle,
     auto,
     now: () => clock,
     onEnd: (r) => (ended = r),
@@ -251,4 +252,13 @@ test('le moteur n\'importe pas three.js', async () => {
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(new URL('./moteur.js', import.meta.url), 'utf8');
   assert.ok(!/from\s+['"]three['"]/.test(src));
+});
+
+test('cycle : les ennemis ont plus de vie et frappent plus fort ; cycle 0 sans le dire', () => {
+  for (const id of ['ghoul', 'skeleton', 'jailer', 'king']) {
+    const [base, first, second] = [undefined, 1, 2].map(cycle => make({ foes: [{ id }], floorIndex: 1, cycle }).c.list[0].def);
+    assert.deepEqual(base, enemyScaled(id, 1, 0, 1));
+    assert.deepEqual(first, enemyScaled(id, 1, 1, 1));
+    assert.ok(base.maxHp < first.maxHp && first.maxHp < second.maxHp && base.dmgMul < first.dmgMul && first.dmgMul < second.dmgMul, id);
+  }
 });

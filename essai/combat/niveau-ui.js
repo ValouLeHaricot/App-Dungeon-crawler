@@ -4,7 +4,7 @@
 // (src/ui/ui.js : skillPick, death, victory).
 import { SKILLS } from '../regles/data.js';
 import { xpToNext } from '../regles/niveaux.js';
-import { NAMES, rarityColor } from '../niveau/butin.js';
+import { lootName, rarityColor } from '../niveau/butin.js';
 import { icon } from '../icones.js';
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -52,7 +52,7 @@ export class LevelScreens {
       regen ? `<li><b>+${regen}</b> PV <small>Prière des morts</small></li>` : '',
     ].join('');
     const piece = loot?.piece;
-    const found = piece ? `<p class="n-trouve">${icon(piece)}<span>Trouvé : <b style="color:${rarityColor(piece)}">${esc(NAMES[piece])}</b>
+    const found = piece ? `<p class="n-trouve">${icon(piece)}<span>Trouvé : <b style="color:${rarityColor(piece)}">${esc(lootName(loot))}</b>
         <small>${loot.worn ? 'Sur le chevalier' : 'Dans le sac'}</small></span></p>` : '';
     return this.show('victoire', `
       <div class="n-haut"><h2>Victoire</h2><ul class="n-gains">${lines}</ul>

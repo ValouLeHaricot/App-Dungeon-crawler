@@ -17,7 +17,7 @@ import { loadJSON, prefetch, again, launchProgress } from './chargement.js';
 import { FLOOR_DECOR_NAMES, MAX_TORCHES } from './niveau/rendu-etage.js';
 import { Adventure } from './niveau/aventure.js';
 import { loadCreatureSheets } from './niveau/creatures.js';
-import { NAMES, rarityColor } from './niveau/butin.js';
+import { NAMES, lootName, rarityColor } from './niveau/butin.js';
 import { icon } from './icones.js';
 import { Bag } from './niveau/sac.js';
 import { Hud } from './niveau/hud.js';
@@ -131,9 +131,10 @@ function showHint(text, { ms = HINT_MS, html = null } = {}) {
 }
 
 /** Butin d'un coffre, au-dessus du chevalier. */
-function showFound({ piece, worn, gold }) {
+function showFound(loot) {
+  const { piece, worn, gold } = loot;
   const html = piece
-    ? `${icon(piece)}<span>Trouvé : <b style="color:${rarityColor(piece)}">${NAMES[piece]}</b><small>${worn ? 'Sur le chevalier' : 'Dans le sac'}</small></span>`
+    ? `${icon(piece)}<span>Trouvé : <b style="color:${rarityColor(piece)}">${lootName(loot)}</b><small>${worn ? 'Sur le chevalier' : 'Dans le sac'}</small></span>`
     : `${icon('or')}<span>Trouvé : ${gold} or</span>`;
   showHint('', { ms: FOUND_MS, html });
 }

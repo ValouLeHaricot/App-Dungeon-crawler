@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  PIECES, NAMES, rollLoot, takeLoot, equip, rarityOf, rarityColor, bonusText, changes, bagRows, LOOT_GOLD,
+  PIECES, NAMES, lootName, rollLoot, takeLoot, equip, rarityOf, rarityColor, bonusText, changes, bagRows, LOOT_GOLD,
 } from './butin.js';
 import { newGame, maxHpOf, onVictory, GUARD } from './partie.js';
 import { ITEM_FOR } from '../regles/equipement.js';
@@ -21,30 +21,24 @@ test('les 11 pièces : celles des planches du héros, liées à un objet, nommé
   assert.deepEqual(json('icones/pieces.json').names.slice(0, PIECES.length), PIECES);
 });
 
-test('coffre et gardien : toujours une pièce nouvelle ; monstre : environ une fois sur quatre', () => {
-  for (const source of ['chest', 'guard']) {
-    for (const p of draws(300, { owned: start(), source, floorIndex: 0 })) assert.ok(PIECES.includes(p) && p !== 'epee_1');
-  }
-  const found = draws(2000, { owned: start(), source: 'monster', floorIndex: 0 }).filter(Boolean).length / 2000;
-  assert.ok(found > 0.21 && found < 0.29, `${found}`);
-});
-
-test('jamais de doublon : les coffres donnent les 10 pièces manquantes, puis plus rien', () => {
-  for (let seed = 1; seed <= 50; seed++) {
-    const rng = makeRng(seed), owned = start();
-    for (let i = 1; i < PIECES.length; i++) {
-      const p = rollLoot(rng, { owned, source: 'chest', floorIndex: 0 });
-      assert.ok(p && !owned.has(p));
-      owned.add(p);
+test('fréquences sur 20 000 tirages, à 1 point près : coffre 50 %, monstre 10 %, gardien toujours', () => {
+  for (const [source, chance] of [['chest', 0.5], ['monster', 0.1], ['guard', 1]]) {
+    const rng = makeRng(17);
+    let pieces = 0, gold = 0;
+    for (let i = 0; i < 20000; i++) {
+      const game = { owned: start(), levels: { epee_1: 1 }, worn: ['epee_1'], gold: 0, floorIndex: 0 }, r = takeLoot(game, source, rng);
+      if (r?.piece) pieces++;
+      else if (r?.gold) gold++;
     }
-    for (const source of ['chest', 'guard', 'monster']) assert.equal(rollLoot(rng, { owned, source, floorIndex: 2 }), null);
+    assert.ok(Math.abs(pieces / 20000 - chance) <= 0.01, `${source} : ${pieces}`);
+    assert.equal(gold, source === 'chest' ? 20000 - pieces : 0);      // coffre sans pièce : de l'or ; monstre : rien
   }
 });
 
 test('raretés : 60 / 30 / 10 à l’étage 0, plus de rares et d’épiques à chaque étage', () => {
   const share = floorIndex => {
     const n = { commun: 0, rare: 0, epique: 0 };
-    for (const p of draws(4000, { owned: new Set(), source: 'chest', floorIndex })) n[rarityOf(p)] += 1 / 4000;
+    for (const p of draws(4000, { source: 'guard', floorIndex })) n[rarityOf(p)] += 1 / 4000;
     return n;
   };
   const [a, b, c] = [0, 1, 2].map(share);
@@ -68,28 +62,56 @@ test('équiper : une pièce par emplacement, retoucher retire, jamais sans arme'
   }
 });
 
-test('trouvaille : portée si l’emplacement est vide, sinon au sac ; sans soigner', () => {
+test('trouvaille : pièce nouvelle au niveau 1, portée si l’emplacement est vide, sinon au sac ; sans soigner', () => {
   for (let seed = 1; seed <= 60; seed++) {
     const g = newGame(1), rng = makeRng(seed);
     g.run.hp = 40;
     while (g.owned.size < PIECES.length) {
-      const before = [...g.worn], r = takeLoot(g, 'chest', rng), empty = !before.some(n => slotOf(n) === slotOf(r.piece));
-      assert.ok(g.owned.has(r.piece));
-      assert.equal(r.gold, 0);
-      assert.equal(r.worn, empty);
+      const before = [...g.worn], had = new Set(g.owned), r = takeLoot(g, 'guard', rng);
+      if (!r.piece || had.has(r.piece)) { assert.deepEqual(g.worn, before); continue; }
+      const empty = !before.some(n => slotOf(n) === slotOf(r.piece));
+      assert.deepEqual(r, { piece: r.piece, level: 1, levelUp: false, worn: empty, gold: 0 });
+      assert.ok(g.owned.has(r.piece) && g.levels[r.piece] === 1);
       assert.deepEqual(g.worn, empty ? [...before, r.piece] : before);
       assert.equal(g.run.hp, 40);
     }
   }
 });
 
-test('tout possédé : coffre et gardien donnent de l’or, comme un ou deux monstres ; un monstre, un peu, une fois sur quatre', () => {
+test('pièce déjà possédée : un niveau de plus, jusqu’à 5 ; au-delà, de l’or', () => {
+  const g = newGame(1), rng = makeRng(2);
+  g.owned = new Set(PIECES);
+  g.levels = Object.fromEntries(PIECES.map(p => [p, 1]));
+  let ups = 0, gold = 0;
+  for (let i = 0; i < 2000; i++) {
+    const levels = { ...g.levels }, r = takeLoot(g, 'guard', rng);
+    if (r.piece) {
+      ups++;
+      assert.deepEqual(r, { piece: r.piece, level: levels[r.piece] + 1, levelUp: true, worn: g.worn.includes(r.piece), gold: 0 });
+      assert.deepEqual(g.levels, { ...levels, [r.piece]: r.level });
+      assert.ok(r.level <= 5);
+    } else {
+      assert.ok(r.gold > 0);
+      assert.deepEqual(g.levels, levels);
+      gold += r.gold;
+    }
+  }
+  assert.deepEqual([ups, g.gold, g.owned.size], [4 * PIECES.length, gold, PIECES.length]);
+});
+
+test('nom d’une trouvaille : le niveau est dit quand il monte', () => {
+  assert.equal(lootName({ piece: 'casque_1', level: 3, levelUp: true }), 'Heaume à plumet, niveau 3');
+  assert.equal(lootName({ piece: 'casque_1', level: 1, levelUp: false }), 'Heaume à plumet');
+});
+
+test('or : coffre et gardien, comme un ou deux monstres ; un monstre, un peu, une fois sur dix', () => {
   const g = newGame(1);
   g.owned = new Set(PIECES);
+  g.levels = Object.fromEntries(PIECES.map(p => [p, 5]));
   let given = 0;
   for (const [floorIndex, k] of [[0, 1], [2, 1.6]]) {
     g.floorIndex = floorIndex;
-    for (let seed = 1; seed < 100; seed++) {
+    for (let seed = 1; seed < 300; seed++) {
       const before = g.gold, r = takeLoot(g, seed % 2 ? 'chest' : 'guard', makeRng(seed));
       assert.ok(r.piece === null && r.gold >= Math.round(20 * k) && r.gold <= Math.round(30 * k), `${r.gold}`);
       assert.equal(g.gold, before + r.gold);
@@ -97,7 +119,7 @@ test('tout possédé : coffre et gardien donnent de l’or, comme un ou deux mon
       if (small) { given++; assert.ok(small.piece === null && small.gold >= Math.round(5 * k) && small.gold <= Math.round(10 * k)); }
     }
   }
-  assert.ok(given > 30 && given < 70, `${given}`);
+  assert.ok(given > 30 && given < 95, `${given}`);
   assert.ok(LOOT_GOLD.chest[0] > ENEMIES.skeleton.gold[1] && LOOT_GOLD.chest[1] < ENEMIES.jailer.gold[1] && LOOT_GOLD.monster[1] < LOOT_GOLD.chest[0]);
 });
 
@@ -122,6 +144,18 @@ test('bonus en français, tirés de l’objet lié', () => {
   assert.deepEqual(['plastron_templier', 'epee_longue', 'bouclier_1', 'casque_1', 'epee_1'].map(p => bonusText(p).replaceAll('\u00a0', ' ')),
     ['+30 vie, 5 % d’armure', 'Dégâts ×1,35, brûle l’ennemi', 'Bloque 42 %', 'Aucun bonus', 'Dégâts ×1']);
   for (const p of PIECES) assert.ok(!/undefined|NaN/.test(bonusText(p)), p);
+});
+
+test('niveaux : bonus et écarts du sac au niveau de chaque pièce', () => {
+  assert.deepEqual([bonusText('casque_1', 2), bonusText('plastron_templier', 5), bonusText('epee_longue', 3)].map(t => t.replaceAll('\u00a0', ' ')),
+    ['+2 % de temps par geste', '+62 vie, 9 % d’armure', 'Dégâts ×1,55, brûle l’ennemi']);
+  const g = newGame(1), cell = p => bagRows(g).flatMap(r => r.pieces).find(q => q.piece === p);
+  g.owned = new Set(['epee_1', 'plastron_2', 'plastron_templier']);
+  Object.assign(g, { levels: { epee_1: 1, plastron_2: 5, plastron_templier: 1 }, worn: ['epee_1', 'plastron_templier'] });
+  assert.equal(cell('plastron_2').bonus.replaceAll('\u00a0', ' '), '+52 vie');
+  assert.deepEqual(cell('plastron_2').changes.map(c => c.text.replaceAll('\u00a0', ' ')), ['+22 vie', '−5 % armure']);
+  g.worn = ['epee_1', 'plastron_2'];
+  assert.equal(maxHpOf(g), 152);
 });
 
 test('écart avec la pièce portée, dans les deux sens ; torse nu compris (+1 souffle)', () => {
