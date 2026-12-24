@@ -10,6 +10,7 @@
 // Elle reste en arrière (façon Pokémon) : un seul plan large, fixe, pour tout le combat, sur le décor peint. Seuls le
 // coup final et le cri d'un monstre s'en rapprochent, deux fois. Elle ne montre jamais un bord de l'image, secousse
 // comprise ; sous l'image, le bas uni continue.
+import { gameViewport } from '../iso.js';
 import { HERO_FEET, UNDER_HERO, BODY } from './arene.js';
 
 export const SHOTS = ['wide', 'push', 'foe', 'final', 'scream', 'dead', 'win'];
@@ -17,25 +18,22 @@ export const SHOTS = ['wide', 'push', 'foe', 'final', 'scream', 'dead', 'win'];
 // Bande de la fenêtre de jeu où se joue l'action (fractions de la hauteur) : au-dessus de l'interface
 // du tiers bas, sous la barre du monstre en haut.
 export const STAGE = { top: 0.1, bottom: 0.64 };
-const CLOSER = 2;                  // coup final et cri : zoom, en fois celui du plan large
-const BASE_MIN = { w: 340, h: 500 };   // pixels du monde : plus petit cadre du plan large
+const CLOSE_ZOOM = 2;              // coup final et cri
+const COMBAT_MIN = { w: 340, h: 500 };   // plus petite fenêtre de jeu du combat
 const SNAP_ZOOM = 0.02, SNAP_POS = 0.25;
 
 /**
- * Zoom du plan large : 1 dans la fenêtre de jeu d'un téléphone. Un écran dont le facteur entier laisse une fenêtre bien
- * plus grande (iPhone SE : 750 × 1334 px de jeu) la remplit à 2.
+ * Fenêtre de jeu du combat sur un écran de `physW` × `physH` pixels physiques (gameViewport). Le combat a son propre
+ * facteur : son cadre tient dans moins de hauteur que l'étage, et le décor doit couvrir toute la largeur — avec le
+ * facteur de l'étage, un iPhone aux barres du navigateur affichées aurait 660 px à remplir.
  */
-export function baseZoom(view) {
-  return Math.max(1, Math.min(Math.floor(view.w / BASE_MIN.w), Math.floor(view.h / BASE_MIN.h)));
-}
+export const combatViewport = (physW, physH) => gameViewport(physW, physH, COMBAT_MIN);
 
-/** Plan large : coin haut-gauche dans le monde, et zoom. L'image est centrée ; sur un écran court, son haut est coupé. */
+/** Plan large : coin haut-gauche dans le monde. L'image est centrée ; sur un écran court, son haut est coupé. */
 export function wideView(view, backdrop) {
-  const zoom = baseZoom(view);
   return {
-    x0: (backdrop.w - view.w / zoom) / 2,
-    y0: Math.max(backdrop.top, Math.ceil(HERO_FEET.y + UNDER_HERO - STAGE.bottom * view.h / zoom)),
-    zoom,
+    x0: (backdrop.w - view.w) / 2,
+    y0: Math.max(backdrop.top, Math.ceil(HERO_FEET.y + UNDER_HERO - STAGE.bottom * view.h)),
   };
 }
 
@@ -51,13 +49,13 @@ function centerFor(fx, fy, zoom, view) {
  */
 export function shotTarget(name, { view, backdrop, hero, target }) {
   if (!SHOTS.includes(name)) throw new Error(`plan inconnu : ${name}`);
-  const { x0, y0, zoom } = wideView(view, backdrop);
+  const { x0, y0 } = wideView(view, backdrop);
   // Gros plan sur l'impact, entre le chevalier et sa cible.
   const chest = a => a.y - a.h * BODY.Spine02;
-  if (name === 'final') return centerFor((hero.x + target.x) / 2, (chest(hero) + chest(target)) / 2, zoom * CLOSER, view);
+  if (name === 'final') return centerFor((hero.x + target.x) / 2, (chest(hero) + chest(target)) / 2, CLOSE_ZOOM, view);
   // Gros plan sur la créature qui crie, entière (le roi est grand).
-  if (name === 'scream') return centerFor(target.x, target.y - target.h / 2, zoom * CLOSER, view);
-  return { x: x0 + view.w / zoom / 2, y: y0 + view.h / zoom / 2, zoom };
+  if (name === 'scream') return centerFor(target.x, target.y - target.h / 2, CLOSE_ZOOM, view);
+  return { x: x0 + view.w / 2, y: y0 + view.h / 2, zoom: 1 };
 }
 
 export class Camera {

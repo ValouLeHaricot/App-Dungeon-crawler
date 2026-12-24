@@ -32,7 +32,7 @@ function element(name) {
 
 /** Une vraie partie (règles, collisions, rencontres) dans une page factice. */
 function setup({ seed = 1 } = {}) {
-  const game = newGame(seed), log = [];
+  const game = newGame(seed), log = [], likely = { count: 0 };
   const decor = Object.fromEntries(FLOOR_DECOR_NAMES.map(n => [n, { meta: index[n], texture: { image: { width: index[n].width, height: index[n].height } } }]));
   const player = { ...game.floor.start, dir: 0, action: 'idle' };
   const adventure = new Adventure({
@@ -40,7 +40,7 @@ function setup({ seed = 1 } = {}) {
     page: {
       transition: { play: async k => { log.push(k); } }, screens: {}, arrive() {}, openBattle: () => new Promise(() => {}),
       freeze: on => { if (on) bag.toggle(false); }, wornChanged: async () => log.push('tenue'), onScreen: () => true, otherBytes: () => 0,
-      notice() {}, hideNotice() {}, hint() {}, gained: l => { log.push(l); if (l.piece && !l.worn) bag.mark(); }, found() {},
+      fightLikely: () => { likely.count++; }, notice() {}, hideNotice() {}, hint() {}, gained: l => { log.push(l); if (l.piece && !l.worn) bag.mark(); }, found() {},
     },
   });
   adventure.requestSheets = () => {};
@@ -53,7 +53,7 @@ function setup({ seed = 1 } = {}) {
   const threaten = () => {
     game.monsters[0].ai = { ...game.monsters[0].ai, gx: player.gx + 1, gy: player.gy, mode: 'chase', calm: 0, contact: false };
   };
-  return { game, player, adventure, bag, button, panel, log, threaten };
+  return { game, player, adventure, bag, button, panel, log, likely, threaten };
 }
 
 test('sac ouvert : tout est figé, le monstre au contact n’engage pas ; fermé : la partie reprend', async () => {
@@ -160,4 +160,15 @@ test('haut d’écran : vie bornée par la tenue, vie basse, expérience, or, é
 test('page : plus de boutons d’équipement, de bouton ATTAQUE ni de texte d’aide', () => {
   assert.doesNotMatch(page, /id="(aide|equipement|armes|attaque)"|glissez pour marcher<|>Attaque</i);
   assert.match(page, /id="sac"/);
+});
+
+test('combat probable : annoncé quand une poursuite commence (une fois), puis à la rencontre', async () => {
+  const { game, player, adventure, likely } = setup();
+  game.monsters[0].ai = { ...game.monsters[0].ai, gx: player.gx + 1, gy: player.gy, mode: 'patrol', way: null, calm: 0, contact: false };
+  adventure.step(0.01);
+  adventure.step(0.01);
+  assert.deepEqual([game.monsters[0].ai.mode, likely.count], ['chase', 1]);
+  for (let i = 0; i < 100 && !adventure.busy; i++) adventure.step(0.05);
+  assert.deepEqual([adventure.busy, likely.count], [true, 2]);
+  await settle();
 });

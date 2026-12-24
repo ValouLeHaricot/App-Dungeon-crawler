@@ -23,6 +23,7 @@ import { Bag } from './niveau/sac.js';
 import { Hud } from './niveau/hud.js';
 import { newGame, enterFloor, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
 import { makeBattleScreen, prefetchBackdrop } from './combat/scene.js';
+import { combatViewport } from './combat/camera.js';
 import { Transition } from './combat/transition.js';
 import { LevelScreens } from './combat/niveau-ui.js';
 import { makeRng } from './regles/util.js';
@@ -94,13 +95,13 @@ async function loadHeroLayer(name, attempt = load => load()) {
 // l'écran (un pixel de canvas = un pixel physique : le navigateur ne rééchantillonne rien). La fenêtre de
 // jeu (GAME, mise à jour en place) est l'écran divisé par le facteur entier `scale`, arrondie au pixel
 // de jeu supérieur et centrée (décalage ≤ 0 : rien de noir autour). L'interface reste dans la zone sûre.
-function layout(canvas, renderer) {
+function layout(canvas, renderer, viewport) {
   const dpr = window.devicePixelRatio || 1;
   const cw = canvas.clientWidth, ch = canvas.clientHeight;
   const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
   renderer.setPixelRatio(1);
-  renderer.setSize(bw, bh, false);
-  const { scale, w, h } = gameViewport(bw, bh);
+  if (canvas.width !== bw || canvas.height !== bh) renderer.setSize(bw, bh, false);     // la taille redonnée efface l'écran
+  const { scale, w, h } = viewport(bw, bh);
   GAME.w = w; GAME.h = h;
   const pw = w * scale, ph = h * scale;
   const ox = Math.floor((bw - pw) / 2), oy = Math.floor((bh - ph) / 2);   // haut-gauche, pixels physiques
@@ -275,12 +276,15 @@ async function main() {
     };
   };
   let view, adventure;
+  // De la mise en place d'un combat à sa fermeture, la salle n'est pas dessinée (elle renverrait au GPU les planches
+  // qui viennent d'en sortir), et la fenêtre de jeu est celle du combat.
+  let inBattle = false;
   const showDebug = () => {
     debug.textContent = `échelle ×${view.scale} · dpr ${view.dpr} · ${GAME.w}×${GAME.h} · textures ${megabytes(gpu().bytes)} Mo`;
   };
   const transition = new Transition(document.getElementById('transition'), { speed: 1 / (+(/(?:^#|&)lent=(\d+)/.exec(location.hash)?.[1] ?? 1) || 1) });
   const relayout = () => {
-    view = layout(canvas, renderer);
+    view = layout(canvas, renderer, inBattle ? combatViewport : gameViewport);
     transition.layout(GAME.w, GAME.h, { x: view.ox / view.dpr, y: view.oy / view.dpr, w: view.pw / view.dpr, h: view.ph / view.dpr });
     // La fenêtre de jeu suit l'écran : image de jeu, caméra et post-traitement à la nouvelle taille.
     gameTarget.setSize(GAME.w, GAME.h);
@@ -416,14 +420,12 @@ async function main() {
   // combat et les créatures y sont) ; celles du héros y reviennent à la sortie, celles des monstres proches ensuite.
   const battleLayer = document.getElementById('combat');
   battle = makeBattleScreen({ renderer, gameTarget, layer: battleLayer, view: () => view, present });
-  // De la mise en place à la fermeture, la salle n'est pas dessinée (elle renverrait au GPU les planches
-  // qui viennent d'en sortir).
-  let inBattle = false;
   async function openBattle(opts) {
     ui.hidden = true;
     bag.toggle(false);
     release({ pointerId: stick.id });
     inBattle = true;
+    relayout();
     adventure.creatures.pool.clear();
     // Une pièce de tenue encore en chargement n'est pas attendue : le combat a ses propres planches, et celle-ci
     // reste hors du GPU jusqu'à la fin.
@@ -437,6 +439,7 @@ async function main() {
       fight = null;
       over();
       inBattle = false;
+      relayout();
       ui.hidden = adventure.paused;
     }
   }
@@ -474,6 +477,8 @@ async function main() {
         const p = gridToScreen(gx, gy), x = p.x - cam.px, y = p.y - cam.py, side = ACTOR_BOX.half + SEEN_MARGIN;
         return x >= side && x <= GAME.w - side && y - ACTOR_BOX.h >= SEEN_MARGIN && y <= GAME.h - SEEN_MARGIN;
       },
+      // Décor de combat perdu en route : redemandé (déjà là, ou en chemin : rien ne part).
+      fightLikely: () => { void prefetchBackdrop(game.floorIndex); },
       otherBytes: () => bytesOf(ownSizes()),
       notice: showNotice, hideNotice, hint: showHint,
     },

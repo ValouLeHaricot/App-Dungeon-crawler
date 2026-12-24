@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Camera, SHOTS, STAGE, shotTarget, wideView, baseZoom } from './camera.js';
+import { Camera, SHOTS, STAGE, shotTarget, wideView, combatViewport } from './camera.js';
 import { PLAIN, homeOf, toWorld } from './arene.js';
 import { gameViewport } from '../iso.js';
 
 const VIEW = { w: 393, h: 852 };                     // iPhone 15, facteur 3
 const VIEWS = [[360, 640], [360, 780], [393, 852], [440, 956], [360, 956], [440, 640], [540, 960]].map(([w, h]) => ({ w, h }));
+const SHAKE = 12;                                    // plus forte secousse du jeu (pixels de jeu)
 const CLOSE = ['final', 'scream'];
 const at = (who, box) => ({ ...toWorld(homeOf(who, 3)), ...box });
 const hero = at('hero', { w: 60, h: 96 });
@@ -33,22 +34,35 @@ test('caméra en arrière : zoom 1 pour tous les plans, 2 pour le coup final et 
   for (const name of SHOTS.filter(n => !CLOSE.includes(n))) assert.deepEqual(shotTarget(name, ctx({ foes: foes.slice(1), target: foes[2] })), shotTarget('wide', ctx()), name);
 });
 
-test('écran que le facteur entier laisse très large (iPhone SE, petit Android) : même cadre, deux fois plus gros', () => {
-  assert.equal(baseZoom(gameViewport(1179, 2556)), 1);
-  assert.equal(baseZoom(gameViewport(1080, 1920)), 1);       // 360 × 640 à 3 : 540 × 960 px de jeu
-  const se = gameViewport(750, 1334);
-  assert.equal(baseZoom(se), 2);
-  assert.equal(shotTarget('wide', ctx({ view: se })).zoom, 2);
-  assert.equal(shotTarget('final', ctx({ view: se })).zoom, 4);
-  assert.ok(se.w / 2 <= PLAIN.w);
+test('tout écran de 360 à 440 × 640 à 956 : l’image couvre la largeur, marge de secousse comprise, et chacun tient dans la bande d’action', () => {
+  // Tous personnages, pièces et images confondus : une seule boîte à garder à l'écran.
+  const all = cast().reduce((r, b) => ({ x0: Math.min(r.x0, b.x0), x1: Math.max(r.x1, b.x1), y0: Math.min(r.y0, b.y0), y1: Math.max(r.y1, b.y1) }));
+  let smallest = Infinity;
+  for (const dpr of [2, 2.625, 3, 3.5]) {
+    for (let w = 360; w <= 440; w++) {
+      for (let h = 640; h <= 956; h++) {
+        const view = combatViewport(Math.round(w * dpr), Math.round(h * dpr)), v = wideView(view, PLAIN);
+        const label = `${w} × ${h} à ${dpr} : ${view.w} × ${view.h} au facteur ${view.scale}`;
+        if (v.x0 < SHAKE || v.x0 + view.w > PLAIN.w - SHAKE) assert.fail(`bord visible, ${label}`);
+        if (all.x0 < v.x0 || all.x1 > v.x0 + view.w || all.y0 < v.y0 + STAGE.top * view.h || all.y1 > v.y0 + STAGE.bottom * view.h) assert.fail(`personnage coupé, ${label}`);
+        if (dpr === 3) smallest = Math.min(smallest, view.scale);
+      }
+    }
+  }
+  assert.equal(smallest, 3, 'un iPhone garde ses pixels de 3, barres du navigateur comprises');
+  assert.deepEqual(combatViewport(1179, 2556), gameViewport(1179, 2556));
+  assert.deepEqual(combatViewport(1290, 2217), { scale: 3, w: 430, h: 739 });
 });
 
+/** Tout ce qu'un plan large doit montrer : chevalier équipé, et chaque créature à chaque place qu'elle peut avoir. */
+const cast = () => [
+  silhouette('hero-combat/corps', hero), silhouette('hero-combat/epee_longue', hero), silhouette('hero-combat/bouclier_1', hero),
+  ...['ghoul', 'skeleton', 'jailer', 'king'].map(id => silhouette(`monstres/${id}/corps`, foes[0])),
+  ...['ghoul', 'skeleton'].flatMap(id => [1, 2].map(i => silhouette(`monstres/${id}/corps`, foes[i]))),
+];
+
 test('plan large : chevalier et 3 monstres (roi compris), épée comprise, dans la bande d’action', () => {
-  const actors = [
-    silhouette('hero-combat/corps', hero), silhouette('hero-combat/epee_longue', hero), silhouette('hero-combat/bouclier_1', hero),
-    ...['ghoul', 'skeleton', 'jailer', 'king'].map(id => silhouette(`monstres/${id}/corps`, foes[0])),
-    ...['ghoul', 'skeleton'].flatMap(id => [1, 2].map(i => silhouette(`monstres/${id}/corps`, foes[i]))),
-  ];
+  const actors = cast();
   for (const view of VIEWS) {
     const v = wideView(view, PLAIN);
     for (const b of actors) {
@@ -60,7 +74,7 @@ test('plan large : chevalier et 3 monstres (roi compris), épée comprise, dans 
 });
 
 test('aucun plan, secousse comprise, ne montre un bord de l’image', () => {
-  for (const view of [...VIEWS, gameViewport(750, 1334)]) {
+  for (const view of [...VIEWS, combatViewport(750, 1334), combatViewport(1290, 2217), combatViewport(1179, 1977)]) {
     for (const name of SHOTS) {
       for (const target of [...foes, king]) {
         for (const [rx, ry] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {

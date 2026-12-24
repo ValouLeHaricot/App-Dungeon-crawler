@@ -12,7 +12,7 @@ import {
 } from '../rendu.js';
 import { loadJSON, prefetch } from '../chargement.js';
 import { textureBytes, MAX_TEXTURE_SIDE } from '../memoire.js';
-import { Camera, shotTarget, baseZoom } from './camera.js';
+import { Camera, shotTarget } from './camera.js';
 import { Effects, C } from './effets.js';
 import { CombatUI } from './interface.js';
 import { Gestures } from './gestes.js';
@@ -374,7 +374,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         // Seul le cri d'un gardien (geôlier, roi) rapproche la caméra ; pour les autres monstres elle reste en arrière.
         shot: (name, speed) => camera.shot(name === 'scream' && actors[combat.cur].size === 1 ? 'wide' : name, speed),
         slow: () => {},
-        shake: (k, opts) => camera.shake(k * SHAKE_PX * baseZoom(GAME), opts),
+        shake: (k, opts) => camera.shake(k * SHAKE_PX, opts),
         flash: k => { flash = Math.max(flash, k); },
         fx(kind, a, o = {}) {
           const who = actor(a);
@@ -442,7 +442,9 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
           else if (event === 'num') {
             const p = actor(data.actor).bone('Head');   // au-dessus de la tête, lisible
             const hurtHero = data.actor === 'hero' && String(data.text).startsWith('-');
-            effects.text(p.x, p.y - 16, data.text, hurtHero && data.kind === 'miss' ? C.orange : NUM_COLOR[data.kind] ?? C.bone);
+            // Coup reçu : rouge sang cerné de clair ; le poison d'une créature, orange cerné de sombre comme les autres.
+            if (hurtHero && data.kind === 'miss') effects.text(p.x, p.y - 16, data.text, C.bloodLit, C.sparkHot);
+            else effects.text(p.x, p.y - 16, data.text, NUM_COLOR[data.kind] ?? C.bone);
           } else {
             if (event === 'bars') {
               // Marque de cible : seulement quand plusieurs créatures restent.

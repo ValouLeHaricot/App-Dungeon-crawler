@@ -56,7 +56,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 CDN = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
@@ -709,6 +709,13 @@ def check_wide(page, game: np.ndarray, label: str, failures: list, name: str = "
           f"({hero / mean - 1:+.0%}, au moins −15 %)", failures)
 
 
+# Images de la salle réellement dessinées en 2 s, et plus long temps sans une seule (ms).
+PACE = """new Promise(resolve => { const cost = window.__essai.cost, t0 = performance.now(), n0 = cost.frames; let n = n0, last = t0, gap = 0;
+    (function look() { const now = performance.now(), over = now - t0 >= 2000;
+        if (cost.frames !== n || over) { gap = Math.max(gap, now - last); last = now; n = cost.frames; }
+        if (over) resolve({ n: n - n0, gap }); else requestAnimationFrame(look); })(); })"""
+
+
 def check_battle(pw, base: str, args, failures: list) -> None:
     """Écran de combat (tâche 6)."""
     errors: list = []
@@ -841,25 +848,23 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     if args.three:
         page.route(CDN, lambda r: r.fulfill(path=str(args.three), content_type="text/javascript"))
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(f"{base}/essai/index.html#sans-monstre&tenue={HEAVIEST}")
+    page.goto(f"{base}/essai/index.html#sans-monstre&graine=1&tenue={HEAVIEST}")
     page.wait_for_function("window.__essai && window.__essai.ready", timeout=30000)
     page.wait_for_timeout(500)
+    calm = page.evaluate(PACE)
     before = page.evaluate("window.__essai.gpuTextures")
     failed = page.evaluate("""window.__essai.openBattle({ foes: ['ghoul'],
         hero: { get stats() { throw new Error('échec simulé'); } } }).then(() => 'ouvert', e => e.message)""")
     page.wait_for_timeout(300)
     state = page.evaluate("""({ battle: window.__essai.battle, gpu: window.__essai.gpuTextures,
-        layer: document.getElementById('combat').hidden, ui: !document.getElementById('ui').hidden,
-        frames: window.__essai.frames })""")
-    # La salle s'anime : 4 images de plus (sans carte graphique, une image de la salle prend plus de 100 ms).
-    try:
-        page.wait_for_function(f"window.__essai.frames > {state['frames']} + 3", timeout=3000)
-        moving = True
-    except PlaywrightTimeout:
-        moving = False
+        layer: document.getElementById('combat').hidden, ui: !document.getElementById('ui').hidden })""")
+    # La salle s'anime comme avant l'échec, quelle que soit la machine : au moins la moitié de sa cadence, sans arrêt d'1 s.
+    pace = page.evaluate(PACE)
+    moving = calm["n"] > 0 and pace["n"] >= calm["n"] / 2 and pace["gap"] <= 1000
     check(failed == "échec simulé" and state["battle"] is None and state["layer"] and state["ui"] and moving
           and state["gpu"] == before,
-          f"échec de la mise en place : rejeté ({failed}), couche fermée, salle reprise, textures GPU {before} → {state['gpu']}", failures)
+          f"échec de la mise en place : rejeté ({failed}), couche fermée, salle reprise "
+          f"({calm['n']} → {pace['n']} images en 2 s, plus long arrêt {pace['gap']:.0f} ms), textures GPU {before} → {state['gpu']}", failures)
     # Une pièce de la tenue ne se charge pas pendant qu'une autre est encore en route : celle qui arrive
     # après l'échec n'est ni ajoutée ni envoyée au GPU. (Pièces non portées : celles qui le sont ont été chargées d'avance.)
     page.evaluate("""(() => { const f = window.fetch; window.__fetch = f;
@@ -907,12 +912,18 @@ def check_battle(pw, base: str, args, failures: list) -> None:
 def check_backdrops(pw, base: str, args, failures: list) -> None:
     """Décor de chaque étage, tailles d'écran, gardiens entiers ; décor demandé d'avance, en retard ou perdu."""
     choose = f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose' && !b.moving; }})()"
-    # Étage et gardien ; écrans de 360 × 640 à 440 × 956, et iPhone SE (fenêtre de jeu de 750 × 1334 px).
+    # Étage et gardien ; écrans de 360 × 640 à 440 × 956, iPhone SE, iPhone aux barres du navigateur affichées
+    # (430 × 739, 393 × 659), et la plus petite fenêtre de jeu (440 × 640 à 2,625 : 385 × 560 px).
     for hash_, size, name in (("combat=ghoul,skeleton,ghoul&etage=1", (360, 640, 3), "geoles"),
                               ("combat=jailer&etage=1", (440, 956, 3), "geoles"),
                               ("combat=king&etage=2", (360, 780, 3), "trone"),
                               ("combat=king&etage=2", (440, 956, 3), "trone"),
-                              ("combat=ghoul,skeleton,ghoul", (375, 667, 2), "crypte")):
+                              ("combat=ghoul,skeleton,ghoul", (375, 667, 2), "crypte"),
+                              ("combat=king&etage=2", (430, 739, 3), "trone"),
+                              ("combat=ghoul,skeleton,ghoul&etage=1", (430, 739, 3), "geoles"),
+                              ("combat=ghoul,skeleton,ghoul", (393, 659, 3), "crypte"),
+                              ("combat=king&etage=2", (393, 659, 3), "trone"),
+                              ("combat=king&etage=2", (440, 640, 2.625), "trone")):
         errors: list = []
         browser, page = open_battle(pw, base, args, f"{hash_}&tenue={HEAVIEST}", errors, size)
         # Entrée : la caméra se rapproche du gardien qui crie, reste en arrière pour les autres monstres.
@@ -930,6 +941,10 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
         check(all(x0 >= 0 and x1 <= size[0] * size[2] and y0 >= bar and y1 <= low for x0, y0, x1, y1 in box),
               f"{label} : personnages entiers, entre la barre de vie ({bar:.0f}) et l'interface ({low:.0f}) "
               f"({[[round(v) for v in r] for r in box]})", failures)
+        rects = page.evaluate("""[...document.querySelectorAll('#combat .c-actions button, #combat .c-heros, #combat .c-haut')]
+            .map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); })""")
+        check(len(rects) == 5 and all(a >= 0 and t >= 0 and c <= size[0] and d <= size[1] for a, t, c, d in rects),
+              f"{label} : commandes et barres entières à l'écran ({rects})", failures)
         guard = "jailer" in hash_ or "king" in hash_
         check(entry[0] == ("scream" if guard else "wide"), f"{label} : cri d'entrée {'en gros plan' if guard else 'vu de loin'} ({entry})", failures)
         check(not errors, f"{label} : aucune erreur console ({errors})", failures)
@@ -951,6 +966,37 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
     check(before == ["index.json", "geoles.png"] and asked == before and shown and page.evaluate(f"{BATTLE}.backdrop") == "geoles",
           f"décor de l'étage demandé d'avance, après son affichage ({before}) ; rien de plus au combat ({asked[len(before):]})", failures)
     check(not errors, f"décor d'avance : aucune erreur console ({errors})", failures)
+    browser.close()
+
+    # Aller et retour sur un écran où l'étage et le combat n'ont pas le même facteur : chacun retrouve le sien.
+    browser, page = open_battle(pw, base, args, "combat=ghoul&sans-monstre&graine=1", [], (430, 739, 3))
+    page.wait_for_function(choose, timeout=60000)
+    during = page.evaluate("[window.__essai.view.scale, window.__essai.game.w, window.__essai.game.h]")
+    page.evaluate("window.__essai.combat.finish(true)")
+    page.wait_for_function(f"{BATTLE} === null", timeout=20000)
+    page.wait_for_timeout(700)
+    after = page.evaluate("[window.__essai.view.scale, window.__essai.game.w, window.__essai.game.h]")
+    page.screenshot(path=str(args.captures / "c6-etage-430x739.png"))
+    h = page.evaluate("window.__essai.heroOnScreen()")
+    check(during == [3, 430, 739] and after == [2, 645, 1109] and abs(h["x"] - 645 * 0.5) < 3 and abs(h["y"] - 1109 * 0.42) < 3,
+          f"430 × 739 : combat au facteur 3, étage rendu au sien, chevalier à sa place ([facteur, largeur, hauteur] {during} → {after}, {h})", failures)
+    browser.close()
+
+    # Perdu en route la première fois : redemandé dès qu'un monstre poursuit le chevalier, avant le combat.
+    tries: list = []
+    browser, page, touch = new_page(pw, args, [])
+    page.route("**/fonds/crypte.png", lambda r: (tries.append(r), r.abort() if len(tries) == 1 else r.continue_()))
+    page.goto(f"{base}/essai/index.html#graine=11&auto&lent=4")
+    page.wait_for_function(READY, timeout=30000)
+    page.wait_for_timeout(1500)
+    first = len(tries)
+    stand_near(page, 0)
+    walk_into(page, touch, 0, failures, "décor perdu en route")
+    again = len(tries)
+    page.wait_for_function(f"!!{BATTLE}", timeout=60000)
+    page.wait_for_timeout(500)
+    check(first == 1 and again == 2 and len(tries) == 2 and page.evaluate(f"{BATTLE}.backdrop") == "crypte",
+          f"décor perdu en route : redemandé avant le combat ({first} puis {again} requêtes, {len(tries)} en tout)", failures)
     browser.close()
 
     # En retard : le combat s'ouvre sans lui, sur un fond uni ; il se montre en arrivant. Perdu : le combat se joue.

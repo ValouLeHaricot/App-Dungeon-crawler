@@ -53,8 +53,8 @@ function enlarged(cv) {
   return out;
 }
 
-/** Dessine `text` en police pixel, contour 1 px de la couleur la plus sombre ; renvoie un canvas. */
-export function pixelText(text, color) {
+/** Dessine `text` en police pixel, contour 1 px (la couleur la plus sombre, sauf `outline`) ; renvoie un canvas. */
+export function pixelText(text, color, outline = C.ink) {
   const glyphs = [...String(text)].map(ch => FONT[ch] ?? FONT[' ']);
   const w = glyphs.reduce((s, g) => s + g[0].length + 1, 1) + 1, h = 7 + 2;
   const cv = document.createElement('canvas');
@@ -66,7 +66,7 @@ export function pixelText(text, color) {
     gl.forEach((row, y) => [...row].forEach((b, i) => b === '1' && on.push([x + i, y + 1])));
     x += gl[0].length + 1;
   }
-  g.fillStyle = C.ink;
+  g.fillStyle = outline;
   for (const [px, py] of on) g.fillRect(px - 1, py - 1, 3, 3);
   g.fillStyle = color;
   for (const [px, py] of on) g.fillRect(px, py, 1, 1);
@@ -233,8 +233,8 @@ export class Effects {
   }
 
   /** Chiffre de dégâts ou mot (« Paré ») qui monte au-dessus de (x, y). */
-  text(x, y, text, color) {
-    const tex = this.tex(`t:${text}:${color}`, () => enlarged(pixelText(text, color)));
+  text(x, y, text, color, outline = C.ink) {
+    const tex = this.tex(`t:${text}:${color}:${outline}`, () => enlarged(pixelText(text, color, outline)));
     const f = new Flat(this.scene, this.topOrder + 6);
     f.set(tex);
     const r = this.random;
