@@ -17,22 +17,21 @@ import { Effects, C } from './effets.js';
 import { CombatUI } from './interface.js';
 import { Gestures } from './gestes.js';
 import { Combat } from './moteur.js';
-import { backdropFor, PLAIN, SHADOW, BODY, toWorld, homeOf, gazeOf, frontOf, asideFor, entranceOf } from './arene.js';
+import {
+  backdropFor, PLAIN, SHADOW, BODY, METER, TORCHLIGHT, FILL, BLADE, TRAIL, DODGE, toWorld, homeOf, gazeOf, frontOf, asideFor, entranceOf,
+} from './arene.js';
 import { sfx } from '../sons/audio.js';
 import { STYLES, styleOf, statsFor } from './styles.js';
 import { makeRng } from '../regles/util.js';
 import { ENEMIES } from '../regles/data.js';
 
-const METER = 60;                 // pixels du monde par mètre de La Crypte (chevalier ≈ 1,85 m, 112 px)
 const SHAKE_PX = 40;              // tremblement : pixels de jeu par unité de La Crypte
 const LOOPS = new Set(['idle', 'walk', 'run']);
 // Éclairage des personnages, accordé au décor peint : une ambiance chaude, la lueur de chaque torche peinte qui descend
 // sur le sol devant elle (`y` : hauteur dans l'image, rayon, intensité), et une lumière d'appoint sur le chevalier : il
 // montre son dos à la lumière cuite de face et se tient le plus loin des torches ; sans elle il paraît plus sombre que
-// les créatures. L'image, elle, porte déjà sa lumière : elle est montrée telle quelle.
+// les créatures (arene.js : TORCHLIGHT, FILL). L'image, elle, porte déjà sa lumière : elle est montrée telle quelle.
 const AMBIENT = new THREE.Color(0.76, 0.6, 0.49);
-const TORCHLIGHT = { y: 250, r: 340, k: 1.15 };
-const FILL = { r: 150, k: 1.6 };
 const HALO = { r: 11 * DK, k: 0.32 };   // halo discret autour des flammes peintes (rayon, intensité)
 const BACKDROP_WAIT = 500;        // ms : tout le reste prêt, le décor en retard n'est plus attendu ; il viendra en cours de combat
 const ASIDE_TIME = 0.3;           // s : un monstre s'écarte devant le chevalier, et revient
@@ -331,7 +330,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
       let flash = 0;
       const blade = () => {
         const h = actors.hero, b = h.bone('Spine02');
-        return { x: b.x + h.face.x * 16, y: b.y + h.face.y * 16 - 4 };
+        return { x: b.x + h.face.x * BLADE.reach, y: b.y + h.face.y * BLADE.reach - BLADE.up };
       };
       const at = (a, opts = {}) => (opts.at === 'blade' ? blade() : a.bone(opts.bone ?? 'Spine02'));
 
@@ -412,7 +411,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
             case 'impact': { const p = at(who, o); effects.impact(p.x, p.y, o.k ?? 1); break; }
             case 'splat': effects.splat(feet.x, feet.y, o.k ?? 1); break;
             case 'trail':
-              effects.setTrail(!!o.on, () => { const b = actors.hero.bone('Spine02'); return { x: b.x + 6, y: b.y, face: 1 }; });
+              effects.setTrail(!!o.on, () => { const b = actors.hero.bone('Spine02'); return { x: b.x + TRAIL.x, y: b.y, face: 1 }; });
               break;
             case 'imp': who.impulse(o.v ?? [0, 0, 0]); break;
             case 'push': {
@@ -424,7 +423,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
             }
             case 'hurt': who.flashTint(C.bloodLit, 0.55 * Math.min(1, o.k ?? 1)); break;
             case 'dodge': {
-              const f = who.face, d = 22;
+              const f = who.face, d = DODGE;
               who.side.to = o.g === 'down' ? { x: -f.x * d, y: -f.y * d } : o.g === 'left' ? { x: f.y * d, y: -f.x * d } : { x: -f.y * d, y: f.x * d };
               break;
             }
@@ -535,7 +534,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         });
         // Lumière d'appoint sur le chevalier (comme la lumière qui le suit en exploration).
         const hf = actors.hero.feet, fill = place.torches.length;
-        lights[fill].set(hf.x, hf.y - 32, FILL.r, FILL.k * (0.9 + 0.1 * (flicker[0] ?? 1)));
+        lights[fill].set(hf.x, hf.y - FILL.up, FILL.r, FILL.k * (0.9 + 0.1 * (flicker[0] ?? 1)));
         colors[fill].setRGB(1.0, 0.68, 0.38);
         post.uniforms.flash.value.set(0.5, 0.06, 0.04).multiplyScalar(0.2 * Math.min(1.5, flash));   // La Crypte : flash × (0,5 ; 0,06 ; 0,04), adouci (sans le bloom)
         if (result && !closing && (endT += dt) > 0.6) {

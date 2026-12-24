@@ -22,6 +22,17 @@ export const BODY = { Head: 0.85, Spine02: 0.55 };
 export const UNDER_HERO = 22;
 /** Ombre de contact sous un personnage de taille 1 (demi-axes, pixels). */
 export const SHADOW = { rx: 30, ry: 9 };
+/** Pixels par mètre de La Crypte (hauteur des sauts) ; le chevalier fait ≈ 1,85 m. */
+export const METER = 60;
+/** Point de contact des lames : depuis la poitrine du chevalier, vers son regard, et vers le haut. */
+export const BLADE = { reach: 16, up: 4 };
+/** Traînée d'arme : décalage de son centre depuis la poitrine, rayon de l'arc. */
+export const TRAIL = { x: 6, r: 34 };
+/** Pas de côté ou en arrière d'une esquive. */
+export const DODGE = 22;
+/** Lueur des torches peintes au sol (hauteur dans l'image, rayon, intensité), et appoint sur le chevalier (hauteur, rayon, intensité). */
+export const TORCHLIGHT = { y: 250, r: 340, k: 1.15 };
+export const FILL = { up: 32, r: 150, k: 1.6 };
 const REACH = 64;                       // place d'attaque : pixels en largeur jusqu'à la cible, × taille (les sprites ne se chevauchent pas)
 
 /** Point de la grille → pixels du monde. */

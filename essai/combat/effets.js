@@ -5,7 +5,7 @@
 // D'après les effets de La Crypte (src/render/fx.js), redessinés en pixels.
 // La caméra reste en arrière (zoom 1) : chiffres, anneau et étincelles sont en gros pixels (BIG), lisibles au pouce.
 import * as THREE from 'three';
-import { FLATNESS } from './arene.js';
+import { FLATNESS, TRAIL } from './arene.js';
 
 // Couleurs de la palette (assets/palette.json).
 export const C = {
@@ -315,7 +315,7 @@ export class Effects {
       const k = Math.min(1, tr.t / 0.18);
       for (let s = 0; s < 6; s++) {
         const a = a0 + (a1 - a0) * Math.max(0, k - s * 0.04);
-        const rr = 34 + s % 2;
+        const rr = TRAIL.r + s % 2;
         this.particles.push({ x: c.x + Math.cos(a) * rr * c.face, y: c.y + Math.sin(a) * rr * 0.8, vx: 0, vy: 0, g: 0, life: 0.09, age: 0, color: s < 2 ? C.sparkHot : C.boneDim, size: 2, floor: null });
       }
     }
