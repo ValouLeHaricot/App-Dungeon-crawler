@@ -1979,6 +1979,16 @@ def check_styles(pw, base: str, args, failures: list, errors: list) -> None:
     cut = page.evaluate("[...document.querySelectorAll('.s-piece')].filter(b => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight).map(b => b.dataset.piece)")
     check(notes["epee_longue"] == notes["hache_double"] == "À deux mains : retire le bouclier" and not notes["epee_1"] and not cut,
           f"sac, bouclier au bras : les armes à deux mains le disent avant d'être touchées ({notes['epee_longue']!r}), rien de coupé ({cut})", failures)
+    # Écran étroit : tout le sac, sans défiler ni couper un mot, quel que soit le style porté.
+    page.set_viewport_size({"width": 360, "height": 780})
+    narrow = {}
+    for n in ("epee_1", "epee_longue", "hache_double", "bouclier_1"):
+        tap_el(page, touch, f"[data-piece={n}]")
+        page.wait_for_function(f"{E}.hero.worn.includes('{n}')", timeout=20000)
+        narrow[n] = page.evaluate("""[document.getElementById('inventaire').scrollHeight - document.getElementById('inventaire').clientHeight,
+            [...document.querySelectorAll('.s-piece')].filter(b => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight).map(b => b.dataset.piece)]""")
+    page.set_viewport_size({"width": W, "height": H})
+    check(all(v == [0, []] for v in narrow.values()), f"sac à 360 px, onze pièces : rien à faire défiler, rien de coupé ({narrow})", failures)
     before = page.evaluate(f"{E}.gpu.bytes") / MB
     memory = {"bouclier": round(before, 1)}
     for style, (weapon, folder, combat) in TWO_HANDED.items():
@@ -1996,7 +2006,7 @@ def check_styles(pw, base: str, args, failures: list, errors: list) -> None:
         page.wait_for_function(f"performance.getEntriesByType('resource').some(e => e.name.includes('/{combat}/corps.png'))", timeout=15000)
         check(combat in folders(), f"{style} : ses planches de combat partent d'avance", failures)
         note = page.evaluate("document.querySelector('[data-piece=bouclier_1] .s-mains')?.textContent")
-        check(note == "Reprend l’arme à une main : Épée rouillée", f"{style} : le bouclier dit quelle arme il remet ({note!r})", failures)
+        check(note == "Reprend l’Épée rouillée", f"{style} : le bouclier dit quelle arme il remet ({note!r})", failures)
         tap_el(page, touch, "[data-piece=bouclier_1]")
         page.wait_for_function(f"{E}.hero.worn.includes('bouclier_1')", timeout=20000)
         want = sorted(["casque_1", "plastron_1", "epee_1", "bouclier_1"])
@@ -2026,7 +2036,7 @@ def check_styles(pw, base: str, args, failures: list, errors: list) -> None:
     page.wait_for_timeout(500)
     a, b = worn()
     check(a == b and "bouclier_1" in a and "hache_bucheron" in a, f"jeu perdu : arme et bouclier d'avant gardés, sur le chevalier et dans la partie ({a})", failures)
-    del errors[known:]                                       # l'échec voulu est écrit dans la console
+    errors[known:] = [e for e in errors[known:] if "hero-epee2/corps.png introuvable (404)" not in e]      # l'échec voulu, lui seul
     page.evaluate("window.fetch = window.__fetch; 0")      # 0 : Playwright appellerait la fonction renvoyée
     w = page.evaluate("window.__tenues")
     check(w["n"] > 50 and not w["bad"], f"{w['n']} images : jamais deux jeux mêlés, ni d'arme absente, ni de bouclier à deux mains ({w['bad'][:3]})", failures)
@@ -2035,6 +2045,12 @@ def check_styles(pw, base: str, args, failures: list, errors: list) -> None:
     for style, (weapon, _, _) in TWO_HANDED.items():
         page.evaluate(f"{E}.setWorn(['casque_1', 'plastron_1', '{weapon}'])")
         page.wait_for_function(f"{E}.hero.worn.includes('{weapon}')", timeout=20000)
+        # Penché sur son épée longue, il cache de dos le bas du heaume derrière ses épaules : l'image entière tombe à 84 %. Un
+        # crâne qui perce se voit, lui, dans la moitié haute : elle garde le seuil de check_page.
+        for helmet in ("casque_1", "casque_2", "casque_capuche"):
+            seen = [page.evaluate(f"{E}.layerCoverage('{helmet}', {d})") for d in range(8)]
+            check(min(c["upper"] for c in seen) >= 0.95, f"{style}, étage : {helmet} couvre la tête dans les 8 directions "
+                  f"(moitié haute {[round(c['upper'], 2) for c in seen]}, en entier {[round(c['ratio'], 2) for c in seen]})", failures)
         for k, (dx, dy) in enumerate(((50, 0), (0, 50), (-50, 0), (0, -50))):
             page.evaluate(f"{E}.teleport({E}.floor.start.gx, {E}.floor.start.gy)")
             touch("touchStart", [{"x": STICK_AT[0], "y": STICK_AT[1], "id": 1}])

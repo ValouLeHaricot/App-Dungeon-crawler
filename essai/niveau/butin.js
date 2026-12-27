@@ -92,7 +92,7 @@ const percent = v => `${Math.round(v * 100)}\u00a0%`;      // espace insécable
 
 /** Bonus d'une pièce au niveau `level` : « +30 vie, 5 % d’armure ». */
 export function bonusText(piece, level = 1) {
-  const { heavyBonus, stun, burn } = itemOf(piece), stat = key => itemStat(ITEM_FOR[piece], level, key);
+  const { heavyBonus } = itemOf(piece), stat = key => itemStat(ITEM_FOR[piece], level, key);
   const atk = stat('atk') * masteryOf(piece, level), block = stat('block'), hp = stat('hp'), armor = stat('armor'), focus = stat('focus');
   return [
     atk && `Dégâts ×${number(atk)}`,
@@ -101,10 +101,11 @@ export function bonusText(piece, level = 1) {
     armor && `${percent(armor)} d’armure`,
     focus && `+${percent(focus)} de temps par geste`,
     heavyBonus && `coups lourds +${percent(heavyBonus)}`,
-    stun && 'étourdit parfois',
-    burn && 'brûle l’ennemi',
+    ...effects(piece),
   ].filter(Boolean).join(', ') || 'Aucun bonus';
 }
+
+const effects = piece => [itemOf(piece).stun && 'étourdit parfois', itemOf(piece).burn && 'brûle l’ennemi'].filter(Boolean);
 
 const signed = (v, text) => `${v > 0 ? '+' : '−'}${text(Math.abs(v))}`;
 // Écart de chaque statistique du chevalier : [clé, texte de l'écart (avant, après)]. Les effets des armes (brûlure,
@@ -122,13 +123,15 @@ const OWN = { maxHp: 'hp' };      // clé de l'objet quand elle diffère de cell
 
 /**
  * Ce que porter `piece` changerait à la tenue `worn` (`levels` : niveaux des pièces) : [{ text, better, said }] ; `said` : son bonus le dit déjà (la
- * pièce portée à cet emplacement n'y apporte rien).
+ * pièce portée à cet emplacement n'y apporte rien). D'un style d'arme à l'autre, pas d'écart de dégâts : le même chiffre n'y
+ * donne pas les mêmes coups.
  */
 export function changes(worn, piece, levels = {}, oneHanded) {
   if (worn.includes(piece)) return [];
   const stats = outfit => statsFor(outfit, levels);
-  const now = stats(worn), then = stats(equip(worn, piece, oneHanded)), bare = stats(worn.filter(n => slotOf(n) !== slotOf(piece)));
-  return STATS.filter(([key]) => Math.abs(then[key] - now[key]) > 1e-9)
+  const next = equip(worn, piece, oneHanded), sameStyle = styleOf(next) === styleOf(worn);
+  const now = stats(worn), then = stats(next), bare = stats(worn.filter(n => slotOf(n) !== slotOf(piece)));
+  return STATS.filter(([key]) => (sameStyle || key !== 'atk') && Math.abs(then[key] - now[key]) > 1e-9)
     .map(([key, text]) => ({ text: text(now[key], then[key]), better: then[key] > now[key], said: !!itemStat(ITEM_FOR[piece], levels[piece] ?? 1, OWN[key] ?? key) && Math.abs(now[key] - bare[key]) < 1e-9 }));
 }
 
@@ -137,16 +140,20 @@ export function handsNote(worn, piece, oneHanded) {
   if (worn.includes(piece)) return '';
   if (STYLES[styleOf([piece])].hands === 2) return hasShield(worn) ? 'À deux mains : retire le bouclier' : 'À deux mains';
   const back = slotOf(piece) === 'bouclier' && oneHandedIn(equip(worn, piece, oneHanded));
-  return back && !worn.includes(back) ? `Reprend l’arme à une main : ${NAMES[back]}` : '';
+  return back && !worn.includes(back) ? `Reprend ${/^[EÉ]/.test(NAMES[back]) ? 'l’' : 'la '}${NAMES[back]}` : '';
 }
+
+/** Ce que la case dit de `piece` : son bonus ; pour une arme d'un autre style que `worn`, ce que fait ce style. */
+const cellText = (worn, piece, level) => (slotOf(piece) === 'epee' && styleOf([piece]) !== styleOf(worn)
+  ? [STYLES[styleOf([piece])].says, ...effects(piece)].join(', ') : bonusText(piece, level));
 
 const ROWS = [['casque', 'Casque'], ['plastron', 'Plastron'], ['epee', 'Arme'], ['bouclier', 'Bouclier']];
 
-/** Rangées du sac : [{ slot, label, pieces: [{ piece, name, level, rarity, color, bonus, worn, note, changes }] }]. */
+/** Rangées du sac : [{ slot, label, pieces: [{ piece, name, level, rarity, color, bonus, worn, hands, note, changes }] }]. */
 export const bagRows = ({ owned, worn, levels, oneHanded }) => ROWS.map(([slot, label]) => ({
   slot, label,
   pieces: PIECES.filter(p => owned.has(p) && slotOf(p) === slot).map(piece => ({
-    piece, name: NAMES[piece], level: levels[piece] ?? 1, rarity: rarityOf(piece), color: rarityColor(piece), bonus: bonusText(piece, levels[piece]),
-    worn: worn.includes(piece), note: handsNote(worn, piece, oneHanded), changes: changes(worn, piece, levels, oneHanded).filter(c => !c.said),
+    piece, name: NAMES[piece], level: levels[piece] ?? 1, rarity: rarityOf(piece), color: rarityColor(piece), bonus: cellText(worn, piece, levels[piece]),
+    worn: worn.includes(piece), hands: STYLES[styleOf([piece])].hands, note: handsNote(worn, piece, oneHanded), changes: changes(worn, piece, levels, oneHanded).filter(c => !c.said),
   })),
 }));

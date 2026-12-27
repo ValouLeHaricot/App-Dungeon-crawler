@@ -40,7 +40,7 @@ test('forge : pièces portées d’abord ; prix, manque ou niveau max sur le bou
   const of = piece => rows.find(r => r.piece === piece);
   assert.deepEqual([of('epee_1').button, of('epee_1').price, of('epee_1').can], ['Améliorer', '30 or', true]);
   assert.deepEqual([of('epee_longue').button, of('epee_longue').price, of('epee_longue').can], ['Il manque 20 or', '70 or', false]);
-  assert.deepEqual([of('epee_longue').now, of('epee_longue').gain], ['Dégâts ×1,35, brûle l’ennemi', 'Dégâts ×1,54']);
+  assert.deepEqual([of('epee_longue').now, of('epee_longue').gain], ['Dégâts ×1,35, brûle l’ennemi', 'Dégâts ×1,52']);
   assert.deepEqual([of('plastron_1').button, of('plastron_1').can, of('plastron_1').gain], ['Niveau max', false, '']);
 });
 
