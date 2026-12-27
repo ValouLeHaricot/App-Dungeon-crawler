@@ -1,11 +1,14 @@
-"""Décors peints du combat : une image par étage, réduite à l'échelle des personnages et ramenée à la palette.
+"""Décors peints du combat : une image par étage, réduite à l'échelle des personnages, sol couché pour une caméra à
+hauteur des yeux, et ramenée à la palette.
 
     cd tools && python -m pixel.fond_combat [--src ../incoming/fonds] [--out ../assets/fonds]
 
 Lit `crypte.png`, `geoles.png` et `trone.png` (1024 × 1536), celles qui existent ; écrit pour chacune une image de
-573 × 860 (échelle 0,56) et `index.json` : { nom: { file, w, h, top, fill, torches: [{ x, y }] } }, en pixels du monde
+430 × 464 et `index.json` : { nom: { file, w, h, top, fill, torches: [{ x, y }] } }, en pixels du monde
 depuis le coin haut-gauche de l'image. `top` : rangées du haut hors de l'écran ; `fill` : couleur unie sous l'image ;
-`torches` : cœur des flammes peintes. Un décor déjà livré dont la source manque reste tel quel.
+`torches` : cœur des flammes peintes. L'image source, peinte vue de haut, est coupée à la ligne du sol (`FLOOR_LINE`, la
+même sur les trois) : au-dessus, le mur est réduit à 0,42 ; au-dessous, le sol l'est autant en largeur, et encore à 0,62
+en hauteur. Un décor déjà livré dont la source manque reste tel quel.
 """
 from __future__ import annotations
 
@@ -21,11 +24,15 @@ from pixel.palette import ASSETS, REPO_ROOT, load_palette, quantize
 
 SOURCES = ("crypte", "geoles", "trone")
 SOURCE_SIZE = (1024, 1536)
-SIZE = (573, 860)
-TOP = 10
-FADE = 60                               # rangées du bas qui se fondent dans la couleur unie
+SCALE = 0.42
+FLOOR_LINE = 400                        # rangée de la source où finit le mur
+FLOOR_FLAT = 0.62                       # le sol, vu de plus bas, est moins haut
+WALL = round(FLOOR_LINE * SCALE)
+SIZE = (round(SOURCE_SIZE[0] * SCALE), WALL + round((SOURCE_SIZE[1] - FLOOR_LINE) * SCALE * FLOOR_FLAT))
+TOP = 6
+FADE = 36                               # rangées du bas qui se fondent dans la couleur unie
 BRIGHT = 160                            # cœur de flamme : couleurs de palette dont tous les canaux dépassent ce seuil
-FLAME_AREA = 30                         # pixels : une flamme en compte au moins autant (pas un reflet)
+FLAME_AREA = 16                         # pixels : une flamme en compte au moins autant (pas un reflet)
 MAX_TORCHES = 4
 
 
@@ -65,8 +72,8 @@ def despeckle(a: np.ndarray) -> np.ndarray:
 
 
 def torches(a: np.ndarray) -> list[dict]:
-    """Cœur des flammes, de gauche à droite : les plus grandes taches claires de la moitié haute."""
-    labels, n = ndimage.label(a[: a.shape[0] // 2].min(axis=2) >= BRIGHT)
+    """Cœur des flammes, de gauche à droite : les plus grandes taches claires du mur."""
+    labels, n = ndimage.label(a[:WALL].min(axis=2) >= BRIGHT)
     areas = ndimage.sum_labels(np.ones_like(labels), labels, range(1, n + 1))
     big = [i + 1 for i in np.argsort(-areas, kind="stable") if areas[i] >= FLAME_AREA][:MAX_TORCHES]
     centers = ndimage.center_of_mass(labels > 0, labels, big)
@@ -77,7 +84,8 @@ def backdrop(path: Path, palette: np.ndarray) -> tuple[np.ndarray, dict]:
     with Image.open(path) as im:
         if im.size != SOURCE_SIZE:
             raise ValueError(f"{path.name} : {im.width} × {im.height} px, {SOURCE_SIZE[0]} × {SOURCE_SIZE[1]} attendus")
-        a = reduce(np.array(im.convert("RGB")), SIZE)
+        source = np.array(im.convert("RGB"))
+    a = np.vstack([reduce(source[:FLOOR_LINE], (SIZE[0], WALL)), reduce(source[FLOOR_LINE:], (SIZE[0], SIZE[1] - WALL))])
     # Couleur unie : la plus fréquente des dernières rangées ; elles s'y fondent.
     colors, counts = np.unique(to_palette(a[-FADE:], palette).reshape(-1, 3), axis=0, return_counts=True)
     fill = colors[counts.argmax()]

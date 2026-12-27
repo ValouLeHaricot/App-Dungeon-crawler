@@ -36,7 +36,7 @@ def test_size_palette_and_plain_bottom(made):
     for name, entry in index.items():
         with Image.open(out / entry["file"]) as im:
             a = np.array(im.convert("RGB"))
-        assert (a.shape[1], a.shape[0]) == SIZE == (573, 860) == (entry["w"], entry["h"]), name
+        assert (a.shape[1], a.shape[0]) == SIZE == (430, 464) == (entry["w"], entry["h"]), name
         assert {tuple(int(v) for v in c) for c in np.unique(a.reshape(-1, 3), axis=0)} <= palette, name
         fill = tuple(int(entry["fill"][i:i + 2], 16) for i in (1, 3, 5))
         assert fill in palette and (a[-1] == fill).all(), f"{name} : la couleur unie prolonge le bas sans bord visible"
@@ -46,14 +46,27 @@ def test_index_lists_only_the_images_present(made):
     _, out, index = made
     assert list(index) == ["crypte", "trone"]
     assert json.loads((out / "index.json").read_text()) == index
-    assert index["crypte"]["top"] == 10
+    assert index["crypte"]["top"] == 6
 
 
 def test_torches_are_found_in_world_pixels(made):
     torches = made[2]["crypte"]["torches"]
     assert len(torches) == 2
     for t, x in zip(torches, (320, 720)):
-        assert abs(t["x"] - x * 573 / 1024) <= 2 and abs(t["y"] - 230 * 860 / 1536) <= 2
+        assert abs(t["x"] - x * 430 / 1024) <= 2 and abs(t["y"] - 230 * 0.42) <= 2
+
+
+def test_wall_keeps_its_proportions_and_the_floor_is_flattened(tmp_path):
+    """Un carré de 100 px reste carré sur le mur ; au sol, sa hauteur est réduite à 0,62."""
+    a = np.full((SOURCE_SIZE[1], SOURCE_SIZE[0], 3), (110, 62, 38), np.uint8)
+    a[200:300, 400:500] = a[600:700, 400:500] = (13, 8, 10)
+    Image.fromarray(a).save(tmp_path / "crypte.png")
+    build(tmp_path, tmp_path / "out")
+    with Image.open(tmp_path / "out/crypte.png") as im:
+        dark = np.array(im.convert("RGB"))[..., 0] < 40
+    wall, floor = dark[:168], dark[168:300]
+    assert abs(wall.any(axis=1).sum() - 42) <= 1 and abs(wall.any(axis=0).sum() - 42) <= 1
+    assert abs(floor.any(axis=1).sum() - 26) <= 1 and abs(floor.any(axis=0).sum() - 42) <= 1
 
 
 def test_same_bytes_when_run_again(made, tmp_path):
