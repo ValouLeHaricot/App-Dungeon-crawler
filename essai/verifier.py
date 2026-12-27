@@ -1974,7 +1974,7 @@ def check_styles(pw, base: str, args, failures: list, errors: list) -> None:
         page.wait_for_function(f"performance.getEntriesByType('resource').some(e => e.name.includes('/{combat}/corps.png'))", timeout=15000)
         check(combat in folders(), f"{style} : ses planches de combat partent d'avance", failures)
         note = page.evaluate("document.querySelector('[data-piece=bouclier_1] .s-mains')?.textContent")
-        check(note == "Reprend l’arme à une main : Épée rouillée", f"{style} : le bouclier dit quelle arme il remet ({note!r})", failures)
+        check(note == "Reprend l’Épée rouillée", f"{style} : le bouclier dit quelle arme il remet ({note!r})", failures)
         tap_el(page, touch, "[data-piece=bouclier_1]")
         page.wait_for_function(f"{E}.hero.worn.includes('bouclier_1')", timeout=20000)
         want = sorted(["casque_1", "plastron_1", "epee_1", "bouclier_1"])

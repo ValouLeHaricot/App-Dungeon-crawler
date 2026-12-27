@@ -7,6 +7,7 @@ import { slotOf } from '../memoire.js';
 
 /**
  * `hands` : mains prises par l'arme (2 : pas de bouclier) ; `combat`, `exploration` : dossiers des planches.
+ * `says` : le style en quelques mots, pour le sac.
  * `light`, `heavy` (Frapper, Coup lourd) : `gestures`, `dmg` de chaque geste, `gap` (s) d'un geste au suivant, `final` :
  *   dégâts du coup final, toujours sur une seule créature ; `heavy.all` : chaque geste touche tous les
  *   monstres vivants, ceux qui ne sont pas visés pour la part `side`.
@@ -19,6 +20,7 @@ import { slotOf } from '../memoire.js';
 export const STYLES = {
   bouclier: {
     hands: 1, combat: 'hero-combat/', exploration: 'hero/',
+    says: 'À une main',
     light: { gestures: HERO_MOVES.light.gestures, dmg: HERO_MOVES.light.dmg, gap: HERO_MOVES.light.gap, final: 16 },
     heavy: { gestures: HERO_MOVES.heavy.gestures, dmg: HERO_MOVES.heavy.dmg, gap: HERO_MOVES.heavy.gap, final: 26, all: false },
     // Vu en mouvement, `block` cache le bouclier ou le lève par la tranche : `idle`, bouclier au côté, se lit mieux (C17).
@@ -27,6 +29,7 @@ export const STYLES = {
   },
   epee2: {
     hands: 2, combat: 'hero-combat-epee2/', exploration: 'hero-epee2/',
+    says: '3 coups rapides, parade parfaite : riposte',
     light: { gestures: 3, dmg: 7, gap: 0.58, final: 28 },
     heavy: { gestures: 3, dmg: 14, gap: 0.6, final: 42, all: false },
     guard: { soft: 1, stance: 1, clip: 'block' },
@@ -34,6 +37,7 @@ export const STYLES = {
   },
   hache2: {
     hands: 2, combat: 'hero-combat-hache2/', exploration: 'hero-hache2/',
+    says: '2 coups puissants, le lourd sur tous, garde faible',
     light: { gestures: 2, dmg: 32, gap: 1, final: 60 },
     heavy: { gestures: 2, dmg: 26, gap: 1.05, final: 42, all: true, side: 0.5 },
     guard: { soft: 1.25, stance: 1.6, clip: 'block' },

@@ -78,8 +78,8 @@
   }
   .s-piece[aria-pressed="true"] { background: #2e1a19; border-color: #c86b2b; box-shadow: inset 0 -3px 0 #0d080a; }
   .s-piece:active { transform: translateY(2px); }
-  .casque .ic { margin: -9px -11px -9px -8px; }        /* marges vides de la case d'icône */
-  .plastron .ic { margin: 0 -6px 0 -6px; }
+  .casque .ic { margin: -12px -11px -11px -8px; }        /* marges vides de la case d'icône */
+  .plastron .ic { margin: -3px -6px; }
   .s-ecart { align-self: center; font-size: 10.5px; line-height: 11.5px; letter-spacing: -.02em; }
   .s-ecart > * { display: block; }
   .s-ecart b, .s-ecart .plus { color: #f9e3a4; }
@@ -92,8 +92,9 @@
   /* Quatre armes : l'écart se loge au-dessus de la lame, posée en biais. */
   .n4 .ic, .n4 .s-ecart { grid-area: 1 / 1 / 2 / 3; }
   .n4 .s-ecart { align-self: start; justify-self: end; width: 38px; text-align: right; text-shadow: 0 0 2px #03030b, 0 1px 0 #03030b; }
+  .n4 .deux { flex-grow: 1.5; }                         /* deux mains : le style et le bouclier à dire */
   .n4 .ic { margin-bottom: -2px; }
-  .n4 .s-nom, .n4 .s-bonus { line-height: 12px; }
+  .n3 .s-nom, .n3 .s-bonus, .n4 .s-nom, .n4 .s-bonus { line-height: 12px; }
   .n4 .s-mains { line-height: 11px; }
   /* Une ou deux pièces : le texte tient à côté de l'icône. */
   .n1 .s-piece, .n2 .s-piece { grid-template: auto auto auto auto / 56px minmax(0, 1fr); align-content: center; column-gap: 8px; min-height: 58px; }
