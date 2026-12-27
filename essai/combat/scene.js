@@ -12,7 +12,7 @@ import {
 } from '../rendu.js';
 import { loadJSON, prefetch } from '../chargement.js';
 import { textureBytes, MAX_TEXTURE_SIDE } from '../memoire.js';
-import { Camera, shotTarget } from './camera.js';
+import { Camera, shotTarget, NAMEPLATE } from './camera.js';
 import { Effects, C } from './effets.js';
 import { CombatUI } from './interface.js';
 import { Gestures } from './gestes.js';
@@ -327,7 +327,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
       await Promise.race([painted, new Promise(done => { setTimeout(done, BACKDROP_WAIT); })]);
 
       const floorOrder = 1;           // taches de sang : sur le décor, sous les ombres (2) et les acteurs
-      effects = new Effects(scene, { floorOrder, topOrder: 1000, span: () => [camera.topLeft.x, camera.topLeft.x + GAME.w / camera.zoom] });
+      effects = new Effects(scene, { floorOrder, topOrder: 1000, span: () => { const { x, y } = camera.topLeft, z = camera.zoom; return { left: x, right: x + GAME.w / z, top: y + NAMEPLATE / z }; } });
       ui = new CombatUI(layer, { onAct: id => combat?.act(id) });
       layer.hidden = false;
 

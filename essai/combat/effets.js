@@ -168,11 +168,11 @@ const MAX_PARTICLES = 700, MAX_DECALS = 240;
 export class Effects {
   /**
    * @param {THREE.Scene} scene
-   * @param {{ floorOrder: number, topOrder: number, span?: () => [number, number], random?: () => number }} opts
-   *   ordres de dessin : juste après le sol (taches de sang), par-dessus tout (le reste) ; `span` : colonnes du monde
-   *   à l'écran, dont un chiffre ou un mot ne dépasse pas.
+   * @param {{ floorOrder: number, topOrder: number, span?: () => { left: number, right: number, top: number }, random?: () => number }} opts
+   *   ordres de dessin : juste après le sol (taches de sang), par-dessus tout (le reste) ; `span` : bords du monde à
+   *   l'écran, sous la barre du monstre ; un chiffre ou un mot ne les dépasse pas.
    */
-  constructor(scene, { floorOrder, topOrder, span = () => [-Infinity, Infinity], random = Math.random }) {
+  constructor(scene, { floorOrder, topOrder, span = () => ({ left: -Infinity, right: Infinity, top: -Infinity }), random = Math.random }) {
     this.scene = scene;
     this.random = random;
     this.span = span;
@@ -322,12 +322,12 @@ export class Effects {
       }
     }
     // Chiffres.
-    const [left, right] = this.span();
+    const { left, right, top } = this.span();
     for (const l of this.labels) {
       l.age += dt;
       const k = l.age / l.life;
-      const half = l.f.mat.map.image.width / 2 + 1;
-      l.f.at(Math.min(Math.max(l.x, left + half), right - half), l.y - 8 - 30 * (1 - (1 - k) ** 2), 1);
+      const { width, height } = l.f.mat.map.image, half = width / 2 + 1;
+      l.f.at(Math.min(Math.max(l.x, left + half), right - half), Math.max(top + height / 2, l.y - 8 - 30 * (1 - (1 - k) ** 2)), 1);
       if (l.age > l.life) l.f.dispose();
     }
     this.labels = this.labels.filter(l => l.age <= l.life);

@@ -71,7 +71,7 @@ def test_combat_sheets_carry_their_view_and_moves(folder, style):
         assert clip["dirs"] == [5] and len(clip["rects"][5]) == clip["frames"]
     for monster in ("ghoul", "skeleton", "jailer", "king"):
         sheet = json.loads((ASSETS / "monstres" / monster / "corps.json").read_text())
-        assert sheet["vue"] == {"elevation": 18, "k": 0.75} and sheet["anims"]["idle"]["dirs"] == [1]
+        assert sheet["vue"] == {"elevation": 4, "k": 0.55} and sheet["anims"]["idle"]["dirs"] == [1]
 
 
 @pytest.mark.parametrize("folder,style", [(f"{t}-{s}", s) for t in TARGETS for s in TWO_HANDED])

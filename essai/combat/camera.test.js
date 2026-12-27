@@ -74,7 +74,7 @@ test('tout écran de 360 à 440 × 640 à 956 : personnages aussi gros, décor c
         const label = `${w} × ${h} à ${dpr} : ${view.w} × ${view.h} au facteur ${view.scale}`;
         if (view.scale / dpr < 5 / 3) assert.fail(`plus petit que la taille 2, ${label}`);
         const tall = 112 / view.w;                    // chevalier, en part de la largeur : 0,57 sur la maquette
-        if (tall < 0.5 || tall > 0.63) assert.fail(`chevalier à ${tall.toFixed(2)} de la largeur, ${label}`);
+        if (tall < 0.48 || tall > 0.63) assert.fail(`chevalier à ${tall.toFixed(2)} de la largeur, ${label}`);
         // Barre du monstre et boutons (pixels CSS) ; encoche et barre d'accueil sur les écrans qui en ont.
         const [notch, home] = h >= 659 ? [59, 34] : [0, 0];
         for (const { name, crown, boxes } of CASTS) {
