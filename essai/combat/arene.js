@@ -65,7 +65,7 @@ export const BACKDROP_NAMES = ['crypte', 'geoles', 'trone'];
 export const PLAIN = { w: 430, h: 464, top: 6, fill: '#0d080a', torches: [{ x: 153, y: 97 }, { x: 310, y: 97 }] };
 
 const ENTRANCE = 180;                   // pixels en largeur que le chevalier parcourt en entrant
-const CROWDED = { x: 45, y: 24 };       // pixels : un monstre plus près que ça de la place d'attaque gêne le chevalier
+const CROWDED = { x: 45, front: 30, back: 12 };   // pixels : un monstre plus près que ça de la place d'attaque (devant, derrière) gêne le chevalier
 const ASIDE = { x: 50, y: 44 };         // … et s'écarte d'autant, vers le bas à droite
 
 /** Nom du décor de l'étage `floorIndex` ; `index` (assets/fonds/index.json) : les décors livrés, la crypte sert aux autres. */
@@ -94,6 +94,6 @@ export const frontOf = (target, attacker, size = 1) => along(target, (attacker =
 /** Où s'écarte un monstre placé en `place` pour laisser le chevalier frapper depuis `spot` ; null s'il ne gêne pas. */
 export function asideFor(spot, place) {
   const s = toWorld(spot), p = toWorld(place);
-  if (Math.abs(p.x - s.x) >= CROWDED.x || Math.abs(p.y - s.y) >= CROWDED.y) return null;
+  if (Math.abs(p.x - s.x) >= CROWDED.x || p.y - s.y >= CROWDED.front || s.y - p.y >= CROWDED.back) return null;
   return toGrid({ x: s.x + ASIDE.x, y: s.y + ASIDE.y });
 }
