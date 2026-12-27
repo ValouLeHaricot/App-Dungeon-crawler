@@ -19,7 +19,7 @@ function cell(p) {
 export class Bag {
   /**
    * `button`, `panel` : éléments de la page ; `game` : la partie. `setOpen(oui)` → état obtenu (l'ouverture peut être
-   * refusée) ; `wear(tenue)` : la nouvelle tenue est choisie.
+   * refusée) ; `wear(tenue, pièce)` : la nouvelle tenue est choisie, en touchant `pièce`.
    */
   constructor({ button, panel, game, setOpen, wear }) {
     Object.assign(this, { button, panel, game, setOpen, wear });
@@ -33,7 +33,7 @@ export class Bag {
       const piece = e.target.closest('[data-piece]')?.dataset.piece;
       if (!piece || !this.open) return;
       const worn = equip(this.game.worn, piece, this.game.oneHanded);
-      if (worn !== this.game.worn) this.wear(worn);
+      if (worn !== this.game.worn) this.wear(worn, piece);
       this.render();
     });
     this.show();

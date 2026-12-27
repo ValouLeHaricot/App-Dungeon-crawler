@@ -50,9 +50,9 @@ export function prefetch(path, { once = false, ...opts } = {}) {
   return early.blob.then(() => {}, () => { if (ahead.get(path) === early) ahead.delete(path); });
 }
 
-/** Oublie les fichiers du dossier `folder` demandés d'avance : leur contenu gardé est rendu à la mémoire. */
-export function forget(folder) {
-  for (const path of [...ahead.keys()]) if (path.startsWith(folder)) ahead.delete(path);
+/** Oublie les fichiers du dossier `folder` demandés d'avance, sauf `keep` : leur contenu gardé est rendu à la mémoire. */
+export function forget(folder, keep = []) {
+  for (const path of [...ahead.keys()]) if (path.startsWith(folder) && !keep.includes(path.slice(folder.length))) ahead.delete(path);
 }
 
 /** Refait `load()` s'il échoue : RETRIES fois au plus, après une pause, jamais page cachée. */
