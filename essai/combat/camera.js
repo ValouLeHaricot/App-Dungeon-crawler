@@ -20,7 +20,7 @@ export const SHOTS = ['wide', 'push', 'foe', 'final', 'scream', 'dead', 'win'];
 // Bande de la fenêtre de jeu où se joue l'action (fractions de la hauteur) : sous la barre du monstre en haut,
 // au-dessus de l'interface du bas.
 export const STAGE = { top: 0.1, bottom: 0.71 };
-const NAMEPLATE = 48;              // pixels du monde : place de l'encoche et de la barre du monstre, au-dessus de sa tête
+const NAMEPLATE = 52;              // pixels du monde : place de l'encoche et de la barre du monstre, au-dessus de sa tête
 const CLOSER = 4 / 3;              // rapprochement du coup final et du cri
 const CRY_MARGIN = 3;              // pixels du monde autour d'une créature qui crie
 const COMBAT_MIN = { w: 180, h: 320 };   // plus petite fenêtre de jeu du combat

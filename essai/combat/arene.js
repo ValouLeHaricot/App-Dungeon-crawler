@@ -15,7 +15,7 @@ export const GROUND = { x: 80, y: 24 };
 export const FLATNESS = GROUND.y / GROUND.x;
 /** Pieds des personnages (points d'ancre), dans l'image. L'axe des regards va du chevalier au premier monstre. */
 export const HERO_FEET = { x: 163, y: 304 };
-export const FOE_FEET = [{ x: 253, y: 262 }, { x: 200, y: 214 }, { x: 292, y: 212 }];
+export const FOE_FEET = [{ x: 253, y: 264 }, { x: 200, y: 214 }, { x: 292, y: 212 }];
 /** Hauteurs du corps (noms d'os du moteur), en parts de la hauteur debout. */
 export const BODY = { Head: 0.85, Spine02: 0.55 };
 /** Pixels sous le point d'ancre du chevalier : son pied avancé. */
@@ -32,7 +32,7 @@ export const TRAIL = { x: 6, r: 34 };
 export const DODGE = 22;
 /** Lueur des torches peintes au sol (hauteur dans l'image, rayon, intensité), et appoint sur le chevalier (hauteur, rayon, intensité). */
 export const TORCHLIGHT = { y: 190, r: 255, k: 0.4 };
-export const FILL = { up: 60, r: 150, k: 0.35 };
+export const FILL = { up: 60, r: 150, k: 0.55 };
 const REACH = 58;                       // place d'attaque : pixels en largeur jusqu'à la cible, × taille (les sprites ne se chevauchent pas)
 
 /** Point de la grille → pixels du monde. */

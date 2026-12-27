@@ -680,7 +680,7 @@ def interface_top(page) -> float:
 def check_backdrop(page, game: np.ndarray, label: str, failures: list, name: str = "crypte") -> None:
     """Le décor peint de l'étage est à l'écran tel quel (ni éclairé, ni assombri) jusqu'aux bords : l'image de jeu
     au-dessus de l'interface, comparée pixel à pixel au fichier. Les personnages, leurs ombres et le halo des torches le
-    recouvrent en partie ; rien n'en recouvre la rangée du haut ni les bords."""
+    recouvrent en partie : ils ne comptent pas (leur boîte, élargie de ce qu'ils bougent entre-temps)."""
     b, view = page.evaluate(BATTLE), page.evaluate("window.__essai.view")
     entry = json.loads((ROOT / "assets/fonds/index.json").read_text())[name]
     with Image.open(ROOT / "assets/fonds" / entry["file"]) as im:
@@ -698,9 +698,14 @@ def check_backdrop(page, game: np.ndarray, label: str, failures: list, name: str
     fill = [int(entry["fill"][i:i + 2], 16) for i in (1, 3, 5)]
     want = np.vstack([painted, np.full((max(0, y.max() + 1 - len(painted)), painted.shape[1], 3), fill)])[np.ix_(y, x)]
     same = np.abs(seen - want).max(axis=2) <= 2
-    edges = np.concatenate([same[:, :6].ravel(), same[:, -6:].ravel(), same[0]]).mean()
-    check(same.mean() >= 0.8 and edges >= 0.97, f"{label} : décor peint à l'écran, pixel pour pixel, jusqu'aux bords "
-          f"({same.mean():.0%} de la vue, {edges:.1%} des bords)", failures)
+    bare = np.ones_like(same)                      # hors des personnages et de leurs ombres
+    for x0, y0, x1, y1 in page.evaluate("Object.values(window.__essai.battleBoxes())"):
+        bare[max(0, int(y0) - 10 - js[0]):int(y1) + 10 - js[0], max(0, int(x0) - 12 - is_[0]):int(x1) + 12 - is_[0]] = False
+    ring = np.zeros_like(same)
+    ring[:, :6] = ring[:, -6:] = ring[0] = True
+    seen_part, edges = same[bare].mean(), same[ring & bare].mean()
+    check(bare.mean() >= 0.3 and seen_part >= 0.8 and edges >= 0.97, f"{label} : décor peint à l'écran, pixel pour pixel, jusqu'aux bords "
+          f"({seen_part:.0%} du décor à découvert, {bare.mean():.0%} de la vue ; {edges:.1%} des bords)", failures)
 
 
 def check_wide(page, game: np.ndarray, label: str, failures: list, name: str = "crypte") -> None:
