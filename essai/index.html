@@ -317,9 +317,19 @@
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
 <!-- Tout le programme d'un coup, au lieu d'un aller-retour par étage d'import (liste vérifiée : page.test.js). -->
+<!-- D’abord ce qui sert à demander la tenue enregistrée (premier script, plus bas). -->
+<link rel="modulepreload" href="./chargement.js">
+<link rel="modulepreload" href="./niveau/sauvegarde.js">
+<link rel="modulepreload" href="./combat/styles.js">
+<link rel="modulepreload" href="./niveau/butin.js">
+<link rel="modulepreload" href="./memoire.js">
+<link rel="modulepreload" href="./regles/data.js">
+<link rel="modulepreload" href="./regles/equipement.js">
+<link rel="modulepreload" href="./regles/niveaux.js">
+<link rel="modulepreload" href="./regles/regles.js">
+<link rel="modulepreload" href="./regles/util.js">
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" crossorigin>
 <link rel="modulepreload" href="./main.js">
-<link rel="modulepreload" href="./chargement.js">
 <link rel="modulepreload" href="./combat/arene.js">
 <link rel="modulepreload" href="./combat/camera.js">
 <link rel="modulepreload" href="./combat/descente.js">
@@ -329,16 +339,13 @@
 <link rel="modulepreload" href="./combat/moteur.js">
 <link rel="modulepreload" href="./combat/niveau-ui.js">
 <link rel="modulepreload" href="./combat/scene.js">
-<link rel="modulepreload" href="./combat/styles.js">
 <link rel="modulepreload" href="./combat/transition.js">
 <link rel="modulepreload" href="./hero.js">
 <link rel="modulepreload" href="./icones.js">
 <link rel="modulepreload" href="./iso.js">
-<link rel="modulepreload" href="./memoire.js">
 <link rel="modulepreload" href="./monstre.js">
 <link rel="modulepreload" href="./niveau/aventure.js">
 <link rel="modulepreload" href="./niveau/brouillard.js">
-<link rel="modulepreload" href="./niveau/butin.js">
 <link rel="modulepreload" href="./niveau/camp.js">
 <link rel="modulepreload" href="./niveau/creatures.js">
 <link rel="modulepreload" href="./niveau/etage.js">
@@ -347,12 +354,6 @@
 <link rel="modulepreload" href="./niveau/partie.js">
 <link rel="modulepreload" href="./niveau/rendu-etage.js">
 <link rel="modulepreload" href="./niveau/sac.js">
-<link rel="modulepreload" href="./niveau/sauvegarde.js">
-<link rel="modulepreload" href="./regles/data.js">
-<link rel="modulepreload" href="./regles/equipement.js">
-<link rel="modulepreload" href="./regles/niveaux.js">
-<link rel="modulepreload" href="./regles/regles.js">
-<link rel="modulepreload" href="./regles/util.js">
 <link rel="modulepreload" href="./rendu.js">
 <link rel="modulepreload" href="./sons/audio.js">
 </head>
@@ -449,7 +450,8 @@
   import { load } from './niveau/sauvegarde.js';
   import { STYLES, styleOf } from './combat/styles.js';
   const { worn } = load(), folder = STYLES[styleOf(worn)].exploration;
-  for (const file of [...['corps', ...worn].map(n => `${folder}${n}.png`), 'fonds/camp.png']) prefetch(file, { once: true });
+  const sheets = ['png', 'json'].flatMap(ext => ['corps', ...worn].map(n => `${folder}${n}.${ext}`));
+  for (const file of [...sheets, 'fonds/camp.png', 'fonds/camp.json']) prefetch(file, { once: true });
 </script>
 <script type="module" src="./main.js"></script>
 </body>

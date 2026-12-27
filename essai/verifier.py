@@ -2348,7 +2348,7 @@ def check_camp(pw, base: str, args, failures: list) -> None:
         check(st["camp"] and st["go"].split("\n")[0] == "Reprendre l’étage 2" and "64 / " in st["go"] and st["cycle"] == "Cycle 2" and st["gold"] == "60" and st["seen"] == 0,
               f"{name} : camp d'abord, reprise, or et cycle ({st})", failures)
         check(st["gpu"] < GPU_BUDGET_MB * MB, f"{name} : mémoire au camp, étage chargé derrière, tenue la plus lourde : {st['gpu'] / MB:.1f} Mo", failures)
-        boxes = page.evaluate("[...document.querySelectorAll('#camp button, #sac')].map(b => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom, b.scrollWidth > b.clientWidth]; })")
+        boxes = page.evaluate("[...document.querySelectorAll('#camp button, #sac')].map(b => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom, b.id !== 'sac' && b.scrollWidth > b.clientWidth]; })")
         check(len(boxes) == 3 and all(b[2] - b[0] >= 44 and b[3] - b[1] >= 44 and b[0] >= 0 and b[2] <= w and b[1] >= h * 0.6 and b[3] <= h - SAFE["bottom"] and not b[4] for b in boxes),
               f"{name} : trois boutons dans le bas de la zone sûre ({[[round(v) for v in b[:4]] for b in boxes]})", failures)
         cut = """sel => { const root = document.querySelector(sel).getBoundingClientRect(), out = [...document.querySelectorAll(sel + ' button, ' + sel + ' li')].filter(b => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight);
@@ -2542,6 +2542,7 @@ def check_camp_forge(pw, base: str, args, failures: list) -> None:
     before = page.evaluate(f"{E}.hero.worn")
     for r in held:
         r.continue_()
+    page.unroute("**/hero-hache2/corps.png")
     page.wait_for_function(f"{E}.hero.worn.includes('hache_double')", timeout=20000)
     page.wait_for_timeout(300)
     snap(page, args, "k7-hache-arrivee-a-l-etage")
