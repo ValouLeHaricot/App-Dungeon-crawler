@@ -268,7 +268,7 @@ def check_page(pw, base: str, args, failures: list) -> None:
     check(max(dark) < 0.6 * max(cream), f"pixel crème non émissif assombri hors lumière : {dark}", failures)
     check(glow == cream, f"pixel crème émissif (torche) intact : {glow}", failures)
 
-    buttons = page.evaluate("""[...document.querySelectorAll('#ui button')].map(b => {
+    buttons = page.evaluate("""[...document.querySelectorAll('#ui button')].filter(b => !b.closest('#camp[hidden]')).map(b => {
         const r = b.getBoundingClientRect(); return {t: b.textContent, w: r.width, h: r.height, y: r.y}; })""")
     third = SAFE["top"] + (H - SAFE["top"] - SAFE["bottom"]) * 2 / 3
     for b in buttons:
