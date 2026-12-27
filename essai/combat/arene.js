@@ -31,8 +31,8 @@ export const TRAIL = { x: 6, r: 34 };
 /** Pas de côté ou en arrière d'une esquive. */
 export const DODGE = 22;
 /** Lueur des torches peintes au sol (hauteur dans l'image, rayon, intensité), et appoint sur le chevalier (hauteur, rayon, intensité). */
-export const TORCHLIGHT = { y: 190, r: 255, k: 1.15 };
-export const FILL = { up: 32, r: 150, k: 1.6 };
+export const TORCHLIGHT = { y: 190, r: 255, k: 0.4 };
+export const FILL = { up: 60, r: 150, k: 0.35 };
 const REACH = 58;                       // place d'attaque : pixels en largeur jusqu'à la cible, × taille (les sprites ne se chevauchent pas)
 
 /** Point de la grille → pixels du monde. */

@@ -21,7 +21,7 @@ en marchant, escalier.
 Combat (tâche 6, `#combat=…`) : un combat goule en jeu automatique jusqu'à la victoire, captures des
 plans poussée, coup final et parade parfaite ; un groupe de 3 en plan large (marque de cible, boutons
 d'action ≥ 44 px dans le tiers bas, toucher un monstre le vise, bouton touché ≠ geste, pause quand la
-page passe en arrière-plan) ; rendu net au zoom entier ; mémoire du combat < 120 Mo, côtés ≤ 4096.
+page passe en arrière-plan) ; rendu net, un pixel du monde = 6 pixels de l'écran, gros plans compris (8) ; mémoire du combat < 120 Mo, côtés ≤ 4096.
 Partie (`check_adventure`) : la goule d'une salle patrouille ; le chevalier marche au joystick vers elle, elle
 le voit et vient au contact ; transition (flash blanc, volet en damier, captures en cours de route,
 transitions ralenties par `#lent=N`) ; combat gagné en jeu automatique ; écran de victoire puis « Niveau ! »
@@ -64,6 +64,7 @@ SAFE = {"top": 59, "bottom": 34}   # iPhone 15 en portrait
 W, H, DPR = 393, 852, 3
 SCALE = 3                            # facteur entier attendu (≥ 340 × 740 dans 1179 × 2556)
 GAME_FULL = {"w": 393, "h": 852}     # R37 : 1179 × 2556 / 3
+BATTLE_SCALE = 6                     # combat : pixels deux fois plus gros, 197 × 426 px de jeu
 WALL_OVER_HERO = (2.05, 2.35)        # R35 : murs ≈ 2,2 × le héros
 STICK_AT = (W / 2, H * 0.55)         # où le pouce se pose (pixels CSS) : bas de l'écran, au-dessus des boutons
 MAX_TEXTURE = 4096                   # R32 : taille de texture simulée (garantie sur les téléphones)
@@ -660,6 +661,16 @@ def battle_shot(page, args, name: str) -> np.ndarray:
         return np.array(im.convert("RGB"))
 
 
+def sharpness(page, game: np.ndarray, b: dict) -> float:
+    """`b` : état du combat à la capture. Part des pixels du monde rendus en blocs uniformes, dans les deux tiers du haut (sans l'interface) : la grille part
+    du coin de l'image de jeu, qui dépasse un peu de l'écran."""
+    view, tl = page.evaluate("window.__essai.view"), b["topLeft"]
+    px = round(view["scale"] * b["zoom"])
+    # Coin du premier bloc entier, dans l'écran.
+    x, y = ((o - round(v * px)) % px for o, v in ((view["ox"], tl["x"]), (view["oy"], tl["y"])))
+    return blocks_uniform(game[y: game.shape[0] * 2 // 3, x:], px)
+
+
 def interface_top(page) -> float:
     """Haut de l'interface de combat (pixels CSS) : le plus haut des éléments visibles du tiers bas."""
     return page.evaluate("""Math.min(...[...document.querySelectorAll('#combat .c-bas > *')]
@@ -728,14 +739,16 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     page.evaluate("window.__essai.combat.pause()")
     b = page.evaluate(BATTLE)
     game = battle_shot(page, args, "c1-poussee")
-    sharp = blocks_uniform(game[: game.shape[0] * 2 // 3 // SCALE * SCALE], SCALE)
-    check(b["zoom"] == 1 and sharp == 1.0, f"attaque : caméra en arrière, zoom {b['zoom']}, rendu net ({sharp:.4%} en blocs {SCALE}×{SCALE})", failures)
+    sharp, scale = sharpness(page, game, b), page.evaluate("window.__essai.view.scale")
+    check(b["zoom"] == 1 and scale == BATTLE_SCALE and sharp == 1.0, f"attaque : caméra en arrière, zoom {b['zoom']}, rendu net ({sharp:.4%} en blocs {scale} × {scale})", failures)
     hero, foe = b["screen"]["hero"], b["screen"]["0"]
-    check(0 < hero["x"] < 393 and 0 < foe["x"] < 393, f"attaque : chevalier et goule à l'écran ({hero['x']:.0f}, {foe['x']:.0f})", failures)
-    wait("b.shot === 'final' && b.zoom === 2")
-    page.wait_for_timeout(250)
-    battle_shot(page, args, "c2-coup-final")
-    check(page.evaluate(f"{BATTLE}.zoom") == 2, "coup final : gros plan au zoom 2", failures)
+    wide = page.evaluate("window.__essai.game.w")
+    check(0 < hero["x"] < wide and 0 < foe["x"] < wide, f"attaque : chevalier et goule à l'écran ({hero['x']:.0f}, {foe['x']:.0f})", failures)
+    page.wait_for_function(f"(() => {{ const b = {BATTLE}; if (!(b && b.shot === 'final' && !b.moving)) return false; window.__essai.combat.pause(); return true; }})()", timeout=60000, polling=16)
+    b = page.evaluate(BATTLE)
+    game = battle_shot(page, args, "c2-coup-final")
+    zoom, sharp = b["zoom"], sharpness(page, game, b)
+    check(abs(zoom * BATTLE_SCALE - 8) < 1e-6 and sharp == 1.0, f"coup final : gros plan au zoom {zoom:.2f}, rendu net ({sharp:.4%})", failures)
     wait("b.clips.hero === 'parry' && b.effects.particles > 20", 90000)
     page.evaluate("window.__essai.combat.pause()")
     b = page.evaluate(BATTLE)
@@ -759,11 +772,11 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     check_wide(page, full, "plan large, groupe de 3", failures)
     b = page.evaluate(BATTLE)
     view = page.evaluate("window.__essai.view")
-    game = full[:full.shape[0] * 2 // 3 // SCALE * SCALE]
-    sharp = blocks_uniform(game, SCALE)
+    sharp = sharpness(page, full, b)
     check(b["zoom"] == 1 and sharp == 1.0, f"plan large : zoom {b['zoom']}, rendu net ({sharp:.4%})", failures)
     stage = [b["screen"][k] for k in ("hero", "0", "1", "2")]
-    check(all(0 <= p["x"] <= 393 and 0 <= p["y"] <= 852 * 0.66 for p in stage),
+    size, low = page.evaluate("window.__essai.game"), (interface_top(page) * DPR - view["oy"]) / view["scale"]
+    check(all(0 <= p["x"] <= size["w"] and 0 <= p["y"] <= low for p in stage),
           f"plan large : chevalier et 3 monstres à l'écran, au-dessus de l'interface ({[(round(p['x']), round(p['y'])) for p in stage]})", failures)
     check(b["effects"]["marker"], "groupe : la créature visée est marquée", failures)
     gpu = b["gpu"]
@@ -834,9 +847,10 @@ def check_battle(pw, base: str, args, failures: list) -> None:
     page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose' && b.shot === 'wide' && !b.moving; }})()", timeout=60000)
     page.wait_for_timeout(200)
     page.evaluate("window.__essai.combat.pause()")
-    zoom = page.evaluate(f"{BATTLE}.zoom")
+    b = page.evaluate(BATTLE)
+    zoom = b["zoom"]
     full = battle_shot(page, args, "c0c-large-goule")
-    check(zoom == 1 and blocks_uniform(full[:full.shape[0] * 2 // 3 // SCALE * SCALE], SCALE) == 1.0,
+    check(zoom == 1 and sharpness(page, full, b) == 1.0,
           f"plan large, goule seule : zoom {zoom}, rendu net", failures)
     check_wide(page, full, "plan large, goule seule", failures)
     browser.close()
@@ -915,7 +929,7 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
     """Décor de chaque étage, tailles d'écran, gardiens entiers ; décor demandé d'avance, en retard ou perdu."""
     choose = f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose' && !b.moving; }})()"
     # Étage et gardien ; écrans de 360 × 640 à 440 × 956, iPhone SE, iPhone aux barres du navigateur affichées
-    # (430 × 739, 393 × 659), et la plus petite fenêtre de jeu (440 × 640 à 2,625 : 385 × 560 px).
+    # (430 × 739, 393 × 659), et la plus courte (440 × 640 à 2,625 : 231 × 336 px de jeu).
     for hash_, size, name in (("combat=ghoul,skeleton,ghoul&etage=1", (360, 640, 3), "geoles"),
                               ("combat=jailer&etage=1", (440, 956, 3), "geoles"),
                               ("combat=king&etage=2", (360, 780, 3), "trone"),
@@ -980,8 +994,8 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
     after = page.evaluate("[window.__essai.view.scale, window.__essai.game.w, window.__essai.game.h]")
     page.screenshot(path=str(args.captures / "c6-etage-430x739.png"))
     h = page.evaluate("window.__essai.heroOnScreen()")
-    check(during == [3, 430, 739] and after == [2, 645, 1109] and abs(h["x"] - 645 * 0.5) < 3 and abs(h["y"] - 1109 * 0.42) < 3,
-          f"430 × 739 : combat au facteur 3, étage rendu au sien, chevalier à sa place ([facteur, largeur, hauteur] {during} → {after}, {h})", failures)
+    check(during == [6, 215, 370] and after == [2, 645, 1109] and abs(h["x"] - 645 * 0.5) < 3 and abs(h["y"] - 1109 * 0.42) < 3,
+          f"430 × 739 : combat au facteur 6, étage rendu au sien, chevalier à sa place ([facteur, largeur, hauteur] {during} → {after}, {h})", failures)
     browser.close()
 
     # Perdu en route la première fois : redemandé dès qu'un monstre poursuit le chevalier, avant le combat.

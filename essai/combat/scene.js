@@ -31,7 +31,7 @@ const LOOPS = new Set(['idle', 'walk', 'run']);
 // sur le sol devant elle (`y` : hauteur dans l'image, rayon, intensité), et une lumière d'appoint sur le chevalier : il
 // montre son dos à la lumière cuite de face et se tient le plus loin des torches ; sans elle il paraît plus sombre que
 // les créatures (arene.js : TORCHLIGHT, FILL). L'image, elle, porte déjà sa lumière : elle est montrée telle quelle.
-const AMBIENT = new THREE.Color(0.76, 0.6, 0.49);
+const AMBIENT = new THREE.Color(0.92, 0.88, 0.82);
 const HALO = { r: 8 * DK, k: 0.32 };   // halo discret autour des flammes peintes (rayon, intensité)
 const BACKDROP_WAIT = 500;        // ms : tout le reste prêt, le décor en retard n'est plus attendu ; il viendra en cours de combat
 const ASIDE_TIME = 0.3;           // s : un monstre s'écarte devant le chevalier, et revient
@@ -549,7 +549,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         const hf = actors.hero.feet, fill = place.torches.length;
         lights[fill].set(hf.x, hf.y - FILL.up, FILL.r, FILL.k * (0.9 + 0.1 * (flicker[0] ?? 1)));
         colors[fill].setRGB(1.0, 0.68, 0.38);
-        post.uniforms.flash.value.set(0.5, 0.06, 0.04).multiplyScalar(0.2 * Math.min(1.5, flash));   // La Crypte : flash × (0,5 ; 0,06 ; 0,04), adouci (sans le bloom)
+        post.uniforms.flash.value.set(0.5, 0.06, 0.04).multiplyScalar(0.12 * Math.min(1.5, flash));   // La Crypte : flash × (0,5 ; 0,06 ; 0,04), adouci (sans le bloom)
         if (result && !closing && (endT += dt) > 0.6) {
           closing = true;
           if (!exit) close();
