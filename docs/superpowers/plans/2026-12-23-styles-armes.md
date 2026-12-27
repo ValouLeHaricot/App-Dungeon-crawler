@@ -42,3 +42,18 @@
 
 - [ ] **Step 1 : Tests** : `styleOf` et `equip` dans tous les sens (Review Focus 3) ; combat `bouclier` rejoué à l'identique d'avant sur 200 graines ; riposte ; tournoiement (Review Focus 4) ; coup de bouclier absent sans bouclier (5) ; simulation de 1000 parties par style et par profil : joueur moyen à ± 5 points.
 - [ ] **Step 2 :** FAIL. **Step 3 :** implémenter. **Step 4 :** PASS ; vérifieur entièrement vert, mémoire réelle relevée par style, captures de chaque style regardées. **Step 5 :** commit.
+
+### Task 3 : Vue à hauteur des yeux, personnages deux fois plus gros
+
+Demande de l'auteur (24/12) : « je veux que la caméra soit plus basse », « au moins grossis en 2 » ; il a validé 4° et la taille 3 des maquettes `incoming/essai-armes/vue3/{camera_basse,taille_basse}.png` (script `v3c.py`, `v3d.py`). Cette vue remplace les 18° de la spec et le cadrage du plan combat-decor.
+
+**Files :** rendus `assets/hero-combat*`, `assets/monstres/*/corps.*` ; Modify `tools/pixel/fond_combat.py`, `assets/fonds/*`, `essai/combat/{arene,camera,effets,scene}.js`, tests, `essai/verifier.py`, `README.md`.
+
+- Caméra 4°, chevalier k = 4,55, monstres k = 0,55 (files de rendu : `/tmp/vb/file.sh`).
+- Taille : à 393 × 852 en densité 3, un pixel du jeu = 6 pixels de l'écran, soit un chevalier deux fois plus gros qu'avant ; mêmes proportions à l'écran sur les autres tailles et densités (360–440 × 640–956, densités 2, 2,625, 3, 3,5), jamais moins que la taille 2 (5 pixels à densité 3).
+- Décor : image coupée à la ligne du sol (y = 400 de la source, à vérifier par décor), mur réduit à 0,42, sol à 0,42 × 0,62 en hauteur ; sol encore éclairé sous les pieds du chevalier ; aucun bord visible.
+- Composition de la maquette « Taille 3 » : chevalier en bas à gauche, pieds vers 88 % de la zone de jeu ; monstres à droite et plus haut, le roi et trois monstres entiers à l'écran, armes comprises au repos.
+- Gros plans du coup final et des cris : revus pour cette taille (un zoom ×2 serait trop fort).
+- Interface lisible, sans cacher les têtes ni les cibles ; chiffres et anneaux à l'échelle.
+
+- [ ] **Step 1 : Tests** : cadrage sur toute la plage de tailles et densités (chevalier, groupe de 3, roi, décor couvrant), taille du chevalier à l'écran, prise de vue des planches. **Step 2 :** FAIL. **Step 3 :** implémenter, régler à l'œil chaque coup de chaque style dans le vrai combat, image par image. **Step 4 :** PASS, vérifieur complet vert, captures des trois décors regardées. **Step 5 :** commit.
