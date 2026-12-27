@@ -63,7 +63,7 @@
   #sac:active { transform: translateY(2px); }
   #sac.neuf::after { content: ''; position: absolute; top: -6px; right: -6px; width: 9px; height: 9px; background: #f29936; border: 3px solid #03030b; }
   #inventaire {
-    position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%; box-sizing: border-box; padding: 5px;
+    position: absolute; left: 0; right: 0; bottom: 0; max-height: max(62%, min(430px, 80%)); box-sizing: border-box; padding: 5px;
     display: flex; flex-direction: column; gap: 4px; overflow-y: auto; touch-action: pan-y; pointer-events: auto;
     background: #0d080a; border-top: 3px solid #453635; box-shadow: 0 60px 0 #0d080a;   /* jusque sous la barre d'accueil */
   }
@@ -104,9 +104,10 @@
   .n1 .s-mains, .n2 .s-mains { grid-area: 4 / 2; font-size: 12px; line-height: 14px; }
   .n1 .s-ecart > *, .n2 .s-ecart > * { display: inline-block; margin-right: 8px; }
   .s-piece { position: relative; }
-  .s-niveau { position: absolute; left: 0; top: 0; min-width: 9px; padding: 0 3px 1px; font-style: normal; font-size: 11px; line-height: 13px; text-align: center; color: #f9e3a4; background: #2e1a19; box-shadow: 0 0 0 1px #453635; }
+  .s-niveau { position: absolute; left: 0; top: 0; padding: 0 3px 1px; font-style: normal; font-size: 10px; line-height: 12px; letter-spacing: -.02em; color: #f9e3a4; background: #2e1a19; box-shadow: 0 0 0 1px #453635; }
   /* Camp : l'or et le cycle en haut, les choix sous le pouce, le sac à sa place. */
   #camp { position: absolute; inset: 0; }
+  #inventaire:not([hidden]) ~ #camp > button, #camp:has(~ #forge:not([hidden])) > button { display: none; }
   #camp > button, #forge button {
     padding: 0 8px; font: inherit; font-weight: 700; line-height: 1.15; color: #faf4de; pointer-events: auto; touch-action: manipulation; cursor: pointer;
     background: #15141f; border: 3px solid #453635; border-radius: 0; box-shadow: inset 0 -4px 0 #03030b, inset 0 4px 0 #382927;
@@ -115,9 +116,10 @@
   #camp > .k-go { position: absolute; left: 8px; right: 8px; bottom: 72px; height: 68px; font-size: 20px; letter-spacing: .04em; background: #5a1915; border-color: #95291e; box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e; }
   #camp small { display: block; margin-top: 3px; font-size: 13px; font-weight: 600; letter-spacing: 0; color: #d6bba6; }
   #camp > .k-forge { position: absolute; left: 8px; right: 72px; bottom: 8px; height: 56px; font-size: 17px; letter-spacing: .04em; border-color: #c86b2b; }
-  .k-cycle { position: absolute; left: 12px; top: 6px; margin: 0; font-size: 15px; line-height: 20px; color: #f29936; text-shadow: 0 2px 0 #03030b; }
+  .k-cycle { position: absolute; left: 12px; top: 6px; margin: 0; font-size: 15px; line-height: 20px; color: #f29936; }
   .au-camp #haut > :first-child, .au-camp .h-etage, .au-camp #pouce { display: none; }
   .au-camp #haut { justify-content: flex-end; }
+  .au-camp .h-or, .k-cycle { text-shadow: 1px 0 0 #03030b, -1px 0 0 #03030b, 0 -1px 0 #03030b, 0 2px 0 #03030b, 0 0 4px #03030b; }
   #forge {
     position: absolute; left: 0; right: 0; bottom: 0; max-height: 72%; box-sizing: border-box; padding: 5px 5px 8px;
     display: flex; flex-direction: column; gap: 6px; pointer-events: auto; background: #0d080a; border-top: 3px solid #453635; box-shadow: 0 60px 0 #0d080a;
@@ -135,12 +137,12 @@
   .f-niveau i i.on { background: #f29936; box-shadow: 0 0 0 1px #99461d; }
   .f-bonus, .f-gain { font-size: 12px; line-height: 14px; font-weight: 600; }
   .f-gain { color: #f9e3a4; }
-  #forge li button { flex: none; width: 98px; height: 50px; font-size: 13.5px; background: #5a1915; border-color: #95291e; box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e; }
+  #forge li button { flex: none; width: 104px; height: 50px; padding: 0 1px; font-size: 13.5px; background: #5a1915; border-color: #95291e; box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e; }
   #forge li button small { display: block; margin-top: 2px; font-size: 12.5px; color: #f9e3a4; }
-  #forge li button:disabled { cursor: default; color: #a48f8e; background: #15141f; border-color: #2e1a19; box-shadow: none; }
+  #forge li button:disabled { cursor: default; font-size: 12px; letter-spacing: -.02em; color: #a48f8e; background: #15141f; border-color: #2e1a19; box-shadow: none; }
   #forge li button:disabled small { color: #a48f8e; }
-  #forge li.f-fait button:disabled { color: #f9e3a4; }
-  #forge .f-fermer { flex: none; height: 53px; margin: 0 67px 0 3px; font-size: 16px; }
+  #forge li.f-fait button:disabled { font-size: 14px; color: #f9e3a4; }
+  #forge .f-fermer { flex: none; height: 56px; margin: 0 67px 0 3px; font-size: 16px; }
   /* Aide au premier pas : un pouce qui glisse, en bas ; disparaît à la première marche. */
   #pouce { position: absolute; left: 50%; bottom: 70px; width: 84px; height: 84px; margin-left: -42px; box-sizing: border-box; border: 3px solid #d6bba6; border-radius: 50%; opacity: .35; }
   #pouce > i { position: absolute; left: 24px; top: 24px; width: 30px; height: 30px; border-radius: 50%; background: #d6bba6; animation: pouce 2.4s steps(8) infinite; }

@@ -213,10 +213,10 @@ async function main() {
   // options, une partie neuve commence droit sur l'étage, sans lire ni écrire la sauvegarde ; avec `#camp` en plus, au camp.
   const hashNumber = name => { const m = new RegExp(`(?:^#|&)${name}=(\\d+)`).exec(location.hash); return m ? +m[1] : null; };
   const seed = (hashNumber('graine') ?? Math.random() * 2 ** 32) >>> 0;
-  const direct = /(?:^#|&)(?:graine|etage|tenue|pv|combat|flammes)=/.test(location.hash) && !/(?:^#|&)camp(?:&|$)/.test(location.hash);
-  const game = direct ? newGame(seed) : openGame(load(), seed);
-  const save = (state = snapshot(game)) => { if (!direct) store(state); };
-  if (direct) {
+  const skipCamp = /(?:^#|&)(?:graine|etage|tenue|pv|combat|flammes)=/.test(location.hash) && !/(?:^#|&)camp(?:&|$)/.test(location.hash);
+  const game = skipCamp ? newGame(seed) : openGame(load(), seed);
+  const save = (state = snapshot(game)) => { if (!skipCamp) store(state); };
+  if (skipCamp) {
     const given = (/(?:^#|&)tenue=([^&]*)/.exec(location.hash)?.[1] ?? '').split(',').filter(n => PIECES.includes(n));
     if (given.length) {
       grant(game, given);
@@ -228,7 +228,7 @@ async function main() {
     game.entry = { ...game.run };     // la vie vient de changer : c'est elle que garde la sauvegarde
     if (stage && stage <= LAST_FLOOR) enterFloor(game, stage);
   }
-  let atCamp = !direct;               // le camp est à l'écran (ou va l'être) à la place de l'étage
+  let atCamp = !skipCamp;               // le camp est à l'écran (ou va l'être) à la place de l'étage
   let decor = {}, adventure = null;   // l'étage : null tant que ses fichiers ne sont pas là (loadFloor)
 
   const { corps, set } = await loadHero(game.worn);

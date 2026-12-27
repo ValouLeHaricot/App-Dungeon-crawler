@@ -13,7 +13,7 @@ function cell(p) {
   const pips = `<i class="s-rarete" role="img" aria-label="${RARITY_NAME[p.rarity]}">${'◆'.repeat(PIPS[p.rarity])}</i>`;
   const diff = p.worn ? '<b>Porté</b>' : p.changes.map(c => `<span class="${c.better ? 'plus' : 'moins'}">${esc(c.text)}</span>`).join('');
   return `<button type="button" class="s-piece" data-piece="${p.piece}" aria-pressed="${p.worn}" style="--rarete:${p.color}">
-    ${icon(p.piece)}${p.level > 1 ? `<i class="s-niveau" role="img" aria-label="niveau ${p.level}">${p.level}</i>` : ''}<span class="s-ecart">${pips}${diff}</span><span class="s-nom">${esc(p.name)}</span><span class="s-bonus">${esc(p.bonus)}</span>${p.note && `<span class="s-mains">${esc(p.note)}</span>`}</button>`;
+    ${icon(p.piece)}${p.level > 1 ? `<i class="s-niveau" aria-label="Niveau ${p.level}">Niv. ${p.level}</i>` : ''}<span class="s-ecart">${pips}${diff}</span><span class="s-nom">${esc(p.name)}</span><span class="s-bonus">${esc(p.bonus)}</span>${p.note && `<span class="s-mains">${esc(p.note)}</span>`}</button>`;
 }
 
 export class Bag {
