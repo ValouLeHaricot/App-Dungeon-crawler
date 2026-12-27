@@ -960,17 +960,17 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
         check(not errors, f"{label} : aucune erreur console ({errors})", failures)
         browser.close()
 
-    # Demandé d'avance, une fois l'étage affiché : le combat ne le redemande pas.
+    # Demandé d'avance, une fois l'étage affiché : le combat ne le redemande pas. (L'image du camp part dès le lancement.)
     asked: list = []
     errors = []
     browser, page, _ = new_page(pw, args, errors)
-    page.on("request", lambda r: "/fonds/" in r.url and asked.append(r.url.split("/")[-1]))
+    page.on("request", lambda r: "/fonds/" in r.url and "/fonds/camp." not in r.url and asked.append(r.url.split("/")[-1]))
     page.goto(f"{base}/essai/index.html#sans-monstre&etage=1")
     page.wait_for_function(READY, timeout=30000)
     page.wait_for_timeout(1500)
     before = list(asked)
     shown = page.evaluate("""(() => { const all = part => performance.getEntriesByType('resource').filter(e => e.name.includes(part));
-        return Math.min(...all('/fonds/').map(e => e.startTime)) > Math.max(...all('/decor/').map(e => e.responseEnd)); })()""")
+        return Math.min(...all('/fonds/').filter(e => !e.name.includes('/fonds/camp.')).map(e => e.startTime)) > Math.max(...all('/decor/').map(e => e.responseEnd)); })()""")
     page.evaluate("void window.__essai.openBattle({ foes: ['ghoul'], floorIndex: 1 })")
     page.wait_for_function(f"!!{BATTLE}", timeout=30000)
     check(before == ["index.json", "geoles.png"] and asked == before and shown and page.evaluate(f"{BATTLE}.backdrop") == "geoles",
