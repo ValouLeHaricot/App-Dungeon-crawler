@@ -32,7 +32,7 @@ function element(name) {
 
 /** Une vraie partie (règles, collisions, rencontres) dans une page factice. */
 function setup({ seed = 1 } = {}) {
-  const game = newGame(seed), log = [], likely = { count: 0 };
+  const game = newGame(seed), log = [], saves = [], likely = { count: 0 };
   const decor = Object.fromEntries(FLOOR_DECOR_NAMES.map(n => [n, { meta: index[n], texture: { image: { width: index[n].width, height: index[n].height } } }]));
   const player = { ...game.floor.start, dir: 0, action: 'idle' };
   const adventure = new Adventure({
@@ -40,7 +40,7 @@ function setup({ seed = 1 } = {}) {
     page: {
       transition: { play: async k => { log.push(k); } }, screens: {}, arrive() {}, openBattle: () => new Promise(() => {}),
       freeze: on => { if (on) bag.toggle(false); }, wornChanged: async () => log.push('tenue'), onScreen: () => true, otherBytes: () => 0,
-      fightLikely: () => { likely.count++; }, notice() {}, hideNotice() {}, hint() {}, gained: l => { log.push(l); if (l.piece && !l.worn) bag.mark(); }, found() {},
+      fightLikely: () => { likely.count++; }, notice() {}, hideNotice() {}, hint() {}, save: s => { saves.push(s); }, camp: async () => { log.push('camp'); }, gained: l => { log.push(l); if (l.piece && !l.worn) bag.mark(); }, found() {},
     },
   });
   adventure.requestSheets = () => {};
@@ -53,7 +53,7 @@ function setup({ seed = 1 } = {}) {
   const threaten = () => {
     game.monsters[0].ai = { ...game.monsters[0].ai, gx: player.gx + 1, gy: player.gy, mode: 'chase', calm: 0, contact: false };
   };
-  return { game, player, adventure, bag, button, panel, log, likely, threaten };
+  return { game, player, adventure, bag, button, panel, log, saves, likely, threaten };
 }
 
 test('sac ouvert : tout est figé, le monstre au contact n’engage pas ; fermé : la partie reprend', async () => {
@@ -128,10 +128,10 @@ test('combat : la partie donne aux ennemis son cycle, au chevalier ses pièces �
   assert.ok(Math.abs(calls[0].hero.stats.atk - 1.24) < 1e-9);
 });
 
-test('Review Focus 2 — mort, ou roi vaincu : la partie est finie avant l’écran de fin, une autre commence après', async () => {
+test('Review Focus 2 — mort, ou roi vaincu : la fin est enregistrée avant son écran ; ensuite le camp, où la partie suivante attend', async () => {
   for (const [index, won, floorIndex, cycle] of [[0, false, 1, 0], [GUARD, true, LAST_FLOOR, 1]]) {
-    const { game, adventure } = setup(), seen = [], seed = game.seed;
-    const look = async () => { const s = snapshot(game); seen.push([s.run, s.cycle]); };
+    const { game, adventure, saves, log } = setup(), seen = [], seed = game.seed;
+    const look = async () => { const s = saves.at(-1); seen.push([s.run, s.cycle]); };
     enterFloor(game, floorIndex);
     adventure.build();
     adventure.loadSheets = async () => {};
@@ -142,8 +142,24 @@ test('Review Focus 2 — mort, ou roi vaincu : la partie est finie avant l’éc
     await adventure.encounter(index);
     assert.deepEqual(seen, Array(won ? 2 : 1).fill([null, cycle]));
     assert.deepEqual([game.floorIndex, game.cycle, game.run.level, game.seed !== seed, adventure.busy], [0, cycle, 1, true, false]);
-    assert.equal(snapshot(game).run.floorIndex, 0);
+    assert.deepEqual([game.waiting, snapshot(game).run, saves.length, log.filter(l => l === 'camp').length], [true, null, 1, 1]);
   }
+});
+
+test('chaque victoire, chaque coffre et chaque arrivée sur un étage sont enregistrés, butin ou non', async () => {
+  const { game, player, adventure, saves } = setup();
+  adventure.loadSheets = async () => {};
+  adventure.page.screens = { victory: async () => { adventure.page.closed = saves.length; } };
+  adventure.page.openBattle = async ({ exit }) => { const r = { won: true, hp: 60, xp: 0, gold: 7 }; await exit(r); return r; };
+  adventure.rng.chance = () => false;                         // le monstre ne laisse rien
+  await adventure.encounter(0);
+  assert.deepEqual([saves.length, adventure.page.closed, saves[0].gold, saves[0].run.hp], [1, 1, 7, 100]);       // la vie : celle de l'arrivée
+  const chest = game.floor.chests[0], from = [[1, 0], [0, 1], [-1, 0], [0, -1]].find(([x, y]) => !adventure.blocked(chest.gx + x, chest.gy + y));
+  Object.assign(player, { gx: chest.gx + from[0] * 0.48, gy: chest.gy + from[1] * 0.48, dir: directionIndex(-from[0], -from[1]), action: 'walk' });
+  adventure.checkChests();
+  assert.deepEqual([saves.length, saves[1].run.taken, saves[1].gold], [2, [0], game.gold]);
+  await adventure.descend();
+  assert.deepEqual([saves.length, saves[2].run.floorIndex, saves[2].run.taken, saves[2].run.hp], [3, 1, [], 60]);
 });
 
 test('point sur l’icône : pièce rangée au sac, jusqu’à l’ouverture', () => {

@@ -4,7 +4,7 @@
 import { buildFloor, collision } from './rendu-etage.js';
 import { Creatures, creatureSizes } from './creatures.js';
 import {
-  enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, nextRun, living, foeAt, settle, calmDown, statsOf,
+  enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, toCamp, snapshot, living, foeAt, settle, calmDown, statsOf,
   nearbyTypes, opponentsOf, AtlasBudget, GUARD, SPAWN_CALM, FLOOR_COUNT,
 } from './partie.js';
 import { takeLoot } from './butin.js';
@@ -30,7 +30,7 @@ export class Adventure {
    *   openBattle(opts) (libère d'abord les planches d'exploration : budget de 120 Mo), transition, screens (LevelScreens), freeze(oui) (commandes cachées ou rendues),
    *   arrive() (chevalier à l'entrée, caméra posée), floorBuilt() (nouvel étage en place), wornChanged() → Promise,
    *   fightLikely() (un monstre se lance à la poursuite du chevalier, ou le touche), otherBytes() (GPU hors monstres), onScreen(gx, gy) (un monstre là serait tout entier à l'écran), notice(texte),
-   *   hideNotice(texte), hint(texte), gained(butin) (takeLoot : pièce ou or qui vient d'être gagné), found(butin) (l'annoncer).
+   *   hideNotice(texte), hint(texte), save(sauvegarde) (à écrire : début d'étage, victoire, mort, butin), camp() → Promise (écran couvert : le camp à la place de l'étage), gained(butin) (takeLoot : pièce ou or qui vient d'être gagné), found(butin) (l'annoncer).
    */
   constructor({ game, renderer, scene, lightUniforms, decor, sheets, player, radius, rng, auto = null, noMonsters = false, page }) {
     Object.assign(this, { game, scene, lightUniforms, decor, player, radius, rng, auto, noMonsters, page });
@@ -198,6 +198,7 @@ export class Adventure {
       chest.open = true;
       sfx.chest();
       const loot = takeLoot(game, 'chest', this.rng);
+      this.page.save(snapshot(game));
       this.page.gained(loot);
       this.page.found(loot);
       if (loot.worn) void this.page.wornChanged();
@@ -258,9 +259,10 @@ export class Adventure {
       await page.transition.play('cover');
     }
     this.reveal = false;
+    const over = game.ended || isOver(game);
     void page.wornChanged();              // pièce trouvée portée ; sans attendre : la tenue d'avant reste affichée d'ici là
     try {
-      if (game.ended || isOver(game)) this.restart();
+      if (over) await this.restart();
       else if (!result) {               // combat pas ouvert : le monstre est toujours là
         calmDown(game);
         settle(game, game.floor.start, this.blockedForFoes);
@@ -269,10 +271,11 @@ export class Adventure {
         retreat = true;
         page.arrive();
       }
-      await this.loadSheets();
+      if (!over) await this.loadSheets();
     } finally {
       await this.resume();
     }
+    if (over) void this.approach();
     if (this.battleNotice) this.noticeTimer = setTimeout(() => this.dropBattleNotice(), NOTICE_MS);
     const opened = index === GUARD && result?.won && stairsOpen(game);
     if (opened) sfx.gate();
@@ -286,6 +289,7 @@ export class Adventure {
       const { levelsGained, regen } = onVictory(game, index, r);
       const loot = takeLoot(game, index === GUARD ? 'guard' : 'monster', this.rng);
       if (isOver(game)) onKingFallen(game);
+      this.page.save(snapshot(game));     // avant tout écran : la page peut se fermer là
       if (loot) this.page.gained(loot);
       await screens.victory({ loot, xp: r.xp, gold: r.gold + (loot?.gold ?? 0), totalGold: game.gold, regen, level: game.run.level, xpNow: game.run.xp });
       for (let i = levelsGained - 1; i >= 0; i--) {
@@ -295,17 +299,36 @@ export class Adventure {
       }
       if (isOver(game)) await screens.complete({ level: game.run.level, gold: game.gold });
     } else {
-      onDefeat(game);
+      this.page.save(onDefeat(game));
       await screens.death({ level: game.run.level, floor: game.floorIndex + 1, floors: FLOOR_COUNT });
     }
     await transition.play('cover');
   }
 
-  /** Partie suivante, écran couvert. */
-  restart() {
-    nextRun(this.game);
+  /** Partie finie, écran couvert : retour au camp ; la suivante y attend, son premier étage déjà en place. */
+  async restart() {
+    toCamp(this.game);
     this.build();
+    await this.page.camp();
+  }
+
+  /** Au camp : les planches des monstres proches de l'entrée arrivent d'avance, compressées (rien sur le GPU). */
+  approach() {
+    const near = this.noMonsters ? [] : nearbyTypes(this.game, this.game.floor.start);
+    return Promise.all(near.map(id => prefetch(`monstres/${id}/exploration/corps.png`, { once: true, priority: 'low' })));
+  }
+
+  /** Écran couvert, le chevalier à l'entrée de l'étage de `game` : il s'écrit dans la sauvegarde, puis se découvre. */
+  async enter() {
+    this.pause();
+    this.page.save(snapshot(this.game));
     this.page.arrive();
+    try {
+      await this.loadSheets();
+    } finally {
+      await this.resume();
+    }
+    this.page.hint(`Étage ${this.game.floorIndex + 1}`);
   }
 
   /** L'escalier ouvert : volet, étage suivant. */
@@ -314,15 +337,9 @@ export class Adventure {
     this.pause();
     sfx.step();
     await this.page.transition.play('cover');
-    try {
-      enterFloor(this.game, this.game.floorIndex + 1);
-      this.build();
-      this.page.arrive();
-      await this.loadSheets();
-    } finally {
-      await this.resume();
-    }
-    this.page.hint(`Étage ${this.game.floorIndex + 1}`);
+    enterFloor(this.game, this.game.floorIndex + 1);
+    this.build();
+    await this.enter();
   }
 
   /** Le volet se retire, puis la salle reprend (le calme des monstres ne court qu'à partir d'ici). */
