@@ -851,7 +851,10 @@ export class Combat {
       t += yield;
       this.pose('hero', m.clip, lerp(m.r, m.h, clamp(t / RIPOSTE_TIME)));
     }
+    const { empowered } = this.s; // « Pas fantôme » : pour le prochain coup du joueur, pas pour la riposte
+    this.s.empowered = false;
     const { dead } = this.hitFoe('perfect', '', this.style.riposte * parries, 'tap', false, false, true);
+    this.s.empowered = empowered;
     let r = 0;
     while (r < 0.25) {
       r += yield;

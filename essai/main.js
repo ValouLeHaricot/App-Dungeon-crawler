@@ -13,13 +13,14 @@ import { HeroLayers } from './hero.js';
 import {
   DK, loadTexture, Sprite, makeLightUniforms, makePost, torchFlicker,
 } from './rendu.js';
-import { loadJSON, prefetch, forget, again, launchProgress } from './chargement.js';
+import { loadJSON, prefetch, again, launchProgress } from './chargement.js';
 import { FLOOR_DECOR_NAMES, MAX_TORCHES } from './niveau/rendu-etage.js';
 import { Adventure } from './niveau/aventure.js';
 import { loadCreatureSheets } from './niveau/creatures.js';
-import { NAMES, PIECES, lootName, rarityColor, equip, dress } from './niveau/butin.js';
+import { NAMES, PIECES, lootName, rarityColor, dress } from './niveau/butin.js';
 import { icon } from './icones.js';
 import { Bag } from './niveau/sac.js';
+import { makeDresser, prefetchCombat } from './niveau/tenue.js';
 import { Hud } from './niveau/hud.js';
 import { newGame, enterFloor, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
 import { STYLES, styleOf } from './combat/styles.js';
@@ -51,7 +52,6 @@ const ACTOR_BOX = { half: 26, h: 112 };
 const SEEN_MARGIN = 12;           // px : un monstre n'engage que s'il est à l'écran, avec cette marge
 const HINT_MS = 2400;             // indice affiché (« Le gardien tient encore l'escalier »)
 const FOUND_MS = 1500;            // « Trouvé : … »
-const RETRY_MS = 4000;            // arme pas chargée : nouvel essai
 const WAIT_MS = 1000;             // écran noir depuis plus longtemps : « Chargement… »
 const MAX_FAULTS = 10;            // images de suite en erreur : le jeu ne reprendra pas
 const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus d'aide au premier pas
@@ -89,12 +89,6 @@ async function heroSet(style) {
     heroSets.set(style, { id: style, names: calques, load: name => loadHeroLayer(folder, name) });
   }
   return heroSets.get(style);
-}
-
-/** Demande d'avance les planches de la tenue `worn` (`kind` : 'exploration' ou 'combat'), compressées : rien sur le GPU. */
-function prefetchOutfit(worn, kind, opts) {
-  const folder = STYLES[styleOf(worn)][kind];
-  for (const file of ['index.json', ...['corps', ...worn].flatMap(n => [`${n}.json`, `${n}.png`])]) void prefetch(`${folder}${file}`, opts);
 }
 
 async function loadHeroLayer(folder, name, attempt = load => load()) {
@@ -237,44 +231,12 @@ async function main() {
 
   const { mesh: post, scene: postScene } = makePost(gameTarget, GAME);
 
-  // Tenue `game.worn` sur le chevalier ; chaque pièce s'affiche dès qu'elle arrive. Une pièce qui ne se charge pas :
-  // celle d'avant est gardée, dans la partie aussi ; sans arme d'avant, on réessaie (il en faut toujours une).
-  // Un autre style d'arme change toutes les planches d'un coup, une fois toutes là ; s'il en manque une, l'arme d'avant
-  // (et le bouclier) est gardée. Les planches de combat de la tenue suivent d'avance, celles du style quitté sont oubliées.
-  let outfit = 0, dressed = styleOf(game.worn);
+  // Tenue `game.worn` sur le chevalier (niveau/tenue.js).
   let fight = null;               // combat ouvert : la tenue de la partie n'y change pas
-  async function applyWorn() {
-    const mine = ++outfit;
-    try {
-      const style = styleOf(game.worn);
-      const set = await heroSet(style).catch(err => { throw Object.assign(err, { set: true }); });
-      const done = mine === outfit && await hero.setWorn(game.worn, set);
-      if (!done) return false;
-      showDebug();
-      if (style !== dressed) {
-        for (const kind of ['exploration', 'combat']) forget(STYLES[dressed][kind]);
-        dressed = style;
-      }
-      if (launchScreen.hidden) prefetchOutfit(game.worn, 'combat', { priority: 'low' });
-      return true;
-    } catch (err) {
-      console.error(err);
-      await fight;
-      if (mine !== outfit || !(err.piece || err.set)) return false;
-      // Jeu incomplet : c'est l'arme qui ne vient pas, et avec elle ce qu'elle a changé à l'autre main.
-      const lost = err.set ? game.worn.find(n => slotOf(n) === 'epee') : err.piece;
-      const slot = slotOf(lost), slots = err.set ? ['epee', 'bouclier'] : [slot], before = hero.worn.filter(n => slots.includes(slotOf(n)));
-      if (slot === 'epee' && !before.length) {
-        showHint(`${NAMES[lost]} : chargement impossible, nouvel essai…`);
-        setTimeout(() => { if (mine === outfit) void applyWorn(); }, RETRY_MS);
-        return false;
-      }
-      dress(game, [...game.worn.filter(n => !slots.includes(slotOf(n))), ...before]);
-      showHint(`${NAMES[lost]} : chargement impossible, tenue d’avant gardée`);
-      bag.mark();                   // elle attend au sac : point sur l'icône s'il est fermé
-      return applyWorn();
-    }
-  }
+  const applyWorn = makeDresser({
+    game, hero, setOf: heroSet, fight: () => fight, ready: () => launchScreen.hidden, done: () => showDebug(),
+    hint: showHint, mark: () => bag.mark(),
+  });
   const bag = new Bag({
     button: document.getElementById('sac'), panel: document.getElementById('inventaire'), game,
     setOpen(open) {
@@ -282,10 +244,10 @@ async function main() {
       if (on) release({ pointerId: stick.id });
       return on;
     },
-    wear(worn) {
+    wear(worn, piece) {
       dress(game, worn);
       sfx.ui();
-      void applyWorn();
+      void applyWorn(piece);
     },
   });
   const hud = new Hud(document.getElementById('haut'));
@@ -494,13 +456,9 @@ async function main() {
       },
       // Matériaux prêts avant la première image de l'étage (pas d'à-coup en entrant dans une salle).
       floorBuilt() { renderer.compile(scene, camera); },
-      wornChanged: applyWorn,
+      wornChanged: () => applyWorn(),
       gained({ piece, worn }) {
-        if (!piece) return;
-        // Les planches (étage et combat) de la tenue qu'elle ferait arrivent d'avance ; une arme à deux mains a tout un jeu.
-        const outfit = game.worn.includes(piece) ? game.worn : equip(game.worn, piece, game.oneHanded);
-        for (const kind of ['exploration', 'combat']) prefetchOutfit(outfit, kind);
-        if (!worn) bag.mark();
+        if (piece && !worn) bag.mark();
       },
       found(loot) {
         showFound(loot);
@@ -536,7 +494,7 @@ async function main() {
     page.launched();
     ui.hidden = inBattle;
     void adventure.creatures.pool.settled().then(() => {
-      prefetchOutfit(game.worn, 'combat', { priority: 'low' });
+      prefetchCombat(game.worn);
     });
   }
 
@@ -627,7 +585,7 @@ async function main() {
     setWorn(names) { grant(game, names); dress(game, names); bag.render(); return applyWorn(); },
     /** Mémoire GPU des textures : octets, plus grand côté, calques du héros chargés. */
     get gpu() { return gpu(); },
-    /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`). */
+    /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`) ; `upper` : de sa moitié haute. */
     async layerCoverage(item, dir, frame = 0) {
       const { w, h } = hero.cell;
       const saved = { ...hero.state };
@@ -643,14 +601,18 @@ async function main() {
       };
       const alone = read([item]), both = read(['corps', item]);
       let total = 0, kept = 0;
+      const rows = Array.from({ length: h }, () => [0, 0]);         // de bas en haut : [pixels, visibles]
       for (let i = 0; i < alone.length; i += 4) {
         if (!alone[i + 3]) continue;
         total++;
-        if (alone[i] === both[i] && alone[i + 1] === both[i + 1] && alone[i + 2] === both[i + 2]) kept++;
+        const row = rows[Math.floor(i / 4 / w)];
+        row[0]++;
+        if (alone[i] === both[i] && alone[i + 1] === both[i + 1] && alone[i + 2] === both[i + 2]) { kept++; row[1]++; }
       }
       hero.state = saved;
       await applyWorn();
-      return { total, kept, ratio: total ? kept / total : 0 };
+      const own = rows.filter(r => r[0]), high = own.slice(Math.floor(own.length / 2)), sum = k => high.reduce((s, r) => s + r[k], 0);
+      return { total, kept, ratio: total ? kept / total : 0, upper: total ? sum(1) / sum(0) : 0 };
     },
     /** Nombre d'images affichées depuis le chargement. */
     get frames() { return frames; },

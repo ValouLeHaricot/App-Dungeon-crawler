@@ -377,6 +377,18 @@ test('épée longue : une parade parfaite déclenche une riposte visible ; pas u
   assert.deepEqual([ripostes(foeTurn(SWORD, 0.12)), ripostes(foeTurn(AXE, 0)), ripostes(foeTurn(['epee_1', 'bouclier_1'], 0))], [0, 0, 0]);
 });
 
+test('« Pas fantôme » : la riposte ne dépense pas le coup renforcé, et n’en profite pas', () => {
+  const after = empowered => {
+    const m = ready({ foes: [{ id: 'king' }], worn: SWORD });
+    m.c.s.empowered = empowered;
+    const life = m.c.s.ehp;
+    for (const r = m.c.riposte(1); !r.next(DT).done;);
+    return [life - m.c.s.ehp, m.c.s.empowered];
+  };
+  const [plain, boosted] = [after(false), after(true)];
+  assert.deepEqual([plain[1], boosted], [false, [plain[0], true]]);
+});
+
 test('riposte mortelle : la créature tombe une fois, et c’est la victoire', () => {
   const m = ready({ foes: [{ id: 'jailer' }], worn: SWORD });
   m.c.s.ehp = 14;

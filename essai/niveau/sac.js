@@ -12,14 +12,14 @@ const NONE = { casque: 'Aucun casque', plastron: 'Torse nu : +1 souffle', epee: 
 function cell(p) {
   const pips = `<i class="s-rarete" role="img" aria-label="${RARITY_NAME[p.rarity]}">${'◆'.repeat(PIPS[p.rarity])}</i>`;
   const diff = p.worn ? '<b>Porté</b>' : p.changes.map(c => `<span class="${c.better ? 'plus' : 'moins'}">${esc(c.text)}</span>`).join('');
-  return `<button type="button" class="s-piece" data-piece="${p.piece}" aria-pressed="${p.worn}" style="--rarete:${p.color}">
+  return `<button type="button" class="s-piece${p.hands === 2 ? ' deux' : ''}" data-piece="${p.piece}" aria-pressed="${p.worn}" style="--rarete:${p.color}">
     ${icon(p.piece)}<span class="s-ecart">${pips}${diff}</span><span class="s-nom">${esc(p.name)}</span><span class="s-bonus">${esc(p.bonus)}</span>${p.note && `<span class="s-mains">${esc(p.note)}</span>`}</button>`;
 }
 
 export class Bag {
   /**
    * `button`, `panel` : éléments de la page ; `game` : la partie. `setOpen(oui)` → état obtenu (l'ouverture peut être
-   * refusée) ; `wear(tenue)` : la nouvelle tenue est choisie.
+   * refusée) ; `wear(tenue, pièce)` : la nouvelle tenue est choisie, en touchant `pièce`.
    */
   constructor({ button, panel, game, setOpen, wear }) {
     Object.assign(this, { button, panel, game, setOpen, wear });
@@ -33,7 +33,7 @@ export class Bag {
       const piece = e.target.closest('[data-piece]')?.dataset.piece;
       if (!piece || !this.open) return;
       const worn = equip(this.game.worn, piece, this.game.oneHanded);
-      if (worn !== this.game.worn) this.wear(worn);
+      if (worn !== this.game.worn) this.wear(worn, piece);
       this.render();
     });
     this.show();
