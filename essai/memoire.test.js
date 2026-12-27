@@ -94,10 +94,10 @@ test('combat : tenue complète + 3 monstres < 120 Mo de GPU, côtés ≤ 4096', 
     if (r.bytes > worst.bytes) worst = { ...r, group: g };
   }
   assert.ok(worst.bytes < GPU_BUDGET, `${worst.group} : ${(worst.bytes / 2 ** 20).toFixed(1)} Mo`);
-  // C9 avec les vraies planches : roi 4038 × 2939 px (45,3 Mo), geôlier 2366 × 2735 (24,7 Mo) ; le pire
+  // C9 avec les vraies planches : roi 3530 × 3189 px (42,9 Mo), geôlier ; le pire
   // combat est le roi et le geôlier face à la tenue la plus lourde.
-  assert.deepEqual(size('monstres/king/corps.png'), { w: 4038, h: 2939 });
-  assert.equal((monsters.king.bytes / 2 ** 20).toFixed(1), '45.3');
+  assert.deepEqual(size('monstres/king/corps.png'), { w: 3530, h: 3189 });
+  assert.equal((monsters.king.bytes / 2 ** 20).toFixed(1), '42.9');
   assert.deepEqual([...worst.group].sort(), ['jailer', 'king']);
   // Tenue de combat la plus lourde (nouvelles pièces comprises) + goule, squelette et geôlier, et
   // avec le roi seul.

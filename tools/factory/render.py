@@ -5,7 +5,7 @@ Chaque calque est rendu seul (les autres masqués) avec la même caméra : le je
 n'importe quelle combinaison d'équipement par test de profondeur.
 
 Conventions (partagées avec la page de jeu) :
-- caméra orthographique, élévation 30° (`elevation` : 18° en combat), fixe par rapport à l'écran ; c'est elle qui tourne
+- caméra orthographique, élévation 30° (`elevation` : 4° en combat), fixe par rapport à l'écran ; c'est elle qui tourne
   autour de l'axe vertical du corps (avec le soleil, qui reste donc toujours à gauche de l'écran).
   Le personnage n'est pas touché ;
 - direction k = 0 : le personnage fait face à la caméra (il regarde vers le bas de l'écran).

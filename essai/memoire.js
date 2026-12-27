@@ -40,8 +40,8 @@ export function heaviestOutfit(sizes) {
 export const megabytes = bytes => (bytes / 2 ** 20).toFixed(1);
 
 // Groupes de 1 à 3 monstres (espèces `ids`, répétitions permises) qu'un combat peut opposer au
-// chevalier : le roi avec au plus une autre créature (ruling C9 ; planche de combat du roi 3486 × 3832 px
-// = 51,0 Mo, le geôlier 28,0 Mo : roi + geôlier + tenue la plus lourde est le pire cas, sous 120 Mo).
+// chevalier : le roi avec au plus une autre créature (ruling C9 ; planche de combat du roi 3530 × 3189 px
+// = 42,9 Mo, le geôlier 23,7 Mo : roi + geôlier + tenue la plus lourde est le pire cas, sous 120 Mo).
 export function allowedGroups(ids) {
   const out = [];
   const rec = (start, group) => {
