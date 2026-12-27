@@ -2,8 +2,8 @@
 
     cd tools && python -m pixel.fond_camp [--src ../incoming/fonds] [--out ../assets/fonds]
 
-Lit `camp.png` (1024 × 1536) ; écrit `camp.png` (512 × 768, un pixel sur deux : le feu et l'enclume tiennent ensemble dans
-la largeur d'un téléphone) et `camp.json` : { file, w, h, fill, fire, torches } en pixels de l'image depuis son coin
+Lit `camp.png` (1024 × 1536) ; écrit `camp.png` (744 × 1116 : les dalles descendent jusqu'aux boutons sur un écran de 932 px
+de haut, le feu et la porte tiennent ensemble dans la largeur d'un téléphone) et `camp.json` : { file, w, h, fill, fire, torches } en pixels de l'image depuis son coin
 haut-gauche. `fill` : couleur unie sous l'image ; `fire` : cœur du feu de camp ; `torches` : celui des deux torches de la
 porte. Mêmes outils que les décors du combat (fond_combat), sans toucher à leur index.
 """
@@ -21,10 +21,10 @@ from pixel.fond_combat import despeckle, reduce, to_palette
 from pixel.palette import ASSETS, REPO_ROOT, load_palette
 
 SOURCE_SIZE = (1024, 1536)
-SIZE = (512, 768)
+SIZE = (744, 1116)
 FADE = 60                               # rangées du bas qui se fondent dans la couleur unie
 # Où chercher chaque flamme (x0, y0, x1, y1), en pixels de l'image réduite : la lune, la lanterne et les lames sont claires aussi.
-FLAMES = {"fire": (70, 270, 122, 310), "left": (178, 92, 204, 134), "right": (360, 92, 386, 134)}
+FLAMES = {"fire": (100, 392, 180, 452), "left": (258, 132, 298, 196), "right": (522, 132, 562, 196)}
 
 
 def flame(a: np.ndarray, box: tuple[int, int, int, int]) -> dict:

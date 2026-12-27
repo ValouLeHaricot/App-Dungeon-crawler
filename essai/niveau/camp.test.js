@@ -5,22 +5,28 @@ import './faux-three.js';
 import { newGame, openGame, enterFloor, snapshot } from './partie.js';
 import { newSave } from './sauvegarde.js';
 import { PIECES } from './butin.js';
-const { campViewport, campCorner, campView, forgeView, Forge, HERO_FEET, FORGE_PAUSE } = await import('./camp.js');
+const { campViewport, campCorner, campView, forgeView, Forge, HERO_FEET, HERO_ZOOM, FORGE_PAUSE, TOGGLE_PAUSE } = await import('./camp.js');
 
 const picture = JSON.parse(readFileSync(new URL('../../assets/fonds/camp.json', import.meta.url), 'utf8'));
 
-// Écrans vérifiés : largeur, hauteur (pixels CSS), densité.
-const SCREENS = [[320, 568, 2], [360, 640, 3], [375, 667, 2], [390, 844, 3], [393, 852, 3], [414, 896, 2], [412, 915, 2.625], [430, 932, 3]];
+// Écrans vérifiés : largeur, hauteur (pixels CSS), densité, marge basse (barre d'accueil).
+const SCREENS = [[320, 568, 2, 0], [360, 640, 3, 0], [375, 667, 2, 0], [390, 844, 3, 34], [393, 659, 3, 0], [393, 852, 3, 34], [414, 896, 2, 34], [412, 915, 2.625, 24], [430, 932, 3, 34]];
+const BUTTONS = 140;                                    // pixels CSS des boutons, au-dessus de la marge basse
+const HEAD = 112 * HERO_ZOOM, BOOTS = 16 * HERO_ZOOM;   // au-dessus et au-dessous de ses pieds (point d'ancre)
 
-test('sur chaque téléphone : l’image couvre la largeur, le feu et le chevalier entiers sont à l’écran', () => {
-  for (const [w, h, dpr] of SCREENS) {
-    const view = campViewport(w * dpr, h * dpr), { x, y } = campCorner(view), name = `${w}×${h}`;
-    assert.ok(view.w <= picture.w, `${name} : fenêtre de ${view.w} px, image de ${picture.w}`);
-    assert.ok(x >= 0 && x + view.w <= picture.w && y === 0, name);
-    assert.ok(picture.fire.x - x >= 45, `${name} : foyer coupé`);
-    assert.ok(Math.abs(HERO_FEET.x - x - view.w / 2) < 60 && HERO_FEET.y < view.h * 0.7, `${name} : chevalier`);
-    // Les deux torches de la porte, sauf sur le plus petit écran.
-    if (w >= 360) assert.ok(picture.torches.every(t => t.x > x && t.x < x + view.w), name);
+test('sur chaque téléphone : image sur toute la largeur et jusqu’aux boutons, foyer et chevalier entiers, au-dessus des boutons', () => {
+  for (const [w, h, dpr, safe] of SCREENS) {
+    const view = campViewport(w * dpr, h * dpr), stage = (h - safe - BUTTONS) * dpr / view.scale, name = `${w}×${h}`;
+    const { x, y } = campCorner(view, stage);
+    assert.ok(x >= 0 && x + view.w <= picture.w && y >= 0, `${name} : bord de l’image`);
+    // Les dalles s'éteignent vers la rangée 755 de l'image.
+    assert.ok(y + stage <= 765, `${name} : bande noire au-dessus des boutons (rangée ${y + stage})`);
+    assert.ok(picture.fire.x - x >= 66, `${name} : foyer coupé`);
+    assert.ok(Math.abs(HERO_FEET.x - x - view.w / 2) < 45, `${name} : chevalier au milieu`);
+    assert.ok(HERO_FEET.y + BOOTS <= y + stage && HERO_FEET.y - HEAD - y > 40, `${name} : chevalier entier`);
+    assert.ok(HEAD / view.h > 0.22, `${name} : chevalier trop petit (${HEAD / view.h})`);
+    // La torche gauche et au moins la moitié de la porte.
+    assert.ok(picture.torches[0].x > x && picture.torches[0].y > y && x + view.w > 420, `${name} : porte`);
   }
 });
 
@@ -49,9 +55,10 @@ function forge(profile) {
   const game = Object.assign(openGame(profile, 1)), log = [], on = {};
   const panel = { hidden: true, innerHTML: '', scrollTop: 0, addEventListener: (type, f) => { on[type] = f; }, querySelector: () => null };
   const f = new Forge({ panel, game, changed: () => log.push(snapshot(game)), later: () => {} });
-  f.toggle(true);
+  f.press(true, 0);
   const tap = (piece, timeStamp) => on.click({ timeStamp, target: { closest: s => (s.includes('data-forge') ? { dataset: { forge: piece } } : null) } });
-  return { game, log, tap, panel };
+  const close = timeStamp => on.click({ timeStamp, target: { closest: s => (s.includes('data-fermer') ? {} : null) } });
+  return { game, log, tap, panel, close, forge: f };
 }
 
 test('Review Focus 4 — double toucher sur « Améliorer » : un seul achat ; plus tard, un second ; l’or n’est jamais négatif', () => {
@@ -64,4 +71,16 @@ test('Review Focus 4 — double toucher sur « Améliorer » : un seul achat ; p
   assert.deepEqual([game.levels.epee_1, game.gold], [3, 10]);
   tap('epee_1', 9000); tap('casque_1', 9900);
   assert.deepEqual([game.levels.epee_1, game.gold, log.length], [3, 10, 2]);
+});
+
+test('double toucher sur « Forge » ou « Fermer » : un seul effet', () => {
+  const { panel, close, forge: f } = forge(newSave());
+  close(200);                                               // second toucher de l'ouverture
+  assert.equal(panel.hidden, false);
+  close(TOGGLE_PAUSE);
+  assert.equal(panel.hidden, true);
+  f.press(true, TOGGLE_PAUSE + 120);                        // second toucher de la fermeture, sur le bouton d'en dessous
+  assert.equal(panel.hidden, true);
+  f.press(true, 2 * TOGGLE_PAUSE);
+  assert.equal(panel.hidden, false);
 });

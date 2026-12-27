@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newSave, repair, load, store } from './sauvegarde.js';
+import { newSave, openSlot, repair, load, store } from './sauvegarde.js';
 import { startRun, resumeRun, snapshot, enterFloor, onVictory, onKingFallen, grant, living, stairsOpen, statsOf, GUARD } from './partie.js';
 import { takeLoot, PIECES } from './butin.js';
 import { makeRng } from '../regles/util.js';
@@ -173,4 +173,38 @@ test('les 11 pièces au niveau 5 tiennent un aller-retour', () => {
   const s = memory(), save = saveWith({ owned: [...PIECES], levels: Object.fromEntries(PIECES.map(p => [p, 5])) });
   store(save, s);
   assert.deepEqual(load(s), save);
+});
+
+// --- deux onglets --------------------------------------------------------------------------------------
+
+/** Stockage partagé par plusieurs onglets. */
+const shared = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); }, removeItem: k => { m.delete(k); } }; };
+
+test('deux onglets : celui qui n’a pas lu la dernière sauvegarde ne l’écrase pas', () => {
+  const disk = shared(), a = openSlot(disk), b = openSlot(disk);
+  a.load(); b.load();
+  assert.equal(b.store({ ...newSave(), gold: 70 }), 'ok');
+  assert.equal(a.stale(), true);
+  assert.equal(a.store({ ...newSave(), gold: 1 }), 'stale');
+  assert.equal(openSlot(disk).load().gold, 70);
+  assert.equal(a.load().gold, 70);                           // relue : il peut écrire de nouveau
+  assert.deepEqual([a.stale(), a.store({ ...newSave(), gold: 40 }), b.stale(), a.stale()], [false, 'ok', true, false]);
+});
+
+test('sauvegarde effacée ailleurs : l’onglet ouvert, qui a la plus récente, la récrit', () => {
+  const disk = shared(), a = openSlot(disk);
+  a.store({ ...newSave(), gold: 5 });
+  disk.removeItem('donjon.sauvegarde');
+  assert.deepEqual([a.stale(), a.store({ ...newSave(), gold: 6 }), a.load().gold], [false, 'ok', 6]);
+});
+
+test('stockage interdit ou plein : rien n’est écrit, c’est su dès le lancement', () => {
+  const full = { ...shared(), setItem() { throw new Error('plein'); } }, banned = { getItem() { throw new Error('interdit'); }, setItem() { throw new Error('interdit'); } };
+  for (const disk of [full, banned]) {
+    const slot = openSlot(disk);
+    assert.deepEqual([slot.load(), slot.works(), slot.stale(), slot.store(newSave())], [newSave(), false, false, 'failed']);
+  }
+  const disk = shared();
+  assert.equal(openSlot(disk).works(), true);
+  assert.equal(disk.getItem('donjon.essai'), null);
 });

@@ -21,8 +21,8 @@ import { loadCreatureSheets } from './niveau/creatures.js';
 import { NAMES, PIECES, lootName, rarityColor, dress } from './niveau/butin.js';
 import { icon } from './icones.js';
 import { Bag } from './niveau/sac.js';
-import { Camp, Forge, campView, campViewport } from './niveau/camp.js';
-import { load, store } from './niveau/sauvegarde.js';
+import { Camp, Forge, campView, campViewport, BUTTONS } from './niveau/camp.js';
+import { openSlot } from './niveau/sauvegarde.js';
 import { makeDresser, prefetchCombat } from './niveau/tenue.js';
 import { Hud } from './niveau/hud.js';
 import { newGame, openGame, beginRun, enterFloor, snapshot, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
@@ -55,6 +55,8 @@ const ACTOR_BOX = { half: 26, h: 112 };
 const SEEN_MARGIN = 12;           // px : un monstre n'engage que s'il est à l'écran, avec cette marge
 const HINT_MS = 2400;             // indice affiché (« Le gardien tient encore l'escalier »)
 const FOUND_MS = 1500;            // « Trouvé : … »
+const NO_SAVE_MS = 4000;          // « Sauvegarde impossible sur ce téléphone »…
+const NO_SAVE_WAIT = 4000;        // … après ce que l'écran avait à dire (« Trouvé : … », « Étage 1 »)
 const WAIT_MS = 1000;             // écran noir depuis plus longtemps : « Chargement… »
 const MAX_FAULTS = 10;            // images de suite en erreur : le jeu ne reprendra pas
 const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus d'aide au premier pas
@@ -183,11 +185,11 @@ async function main() {
   // Contexte WebGL perdu (iPhone : mémoire reprise par le système, appli longtemps en arrière-plan) : les
   // planches ont quitté le GPU, on ne les renvoie pas une à une ; un toucher recharge la page.
   let battle, halted = false;     // halted : jeu arrêté pour de bon : il ne reste qu'à recharger
-  function halt(text) {
+  function halt(text, detail) {
     halted = true;
     battle?.halt();
     sfx.halt();
-    page.reload(text);
+    page.reload(text, detail);
   }
   canvas.addEventListener('webglcontextlost', () => halt('Affichage perdu — Toucher pour recharger'));
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // couleurs de la palette telles quelles
@@ -208,8 +210,14 @@ async function main() {
   const hashNumber = name => { const m = new RegExp(`(?:^#|&)${name}=(\\d+)`).exec(location.hash); return m ? +m[1] : null; };
   const seed = (hashNumber('graine') ?? Math.random() * 2 ** 32) >>> 0;
   const skipCamp = /(?:^#|&)(?:graine|etage|tenue|pv|combat|flammes)=/.test(location.hash) && !/(?:^#|&)camp(?:&|$)/.test(location.hash);
-  const game = skipCamp ? newGame(seed) : openGame(load(), seed);
-  const save = (state = snapshot(game)) => { if (!skipCamp) store(state); };
+  const slot = openSlot();
+  const game = skipCamp ? newGame(seed) : openGame(slot.load(), seed);
+  const save = (state = snapshot(game)) => {
+    if (skipCamp || halted) return;
+    const result = slot.store(state);
+    if (result === 'stale') changedElsewhere();
+    else if (result === 'failed') tellNoSave();
+  };
   if (skipCamp) {
     const given = (/(?:^#|&)tenue=([^&]*)/.exec(location.hash)?.[1] ?? '').split(',').filter(n => PIECES.includes(n));
     if (given.length) {
@@ -315,13 +323,46 @@ async function main() {
     camera.right = GAME.w; camera.bottom = -GAME.h;
     camera.updateProjectionMatrix();
     post.material.uniforms.size.value.set(GAME.w, GAME.h);
+    camp.stage = ((ui.parentElement.getBoundingClientRect().bottom - BUTTONS) * view.dpr - view.oy) / view.scale;
     showDebug();
     return view;
   };
+  // Enregistrer ne marche pas (navigation privée, stockage plein) : dit une fois, au calme, sans gêner le jeu.
+  let noSaveSaid = false;
+  function tellNoSave(delay = NO_SAVE_WAIT) {
+    if (noSaveSaid) return;
+    noSaveSaid = true;
+    setTimeout(() => showHint('Sauvegarde impossible sur ce téléphone', { ms: NO_SAVE_MS }), delay);
+  }
+  // Un autre onglet a écrit une sauvegarde plus récente. Au camp, elle prend la place de celle d'ici ; pendant une partie,
+  // cet onglet s'arrête, n'écrit plus rien, et propose de reprendre ici (la page se recharge avec elle).
+  function changedElsewhere() {
+    if (halted) return;
+    if (!atCamp) {
+      halt('Reprendre ici', 'Une partie plus récente est ouverte dans un autre onglet.');
+      return;
+    }
+    const next = game.waiting ? game.seed : Math.random() * 2 ** 32;
+    Object.assign(game, { waiting: false }, openGame(slot.load(), next));
+    if (adventure) {
+      adventure.build();
+      void adventure.approach();
+    }
+    camp.render();
+    forge.render();
+    bag.render();
+    void applyWorn();
+  }
+  // Un onglet gelé ne reçoit pas l'évènement : il regarde à son retour.
+  const lookElsewhere = () => { if (!skipCamp && slot.stale()) changedElsewhere(); };
+  addEventListener('storage', lookElsewhere);
+  addEventListener('pageshow', lookElsewhere);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) lookElsewhere(); });
+
   const camp = new Camp({
     renderer, gameTarget, camera, view: GAME, present, hero, game, root: document.getElementById('camp'),
     leave: () => { void leaveCamp(); },
-    openForge() { if (!leaving) { forge.toggle(true); sfx.ui(); } },
+    openForge(at) { if (!leaving && forge.press(true, at)) sfx.ui(); },
   });
   relayout();
   addEventListener('resize', relayout);
@@ -572,6 +613,7 @@ async function main() {
       leaving = false;
       return;
     }
+    lookElsewhere();              // un autre onglet a pu jouer pendant ce temps
     beginRun(game);
     setCamp(false);
     await adventure.enter();
@@ -592,6 +634,7 @@ async function main() {
     launched();
     page.launched();
     ui.hidden = inBattle;
+    if (!skipCamp && !slot.works()) tellNoSave(0);
     void (async () => {
       try {
         await loadFloor();

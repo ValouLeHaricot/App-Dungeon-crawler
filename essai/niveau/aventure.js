@@ -309,6 +309,12 @@ export class Adventure {
   async restart() {
     toCamp(this.game);
     this.build();
+    // Une planche perdue à l'étage quitté : ni nouvel essai ni message au camp ; elle sera redemandée au départ.
+    clearTimeout(this.retryTimer);
+    this.retryTimer = 0;
+    this.creatures.pool.retry();
+    if (this.sheetNotice) this.page.hideNotice(this.sheetNotice);
+    this.sheetNotice = null;
     await this.page.camp();
   }
 

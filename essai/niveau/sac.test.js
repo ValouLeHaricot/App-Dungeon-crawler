@@ -146,6 +146,17 @@ test('Review Focus 2 — mort, ou roi vaincu : la fin est enregistrée avant son
   }
 });
 
+test('retour au camp : plus de message ni de nouvel essai pour une planche de l’étage quitté', async () => {
+  const { game, adventure } = setup(), said = [];
+  Object.assign(adventure.page, { notice: t => said.push(t), hideNotice: t => said.push(`fin ${t}`) });
+  adventure.creatures.pool.failed.set('ghoul', new Error('perdue'));
+  adventure.sheetFailed(new Error('perdue'));
+  game.ended = true;
+  await adventure.restart();
+  const { pool } = adventure.creatures;
+  assert.deepEqual([adventure.retryTimer, adventure.sheetNotice, pool.failed.size, said.length, said[1]], [0, null, 0, 2, `fin ${said[0]}`]);
+});
+
 test('chaque victoire, chaque coffre et chaque arrivée sur un étage sont enregistrés, butin ou non', async () => {
   const { game, player, adventure, saves } = setup();
   adventure.loadSheets = async () => {};

@@ -13,8 +13,10 @@ def painted(path, flames=True):
     a = np.full((SOURCE_SIZE[1], SOURCE_SIZE[0], 3), (60, 40, 34), np.uint8)
     a[1100:] = (13, 8, 10)
     if flames:
+        k = SOURCE_SIZE[0] / SIZE[0]
         for x0, y0, x1, y1 in FLAMES.values():
-            a[y0 + y1 - 8:y0 + y1 + 8, x0 + x1 - 8:x0 + x1 + 8] = (249, 227, 164)      # au centre de la zone, au double de l'échelle
+            x, y = round((x0 + x1) / 2 * k), round((y0 + y1) / 2 * k)           # au centre de la zone
+            a[y - 8:y + 8, x - 8:x + 8] = (249, 227, 164)
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(a).save(path)
 
@@ -29,7 +31,7 @@ def test_size_palette_and_flames(tmp_path):
     assert {tuple(int(v) for v in c) for c in np.unique(a.reshape(-1, 3), axis=0)} <= palette
     assert "#%02x%02x%02x" % tuple(a[-1, 0]) == entry["fill"]
     for flame, (x0, y0, x1, y1) in zip([entry["fire"], *entry["torches"]], FLAMES.values()):
-        assert abs(flame["x"] - (x0 + x1) / 2) <= 1 and abs(flame["y"] - (y0 + y1) / 2) <= 1
+        assert abs(flame["x"] - (x0 + x1) / 2) <= 1.5 and abs(flame["y"] - (y0 + y1) / 2) <= 1.5
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["camp.json", "camp.png"]
 
 

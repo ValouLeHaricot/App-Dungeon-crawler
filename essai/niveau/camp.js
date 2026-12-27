@@ -1,4 +1,4 @@
-// Le camp, entre deux parties : l'image peinte (tools/pixel/fond_camp.py), le chevalier de face dans sa tenue près du feu
+// Le camp, entre deux parties : l'image peinte (tools/pixel/fond_camp.py), le chevalier dans sa tenue, tourné vers nous, près du feu
 // qui vacille, « Descendre » ou « Reprendre », et la forge. Les règles sont dans partie.js et forge.js ; main.js choisit
 // quand l'écran se montre, et ce que fait un départ.
 import * as THREE from 'three';
@@ -11,31 +11,44 @@ import { forgeRows, forgeUpgrade } from './forge.js';
 import { maxHpOf } from './partie.js';
 
 // --- prise de vue (pixels de l'image) -------------------------------------------------------------------
-const PICTURE = { w: 512, h: 768 };
-/** Pieds du chevalier : sur les dalles éclairées, entre le feu et la porte. */
-export const HERO_FEET = { x: 216, y: 376 };
-const VIEW = { w: 340, h: 500 };          // plus petite fenêtre de jeu
-const LEFT = 42;                          // colonnes de gauche cachées, au plus : au-delà, le foyer serait coupé
+/** Pieds du chevalier : au premier plan, sur les dalles éclairées par le feu, devant la porte. */
+export const HERO_FEET = { x: 266, y: 565 };
+/** Le chevalier est dessiné en double : à ce plan de l'image, un homme a cette taille, et ses pixels celle des pixels peints. */
+export const HERO_ZOOM = 2;
+// Direction de ses planches, par style : celle où l'on voit le mieux son torse et son arme. De face (0), l'attente
+// baisse la tête : seuls ses cheveux se voient.
+const FACING = { bouclier: 1, epee2: 7, hache2: 7 };
+/** Hauteur des boutons au-dessus du bas de la zone sûre, pixels CSS (#camp > button, index.html). */
+export const BUTTONS = 140;
+const PICTURE_W = 744;
+const VIEW = { w: 340, h: 500, max: 512 };          // fenêtre de jeu : la plus petite ; la plus large, si l'écran est assez haut
+const LEFT = 64;                          // colonnes de gauche cachées, au plus : au-delà, le foyer serait coupé
+const BELOW = 38;                         // rangées gardées sous les pieds, au-dessus des boutons (bottes comprises)
 const FILL = '#0d080a';                   // sans l'image (perdue) : sa couleur unie, partout
 const SHADOW = { rx: 30, ry: 9 };
 // Lumière du feu sur l'image (elle porte déjà la sienne : il ne fait qu'y ajouter ce qui vacille) et sur le chevalier.
-const FIRELIGHT = { up: -8, r: 175, k: 0.34 }, TORCHLIGHT = { up: -30, r: 90, k: 0.22 };
-const HERO_AMBIENT = new THREE.Color(0.8, 0.66, 0.57), HERO_FIRE = { up: -30, r: 270, k: 1.3 };
-const HALO = { fire: { r: 13 * DK, k: 0.42 }, torch: { r: 10 * DK, k: 0.3 } };
+const FIRELIGHT = { up: -12, r: 255, k: 0.34 }, TORCHLIGHT = { up: -44, r: 130, k: 0.22 };
+const HERO_AMBIENT = new THREE.Color(0.8, 0.66, 0.57), HERO_FIRE = { up: -40, r: 390, k: 1.5 };
+const HALO = { fire: { r: 19 * DK, k: 0.42 }, torch: { r: 14 * DK, k: 0.3 } };
 const SPARKS = 7;                         // braises par seconde
 
 /**
  * Fenêtre de jeu du camp sur un écran de `physW` × `physH` pixels physiques : le facteur entier du combat, ou un de plus
- * quand l'image ne couvrirait pas la largeur (petits téléphones).
+ * quand la fenêtre serait trop large pour le chevalier (petits téléphones).
  */
 export function campViewport(physW, physH) {
-  const wide = Math.ceil(physW / PICTURE.w);
-  return gameViewport(physW, physH, physH / wide >= VIEW.h ? { ...VIEW, w: Math.min(VIEW.w, physW / wide) } : VIEW);
+  const wide = Math.ceil(physW / VIEW.max);
+  return gameViewport(physW, physH, physH / wide >= VIEW.h ? { h: VIEW.h, w: Math.min(VIEW.w, physW / wide) } : VIEW);
 }
 
-/** Coin haut-gauche de la fenêtre dans l'image : le chevalier au milieu si le foyer n'est pas coupé. */
-export const campCorner = view => (view.w > PICTURE.w ? { x: Math.floor((PICTURE.w - view.w) / 2), y: 0 }
-  : { x: Math.min(LEFT, PICTURE.w - view.w, Math.max(0, HERO_FEET.x - Math.floor(view.w / 2))), y: 0 });
+/**
+ * Coin haut-gauche de la fenêtre dans l'image ; `stage` : rangée de la fenêtre où commencent les boutons. Le chevalier au
+ * milieu si le foyer n'est pas coupé ; sur un écran court, le haut de l'image sort, jamais ses pieds.
+ */
+export const campCorner = (view, stage) => ({
+  x: view.w > PICTURE_W ? Math.floor((PICTURE_W - view.w) / 2) : Math.min(LEFT, PICTURE_W - view.w, Math.max(0, HERO_FEET.x - Math.floor(view.w / 2))),
+  y: Math.max(0, Math.ceil(HERO_FEET.y + BELOW - stage)),
+});
 
 // --- textes -------------------------------------------------------------------------------------------------
 
@@ -66,6 +79,7 @@ export function forgeView(profile) {
 // --- forge ----------------------------------------------------------------------------------------------------
 
 export const FORGE_PAUSE = 600;           // ms après un achat pendant lesquelles la forge n'en fait pas d'autre (double toucher)
+export const TOGGLE_PAUSE = 350;          // ms entre deux touchers qui ouvrent ou ferment la forge : « Fermer » est à la place de « Forge »
 const LEVELS = [1, 2, 3, 4, 5];
 
 function forgeRow(r, done) {
@@ -83,8 +97,9 @@ export class Forge {
     Object.assign(this, { panel, game, changed, later });
     this.open = false;
     this.bought = { piece: null, at: -Infinity };
+    this.pressed = -Infinity;
     panel.addEventListener('click', e => {
-      if (e.target.closest('[data-fermer]')) this.toggle(false);
+      if (e.target.closest('[data-fermer]')) this.press(false, e.timeStamp);
       const piece = e.target.closest('[data-forge]')?.dataset.forge;
       // L'heure du toucher, pas celle où la page le traite : une image longue ne sépare pas un double toucher.
       if (piece && this.open && e.timeStamp - this.bought.at >= FORGE_PAUSE) this.buy(piece, e.timeStamp);
@@ -103,6 +118,14 @@ export class Forge {
       this.bought = { piece: null, at };
       this.render();
     }, FORGE_PAUSE);
+  }
+
+  /** Bouton « Forge » ou « Fermer » touché à l'heure `at` ; le second d'un double toucher ne fait rien. Rend vrai si la forge change. */
+  press(open, at) {
+    if (open === this.open || at - this.pressed < TOGGLE_PAUSE) return false;
+    this.pressed = at;
+    this.toggle(open);
+    return true;
   }
 
   toggle(open) {
@@ -126,11 +149,12 @@ export class Forge {
 export class Camp {
   /**
    * `root` : élément #camp (boutons) ; `hero` : HeroLayers du chevalier ; `view` : fenêtre de jeu, lue à chaque image ;
-   * `camera`, `gameTarget`, `present(scène finale)` : ceux de main.js ; `leave()` : « Descendre » ; `openForge()`.
+   * `camera`, `gameTarget`, `present(scène finale)` : ceux de main.js ; `leave()` : « Descendre » ; `openForge(heure du toucher)`.
    */
   constructor({ renderer, gameTarget, camera, view, present, hero, root, game, leave, openForge }) {
     Object.assign(this, { renderer, gameTarget, camera, view, present, hero, root, game });
     this.time = 0;
+    this.stage = Infinity;        // rangée de la fenêtre où commencent les boutons (main.js, à chaque mise en page)
     this.sparks = [];
     this.meta = null;             // description de l'image, une fois arrivée
     this.loading = null;
@@ -140,15 +164,15 @@ export class Camp {
     this.onHero = { ...makeLightUniforms(), ambient: { value: HERO_AMBIENT } };
     this.shadow = new THREE.Mesh(QUAD, new THREE.MeshBasicMaterial({ map: shadowTexture(SHADOW.rx, SHADOW.ry), transparent: true, depthTest: false, depthWrite: false }));
     this.shadow.frustumCulled = false;
-    this.shadow.scale.set(2 * SHADOW.rx, 2 * SHADOW.ry, 1);
+    this.shadow.scale.set(2 * SHADOW.rx * HERO_ZOOM, 2 * SHADOW.ry * HERO_ZOOM, 1);
     this.shadow.position.set(HERO_FEET.x, -HERO_FEET.y, 0);
     this.shadow.renderOrder = 1;
-    this.sprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, this.onHero);
+    this.sprite = new Sprite(hero.texture, hero.cell.w * HERO_ZOOM, hero.cell.h * HERO_ZOOM, this.onHero);
     this.sprite.mesh.renderOrder = 2;
     this.scene.add(this.shadow, this.sprite.mesh);
     this.post = makePost(gameTarget, view, { vignette: 0 });
     root.querySelector('.k-go').addEventListener('click', leave);
-    root.querySelector('.k-forge').addEventListener('click', openForge);
+    root.querySelector('.k-forge').addEventListener('click', e => openForge(e.timeStamp));
   }
 
   /** Charge l'image, une fois. Perdue, le camp reste sur sa couleur unie : il sert quand même ; redemandée au retour suivant. */
@@ -183,13 +207,13 @@ export class Camp {
   }
 
   frame(dt) {
-    const { hero, view, renderer, meta } = this, corner = campCorner(view);
+    const { hero, view, renderer, meta } = this, corner = campCorner(view, this.stage);
     this.time += dt;
-    hero.play('idle', 0);
+    hero.play('idle', FACING[hero.source.id]);
     hero.update(dt);
     hero.draw();
-    this.sprite.resize(hero.cell.w, hero.cell.h);
-    const at = topLeftFor(HERO_FEET, hero.anchor, hero.cell.w);
+    this.sprite.resize(hero.cell.w * HERO_ZOOM, hero.cell.h * HERO_ZOOM);
+    const at = topLeftFor(HERO_FEET, { x: hero.anchor.x * HERO_ZOOM, y: hero.anchor.y * HERO_ZOOM });
     this.sprite.moveTo(at.x, at.y);
     if (meta) this.light(meta, corner);
     this.burn(dt, corner);

@@ -80,7 +80,7 @@ export class LevelScreens {
     return this.show('mort', `
       <div class="n-haut"><h2 class="n-mort">Tu es mort</h2>
         <p class="n-sous">Niveau ${level} · étage ${floor} sur ${floors}.<br>Niveaux et compétences sont perdus ; l’or et l’équipement restent.</p></div>
-      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Redescendre</button></div>`);
+      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Retour au camp</button></div>`);
   }
 
   /** Le roi est vaincu : la partie est finie. */
@@ -88,6 +88,6 @@ export class LevelScreens {
     return this.show('fin', `
       <div class="n-haut"><h2>Le Roi sans tombe est tombé</h2>
         <p class="n-sous">Donjon vaincu au niveau ${level} · ${gold} or.<br>L’or et l’équipement restent. Les morts se relèvent…</p></div>
-      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Nouvelle partie</button></div>`);
+      <div class="n-bas"><button type="button" class="n-go" data-v="ok">Retour au camp</button></div>`);
   }
 }
