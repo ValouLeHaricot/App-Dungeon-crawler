@@ -31,9 +31,9 @@ export const STYLES = {
     hands: 2, combat: 'hero-combat-epee2/', exploration: 'hero-epee2/',
     says: '3 coups rapides, parade parfaite : riposte',
     light: { gestures: 3, dmg: 7, gap: 0.58, final: 28 },
-    heavy: { gestures: 3, dmg: 14, gap: 0.6, final: 42, all: false },
-    guard: { soft: 1, stance: 1, clip: 'block' },
-    mastery: 0.06, riposte: 5,
+    heavy: { gestures: 3, dmg: 14.5, gap: 0.6, final: 43, all: false },
+    guard: { soft: 0.97, stance: 1, clip: 'block' },
+    mastery: 0.048, riposte: 5,
   },
   hache2: {
     hands: 2, combat: 'hero-combat-hache2/', exploration: 'hero-hache2/',

@@ -585,7 +585,7 @@ async function main() {
     setWorn(names) { grant(game, names); dress(game, names); bag.render(); return applyWorn(); },
     /** Mémoire GPU des textures : octets, plus grand côté, calques du héros chargés. */
     get gpu() { return gpu(); },
-    /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`). */
+    /** Part d'une pièce seule qui reste visible une fois composée avec le corps (image `frame`, direction `dir`) ; `upper` : de sa moitié haute. */
     async layerCoverage(item, dir, frame = 0) {
       const { w, h } = hero.cell;
       const saved = { ...hero.state };
@@ -601,14 +601,18 @@ async function main() {
       };
       const alone = read([item]), both = read(['corps', item]);
       let total = 0, kept = 0;
+      const rows = Array.from({ length: h }, () => [0, 0]);         // de bas en haut : [pixels, visibles]
       for (let i = 0; i < alone.length; i += 4) {
         if (!alone[i + 3]) continue;
         total++;
-        if (alone[i] === both[i] && alone[i + 1] === both[i + 1] && alone[i + 2] === both[i + 2]) kept++;
+        const row = rows[Math.floor(i / 4 / w)];
+        row[0]++;
+        if (alone[i] === both[i] && alone[i + 1] === both[i + 1] && alone[i + 2] === both[i + 2]) { kept++; row[1]++; }
       }
       hero.state = saved;
       await applyWorn();
-      return { total, kept, ratio: total ? kept / total : 0 };
+      const own = rows.filter(r => r[0]), high = own.slice(Math.floor(own.length / 2)), sum = k => high.reduce((s, r) => s + r[k], 0);
+      return { total, kept, ratio: total ? kept / total : 0, upper: total ? sum(1) / sum(0) : 0 };
     },
     /** Nombre d'images affichées depuis le chargement. */
     get frames() { return frames; },

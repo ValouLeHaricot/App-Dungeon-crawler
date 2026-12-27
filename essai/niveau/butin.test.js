@@ -243,7 +243,7 @@ test('bonus en français, tirés de l’objet lié', () => {
 
 test('niveaux : bonus et écarts du sac au niveau de chaque pièce', () => {
   assert.deepEqual([bonusText('casque_1', 2), bonusText('plastron_templier', 5), bonusText('epee_longue', 3)].map(t => t.replaceAll('\u00a0', ' ')),
-    ['+2 % de temps par geste', '+62 vie, 9 % d’armure', 'Dégâts ×1,74, brûle l’ennemi']);
+    ['+2 % de temps par geste', '+62 vie, 9 % d’armure', 'Dégâts ×1,7, brûle l’ennemi']);
   const g = newGame(1), cell = p => bagRows(g).flatMap(r => r.pieces).find(q => q.piece === p);
   g.owned = new Set(['epee_1', 'plastron_2', 'plastron_templier']);
   Object.assign(g, { levels: { epee_1: 1, plastron_2: 5, plastron_templier: 1 }, worn: ['epee_1', 'plastron_templier'] });
