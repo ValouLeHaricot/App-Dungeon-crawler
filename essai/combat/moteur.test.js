@@ -406,10 +406,8 @@ test('à deux mains, un coup finit de revenir en garde avant le suivant', () => 
   for (const worn of [['epee_longue'], ['hache_double']]) {
     const m = make({ foes: [{ id: 'king' }], worn, auto: { pick: () => 'light' } });
     m.c.start();
-    while (m.c.state.mode !== 'choose') m.step();
-    const from = m.scene.calls.length;
-    for (let i = 0; i < 60 * 4; i++) m.step();
-    const poses = m.scene.calls.slice(from).filter(c => c[0] === 'play' && c[1] === 'hero' && c[3].speed === 0).map(c => ({ clip: c[2], at: c[3].from }));
+    for (let i = 0; i < 60 * 12; i++) m.step();
+    const poses = m.scene.calls.filter(c => c[0] === 'play' && c[1] === 'hero' && c[3].speed === 0).map(c => ({ clip: c[2], at: c[3].from }));
     const { clip, end } = m.c.coups.tap;                    // premier geste d'un combat
     const last = poses.findLastIndex((p, i) => p.clip === clip && i < poses.findIndex(q => q.clip !== clip));
     assert.ok(end - poses[last].at < 0.04, `${worn} : arrêté à ${poses[last].at} sur ${end}`);

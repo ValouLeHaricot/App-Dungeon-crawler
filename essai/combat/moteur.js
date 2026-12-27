@@ -454,7 +454,7 @@ export class Combat {
       const T = i ? pace * ease * gapMul : firstT;
       const start = i ? 0 : runT;
       if (i) this.setCue(T, cueKind, g, this.cur, 'Spine02');
-      this.play('hero', m.clip, m.w, 0, i ? 0.11 : 0.14);
+      if (!last || m.w) this.play('hero', m.clip, m.w, 0, i ? 0.11 : 0.14);
       let t = start;
       let swung = false;
       while (t < T) {
@@ -512,7 +512,7 @@ export class Combat {
       this.msg('Coup final', 'perfect', 1);
       this.shot('final', 5);
       const f = this.coups.final;
-      this.play('hero', f.clip, f.w, 0, 0.12);
+      if (f.w) this.play('hero', f.clip, f.w, 0, 0.12);
       // Le tournoiement a pu abattre la créature visée : le bond du coup final porte sur la suivante.
       if (move.all) this.scene.moveTo('hero', { front: this.cur }, 0.4);
       let t = 0;
