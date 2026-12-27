@@ -2,74 +2,90 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Camera, SHOTS, STAGE, shotTarget, wideView, combatViewport } from './camera.js';
-import { PLAIN, homeOf, toWorld } from './arene.js';
+import { PLAIN, homeOf, frontOf, toWorld, toGrid } from './arene.js';
 import { gameViewport } from '../iso.js';
 
-const VIEW = { w: 393, h: 852 };                     // iPhone 15, facteur 3
-const VIEWS = [[360, 640], [360, 780], [393, 852], [440, 956], [360, 956], [440, 640], [540, 960]].map(([w, h]) => ({ w, h }));
-const SHAKE = 12;                                    // plus forte secousse du jeu (pixels de jeu)
+const VIEW = { w: 197, h: 426, scale: 6 };           // iPhone 15 : 1179 × 2556 au facteur 6
+const VIEWS = [[360, 640, 2], [360, 780, 3], [393, 852, 3], [440, 956, 3], [360, 956, 3], [440, 640, 2.625], [412, 915, 2.625], [540, 960, 2]]
+  .map(([w, h, dpr]) => combatViewport(Math.round(w * dpr), Math.round(h * dpr)));
+const SHAKE = 6;                                     // plus forte secousse du jeu (pixels de jeu)
 const CLOSE = ['final', 'scream'];
 const at = (who, box) => ({ ...toWorld(homeOf(who, 3)), ...box });
+const sheet = path => JSON.parse(readFileSync(new URL(`../../assets/${path}.json`, import.meta.url), 'utf8'));
+
+/** Rectangle qu'occupe le clip d'une planche (toutes images confondues), depuis les pieds. */
+function extent(path, clip) {
+  const { anchor: [ax, ay], anims } = sheet(path), r = anims[clip].rects.find(f => f?.length).filter(q => q[2] > 0);
+  return {
+    x0: Math.min(...r.map(q => q[4])) - ax, x1: Math.max(...r.map(q => q[4] + q[2])) - ax,
+    y0: Math.min(...r.map(q => q[5])) - ay, y1: Math.max(...r.map(q => q[5] + q[3])) - ay,
+  };
+}
+const silhouette = (path, p) => {
+  const e = extent(path, 'idle');
+  return { x0: p.x + e.x0, x1: p.x + e.x1, y0: p.y + e.y0, y1: p.y + e.y1 };
+};
+
 const hero = at('hero', { w: 60, h: 96 });
-const foes = [at(0, { w: 70, h: 100 }), at(1, { w: 60, h: 95 }), at(2, { w: 60, h: 95 })];
-const king = at(0, { w: 120, h: 140 });
-const ctx = (extra = {}) => ({ view: VIEW, backdrop: PLAIN, hero, foes, attacker: hero, target: foes[0], ...extra });
+const foes = [0, 1, 2].map(i => at(i, { w: 50, h: 100, cry: extent('monstres/ghoul/corps', 'scream') }));
+const king = at(0, { w: 106, h: 168, cry: extent('monstres/king/corps', 'scream') });
+const jailer = at(0, { w: 88, h: 126, cry: extent('monstres/jailer/corps', 'scream') });
+const ctx = (extra = {}) => ({ view: VIEW, backdrop: PLAIN, hero, target: foes[0], ...extra });
 const camera = (view, extra = {}, random = () => 0.5) =>
   new Camera({ view, backdrop: PLAIN, plan: name => shotTarget(name, ctx({ view, ...extra })), random });
 
-/** Rectangle du monde qu'occupe l'idle d'une planche (toutes images confondues), pieds en `p`. */
-function silhouette(sheet, p) {
-  const { anchor: [ax, ay], anims } = JSON.parse(readFileSync(new URL(`../../assets/${sheet}.json`, import.meta.url), 'utf8'));
-  const r = anims.idle.rects.find(f => f?.length).filter(q => q[2] > 0);
-  return {
-    x0: p.x - ax + Math.min(...r.map(q => q[4])), x1: p.x - ax + Math.max(...r.map(q => q[4] + q[2])),
-    y0: p.y - ay + Math.min(...r.map(q => q[5])), y1: p.y - ay + Math.max(...r.map(q => q[5] + q[3])),
-  };
-}
+// Tout ce qu'un plan large doit montrer : le chevalier équipé, avec chaque gardien seul ou un groupe de 3.
+const HERO = [
+  ...['corps', 'epee_1', 'hache_bucheron', 'bouclier_1'].map(f => `hero-combat/${f}`),
+  ...['epee2/corps', 'epee2/epee_longue', 'hache2/corps', 'hache2/hache_double'].map(f => `hero-combat-${f}`),
+].map(f => silhouette(f, hero));
+const CASTS = Object.entries({
+  roi: [silhouette('monstres/king/corps', foes[0])],
+  geôlier: [silhouette('monstres/jailer/corps', foes[0])],
+  'groupe de 3': ['ghoul', 'skeleton'].flatMap(id => foes.map(p => silhouette(`monstres/${id}/corps`, p))),
+}).map(([name, list]) => ({ name, crown: Math.min(...list.map(b => b.y0)), boxes: [...HERO, ...list] }));
 
-test('caméra en arrière : zoom 1 pour tous les plans, 2 pour le coup final et le cri', () => {
-  for (const name of SHOTS) assert.equal(shotTarget(name, ctx()).zoom, CLOSE.includes(name) ? 2 : 1, name);
-  assert.equal(shotTarget('scream', ctx({ target: king })).zoom, 2);
-  // Tous les plans en arrière sont le même : le décor ne glisse pas pendant le combat.
-  for (const name of SHOTS.filter(n => !CLOSE.includes(n))) assert.deepEqual(shotTarget(name, ctx({ foes: foes.slice(1), target: foes[2] })), shotTarget('wide', ctx()), name);
+test('caméra en arrière : un seul plan, au zoom 1 ; le coup final et le cri s’en rapprochent d’un tiers au plus', () => {
+  for (const view of VIEWS) {
+    for (const name of SHOTS) {
+      for (const target of [foes[0], jailer, king]) {
+        const t = shotTarget(name, ctx({ view, target })), px = t.zoom * view.scale;
+        assert.ok(Math.abs(px - Math.round(px)) < 1e-9, `${name} : ${px} pixels d’écran par pixel du monde`);
+        if (!CLOSE.includes(name)) assert.deepEqual(t, shotTarget('wide', ctx({ view })), name);
+        else assert.ok(t.zoom >= 1 && t.zoom <= 1.41, `${name} : zoom ${t.zoom}`);
+      }
+    }
+    assert.ok(shotTarget('final', ctx({ view })).zoom >= 1.25);
+  }
+  assert.equal(shotTarget('wide', ctx()).zoom, 1);
+  assert.equal(shotTarget('final', ctx()).zoom, 8 / 6);
 });
 
-test('tout écran de 360 à 440 × 640 à 956 : l’image couvre la largeur, marge de secousse comprise, et chacun tient dans la bande d’action', () => {
-  // Tous personnages, pièces et images confondus : une seule boîte à garder à l'écran.
-  const all = cast().reduce((r, b) => ({ x0: Math.min(r.x0, b.x0), x1: Math.max(r.x1, b.x1), y0: Math.min(r.y0, b.y0), y1: Math.max(r.y1, b.y1) }));
-  let smallest = Infinity;
+test('iPhone 15 : un pixel du jeu fait 6 pixels de l’écran, deux fois plus gros que l’étage', () => {
+  assert.deepEqual(combatViewport(1179, 2556), { scale: 6, w: 197, h: 426 });
+  assert.equal(combatViewport(1179, 2556).scale, 2 * gameViewport(1179, 2556).scale);
+});
+
+test('tout écran de 360 à 440 × 640 à 956 : personnages aussi gros, décor couvrant, chacun entier entre la barre et l’interface', () => {
   for (const dpr of [2, 2.625, 3, 3.5]) {
     for (let w = 360; w <= 440; w++) {
       for (let h = 640; h <= 956; h++) {
-        const view = combatViewport(Math.round(w * dpr), Math.round(h * dpr)), v = wideView(view, PLAIN);
+        const view = combatViewport(Math.round(w * dpr), Math.round(h * dpr)), css = dpr / view.scale;     // pixels du monde par pixel CSS
         const label = `${w} × ${h} à ${dpr} : ${view.w} × ${view.h} au facteur ${view.scale}`;
-        if (v.x0 < SHAKE || v.x0 + view.w > PLAIN.w - SHAKE) assert.fail(`bord visible, ${label}`);
-        if (all.x0 < v.x0 || all.x1 > v.x0 + view.w || all.y0 < v.y0 + STAGE.top * view.h || all.y1 > v.y0 + STAGE.bottom * view.h) assert.fail(`personnage coupé, ${label}`);
-        if (dpr === 3) smallest = Math.min(smallest, view.scale);
+        if (view.scale / dpr < 5 / 3) assert.fail(`plus petit que la taille 2, ${label}`);
+        const tall = 112 / view.w;                    // chevalier, en part de la largeur : 0,57 sur la maquette
+        if (tall < 0.5 || tall > 0.63) assert.fail(`chevalier à ${tall.toFixed(2)} de la largeur, ${label}`);
+        // Barre du monstre et boutons (pixels CSS) ; encoche et barre d'accueil sur les écrans qui en ont.
+        const [notch, home] = h >= 659 ? [59, 34] : [0, 0];
+        for (const { name, crown, boxes } of CASTS) {
+          const v = wideView(view, PLAIN, crown);
+          if (v.x0 < SHAKE || v.x0 + view.w > PLAIN.w - SHAKE || v.y0 < SHAKE) assert.fail(`bord visible, ${label}`);
+          const top = v.y0 + (notch + 36) * css, bottom = v.y0 + (h - home - 90) * css;
+          for (const b of boxes) {
+            if (b.x0 < v.x0 || b.x1 > v.x0 + view.w || b.y0 < top || b.y1 > bottom) assert.fail(`${name}, coupé : ${JSON.stringify(b)}, ${JSON.stringify(v)}, ${label}`);
+          }
+        }
       }
-    }
-  }
-  assert.equal(smallest, 3, 'un iPhone garde ses pixels de 3, barres du navigateur comprises');
-  assert.deepEqual(combatViewport(1179, 2556), gameViewport(1179, 2556));
-  assert.deepEqual(combatViewport(1290, 2217), { scale: 3, w: 430, h: 739 });
-});
-
-/** Tout ce qu'un plan large doit montrer : chevalier équipé, et chaque créature à chaque place qu'elle peut avoir. */
-const cast = () => [
-  silhouette('hero-combat/corps', hero), silhouette('hero-combat/epee_1', hero), silhouette('hero-combat/bouclier_1', hero),
-  ...['epee2/corps', 'epee2/epee_longue', 'hache2/corps', 'hache2/hache_double'].map(f => silhouette(`hero-combat-${f}`, hero)),
-  ...['ghoul', 'skeleton', 'jailer', 'king'].map(id => silhouette(`monstres/${id}/corps`, foes[0])),
-  ...['ghoul', 'skeleton'].flatMap(id => [1, 2].map(i => silhouette(`monstres/${id}/corps`, foes[i]))),
-];
-
-test('plan large : chevalier et 3 monstres (roi compris), épée comprise, dans la bande d’action', () => {
-  const actors = cast();
-  for (const view of VIEWS) {
-    const v = wideView(view, PLAIN);
-    for (const b of actors) {
-      const seen = `${view.w} × ${view.h} : ${JSON.stringify(b)}`;
-      assert.ok(b.x0 >= v.x0 && b.x1 <= v.x0 + view.w, `largeur, ${seen}`);
-      assert.ok(b.y0 >= v.y0 + STAGE.top * view.h && b.y1 <= v.y0 + STAGE.bottom * view.h, `hauteur, ${seen}`);
     }
   }
 });
@@ -77,13 +93,13 @@ test('plan large : chevalier et 3 monstres (roi compris), épée comprise, dans 
 test('aucun plan, secousse comprise, ne montre un bord de l’image', () => {
   for (const view of [...VIEWS, combatViewport(750, 1334), combatViewport(1290, 2217), combatViewport(1179, 1977)]) {
     for (const name of SHOTS) {
-      for (const target of [...foes, king]) {
+      for (const target of [...foes, jailer, king]) {
         for (const [rx, ry] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
           let n = 0;
           const cam = camera(view, { target }, () => (n++ % 2 ? ry : rx));
           cam.shot(name, 5);
           for (let i = 0; i < 90; i++) {
-            cam.shake(i % 2 ? 24 : 12);
+            cam.shake(i % 2 ? 12 : 6);
             cam.update(1 / 30);
             const { x, y } = cam.topLeft, w = view.w / cam.zoom;
             assert.ok(x >= 0 && x + w <= PLAIN.w && y >= 0, `${view.w} × ${view.h}, ${name} : ${x}, ${y}, zoom ${cam.zoom}`);
@@ -95,21 +111,36 @@ test('aucun plan, secousse comprise, ne montre un bord de l’image', () => {
   }
 });
 
-test('coup final : chevalier et cible dans le cadre ; cri : la créature entière', () => {
-  for (const view of [{ w: 360, h: 780 }, VIEW, { w: 440, h: 956 }]) {
+test('coup final : chevalier et cible dans le cadre ; cri : la créature entière, bras ouverts', () => {
+  for (const view of VIEWS) {
     const seen = (t, x, y) => ({ x: (x - t.x) * t.zoom + view.w / 2, y: (y - t.y) * t.zoom + view.h / 2 });
-    const near = { ...hero, x: foes[0].x - 64, y: foes[0].y + 32 };
-    const f = shotTarget('final', ctx({ view, hero: near, attacker: near }));
-    for (const a of [near, foes[0]]) {
-      const p = seen(f, a.x, a.y - a.h / 2);
-      assert.ok(p.x > 40 && p.x < view.w - 40 && p.y > view.h * 0.15 && p.y < view.h * STAGE.bottom, JSON.stringify(p));
+    for (const foe of [...foes, king]) {
+      const near = { ...hero, ...toWorld(frontOf(toGrid(foe), 'hero', foe === king ? 1.3 : 1)) };
+      const f = shotTarget('final', ctx({ view, hero: near, target: foe }));
+      for (const a of [near, foe]) {
+        const p = seen(f, a.x, a.y - a.h / 2);
+        assert.ok(p.x > 20 && p.x < view.w - 20 && p.y > view.h * 0.12 && p.y < view.h * STAGE.bottom, JSON.stringify(p));
+      }
     }
-    const s = shotTarget('scream', ctx({ view, target: king }));
-    assert.ok(seen(s, king.x, king.y - king.h).y > view.h * STAGE.top && seen(s, king.x, king.y).y < view.h * 0.67);
+    for (const foe of [jailer, king]) {
+      const s = shotTarget('scream', ctx({ view, target: foe })), a = seen(s, foe.x + foe.cry.x0, foe.y + foe.cry.y0), b = seen(s, foe.x + foe.cry.x1, foe.y);
+      assert.ok(a.x >= 0 && b.x <= view.w && a.y > view.h * 0.08 && b.y < view.h * 0.8, JSON.stringify([view, a, b]));
+    }
   }
 });
 
-test('un plan atteint sa cible ; à l\'arrêt le zoom est entier, pendant le mouvement il ne l\'est pas', () => {
+test('image dessinée : pixels entiers du monde, autour de ce que la caméra montre', () => {
+  const cam = camera(VIEW);
+  cam.shot('final', 3);
+  for (let i = 0; i < 120; i++) {
+    cam.update(1 / 60);
+    const { base, topLeft: tl, zoom } = cam;
+    assert.ok(Number.isInteger(base.x) && Number.isInteger(base.y));
+    assert.ok(tl.x >= base.x && tl.y >= base.y && tl.x + VIEW.w / zoom <= base.x + VIEW.w + 1 && tl.y + VIEW.h / zoom <= base.y + VIEW.h + 1);
+  }
+});
+
+test('un plan atteint sa cible ; à l\'arrêt, pixels du monde égaux à l’écran', () => {
   const plan = name => shotTarget(name, ctx());
   const cam = new Camera({ view: VIEW, backdrop: PLAIN, plan, random: () => 0.5 });
   assert.equal(cam.zoom, 1);
@@ -123,10 +154,10 @@ test('un plan atteint sa cible ; à l\'arrêt le zoom est entier, pendant le mou
   assert.equal(cam.zoom, t.zoom);
   assert.deepEqual(cam.pos, { x: t.x, y: t.y });
   assert.equal(cam.moving, false);
-  assert.ok(zooms.slice(0, 10).every(z => !Number.isInteger(z)), 'zoom interpolé au début du mouvement');
-  // Au zoom entier, le coin de la fenêtre tombe sur un pixel de jeu entier.
-  const tl = cam.topLeft;
-  assert.ok(Number.isInteger(tl.x * cam.zoom) && Number.isInteger(tl.y * cam.zoom));
+  assert.ok(zooms.slice(0, 10).every((z, i) => z > 1 && z < t.zoom && z > (zooms[i - 1] ?? 1)), 'zoom interpolé au début du mouvement');
+  // À l'arrêt, le coin de la fenêtre tombe sur un pixel d'écran entier.
+  const tl = cam.topLeft, px = cam.zoom * VIEW.scale;
+  for (const v of [tl.x * px, tl.y * px]) assert.ok(Math.abs(v - Math.round(v)) < 1e-6);
 });
 
 test('la caméra suit un acteur qui bouge pendant le gros plan', () => {

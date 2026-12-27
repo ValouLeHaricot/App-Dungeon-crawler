@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { backdropFor, BACKDROP_NAMES, PLAIN, HERO_FEET, FOE_FEET, homeOf, gazeOf, frontOf, entranceOf, asideFor, toWorld as at, toGrid } from './arene.js';
-import { wideView } from './camera.js';
+import { wideView, combatViewport } from './camera.js';
 
+const NARROW = wideView({ w: 180, h: 390 }, PLAIN);
 const index = JSON.parse(readFileSync(new URL('../../assets/fonds/index.json', import.meta.url), 'utf8'));
 /** `b` est-il, depuis `a` (grille), dans la direction du regard `g` ? */
 const facing = (a, b, g) => {
@@ -27,13 +28,13 @@ test('l’index livré : crypte présente, noms connus ; sans lui, un fond uni �
   assert.ok(PLAIN.torches.length > 0);
 });
 
-test('pieds de la maquette à ± 6 px, dans la vue de 393 × 852', () => {
-  const v = wideView({ w: 393, h: 852 }, index.crypte);
+test('pieds de la maquette à ± 14 px (elle est composée sans interface), dans la vue de 393 × 852', () => {
+  const v = wideView(combatViewport(1179, 2556), index.crypte);
   const seen = who => { const p = at(homeOf(who, 3)); return [p.x - v.x0, p.y - v.y0]; };
-  const mockup = { hero: [95, 500], 0: [285, 395], 1: [215, 360], 2: [345, 358] };
+  const mockup = { hero: [47, 300], 0: [136, 249], 1: [80, 211], 2: [181, 208] };
   for (const [who, [x, y]] of Object.entries(mockup)) {
     const p = seen(who === 'hero' ? who : +who);
-    assert.ok(Math.abs(p[0] - x) <= 6 && Math.abs(p[1] - y) <= 6, `${who} : ${p}`);
+    assert.ok(Math.abs(p[0] - x) <= 14 && Math.abs(p[1] - y) <= 14, `${who} : ${p}`);
   }
   assert.throws(() => homeOf(1, 1));
 });
@@ -50,7 +51,7 @@ test('place d’attaque : face à la cible, sur l’axe des regards, quel que so
     const t = homeOf(i, 3), p = frontOf(t, 'hero', 1), a = at(t), b = at(p);
     assert.ok(facing(p, t, gazeOf('hero')));
     assert.ok(b.x < a.x && b.y > a.y, 'le chevalier frappe d’en bas à gauche, dessiné devant sa cible');
-    assert.ok(a.x - b.x > 45 && a.x - b.x < 85, `à portée d’épée, sans recouvrir la cible (${a.x - b.x} px)`);
+    assert.ok(a.x - b.x > 45 && a.x - b.x < 70, `à portée d’épée, sans recouvrir la cible (${a.x - b.x} px)`);
   }
   const h = homeOf('hero', 1), near = at(frontOf(h, 0, 1)), far = at(frontOf(h, 0, 1.3)), me = at(h);
   assert.ok(near.x > me.x && near.y < me.y, 'la créature frappe d’en haut à droite, derrière le chevalier');
@@ -66,10 +67,10 @@ test('un monstre sur la place d’attaque du chevalier s’écarte ; les autres 
       if (!aside) continue;
       moved.push([target, other]);
       const s = at(spot), a = at(aside);
-      assert.ok(Math.abs(a.x - s.x) >= 45 && Math.abs(a.y - s.y) >= 30, `il laisse la place (${a.x - s.x}, ${a.y - s.y})`);
-      // Il reste à l'écran du plus étroit (360 px) et ne cache pas la cible.
-      assert.ok(a.x + 20 <= wideView({ w: 360, h: 780 }, PLAIN).x0 + 360);
-      assert.ok(a.y - 70 > at(homeOf(target, 3)).y);
+      assert.ok(Math.abs(a.x - s.x) >= 45 && Math.abs(a.y - s.y) >= 24, `il laisse la place (${a.x - s.x}, ${a.y - s.y})`);
+      // Il reste à l'écran du plus étroit (180 px du monde) et ne cache pas la cible.
+      assert.ok(a.x + 12 <= NARROW.x0 + 180);
+      assert.ok(a.y - 60 > at(homeOf(target, 3)).y);
     }
   }
   assert.deepEqual(moved, [[2, 0]]);
@@ -78,7 +79,9 @@ test('un monstre sur la place d’attaque du chevalier s’écarte ; les autres 
 test('le chevalier entre par le bas à gauche, hors de l’écran, dans la direction de son regard', () => {
   const from = entranceOf(), home = homeOf('hero', 1);
   assert.ok(facing(from, home, gazeOf('hero')));
-  for (const w of [360, 393, 440]) assert.ok(at(from).x + 30 < wideView({ w, h: 852 }, PLAIN).x0, `${w} px`);
+  for (const w of [180, 197, 220]) assert.ok(at(from).x + 45 < wideView({ w, h: 426 }, PLAIN).x0, `${w} px`);
+  // … et sa place d'attaque la plus à gauche le montre presque entier, même sur l'écran le plus étroit.
+  for (const i of [0, 1, 2]) assert.ok(at(frontOf(homeOf(i, 3), 'hero', 1)).x - 16 >= NARROW.x0, `devant ${i}`);
 });
 
 test('pieds : pixels entiers du décor', () => {

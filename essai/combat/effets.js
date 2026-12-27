@@ -3,7 +3,7 @@
 // en pixels du monde (un effet zoomé grossit avec la caméra, en blocs nets), aux couleurs de la palette,
 // non éclairé (les étincelles et les chiffres brillent ; le sang au sol est sombre de lui-même).
 // D'après les effets de La Crypte (src/render/fx.js), redessinés en pixels.
-// La caméra reste en arrière (zoom 1) : chiffres, anneau et étincelles sont en gros pixels (BIG), lisibles au pouce.
+// Chiffres et flèches sont en gros pixels (BIG), à l'échelle des personnages.
 import * as THREE from 'three';
 import { FLATNESS, TRAIL } from './arene.js';
 
@@ -162,7 +162,7 @@ class Flat {
   dispose() { this.mesh.parent?.remove(this.mesh); this.mat.dispose(); }
 }
 
-const SPREAD = 1.5;               // gerbes : vitesse et gravité, pour qu'elles se voient de loin
+const SPREAD = 1.25;              // gerbes : vitesse et gravité
 const MAX_PARTICLES = 700, MAX_DECALS = 240;
 
 export class Effects {
@@ -354,7 +354,7 @@ export class Effects {
     if (!cue || !rg.at) return;
     const p = rg.at();
     const foe = cue.kind === 'foe';
-    const RIN = 20;
+    const RIN = 16;
     // L'anneau extérieur se resserre jusqu'à l'anneau de la cible à l'instant idéal (La Crypte :
     // échelle max(0,8 ; 1 + 1,9 k), k = temps restant / délai).
     const k = cue.T > 0 ? (cue.T - cue.t) / cue.T : 0;

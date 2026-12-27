@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FLASH, WIPE, BLOCK, cellOrder, coverAt, phaseAt, covered } from './transition.js';
+import { FLASH, WIPE, blockFor, cellOrder, coverAt, phaseAt, covered } from './transition.js';
 
 test('durées : flash blanc 0,15 s, volet 0,6 s', () => {
   assert.equal(FLASH, 0.15);
@@ -26,7 +26,9 @@ test('sortie : le volet couvre l’écran de combat, puis se retire sur la salle
 });
 
 test('damier : ordre de chaque case dans [0, 1[, rien couvert à 0, tout à 1', () => {
-  const cols = Math.ceil(393 / BLOCK), rows = Math.ceil(852 / BLOCK);
+  assert.equal(blockFor(393), 6);
+  assert.equal(blockFor(197), 3, 'au combat, même taille à l’écran');
+  const cols = Math.ceil(393 / 6), rows = Math.ceil(852 / 6);
   const order = cellOrder(cols, rows);
   assert.equal(order.length, cols * rows);
   assert.ok(order.every(v => v >= 0 && v < 1));

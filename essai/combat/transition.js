@@ -6,7 +6,9 @@
 
 export const FLASH = 0.15;        // s
 export const WIPE = 0.6;          // s
-export const BLOCK = 6;           // pixels de jeu par case du damier
+export const COLS = 64;           // cases du damier en largeur, environ : même grain à l'étage et au combat, dont les pixels sont plus gros
+/** Côté d'une case, en pixels de jeu, sur une image de `w` pixels de large. */
+export const blockFor = w => Math.max(1, Math.round(w / COLS));
 const WHITE = '#faf4de';          // couleurs de la palette : la plus claire, la plus sombre
 const DARK = '#03030b';
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -70,8 +72,9 @@ export class Transition {
       this.size = { w, h };
       this.canvas.width = w;
       this.canvas.height = h;
-      this.cols = Math.ceil(w / BLOCK);
-      this.rows = Math.ceil(h / BLOCK);
+      this.block = blockFor(w);
+      this.cols = Math.ceil(w / this.block);
+      this.rows = Math.ceil(h / this.block);
       this.order = cellOrder(this.cols, this.rows);
     }
     this.draw();
@@ -137,7 +140,7 @@ export class Transition {
       else {
         for (let y = 0; y < this.rows; y++) {
           for (let x = 0; x < this.cols; x++) {
-            if (covered(this.order[y * this.cols + x], p)) ctx.fillRect(x * BLOCK, y * BLOCK, BLOCK, BLOCK);
+            if (covered(this.order[y * this.cols + x], p)) ctx.fillRect(x * this.block, y * this.block, this.block, this.block);
           }
         }
       }

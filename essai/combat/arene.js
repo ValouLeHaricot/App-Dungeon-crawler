@@ -4,24 +4,24 @@
 // l'image, depuis son coin haut-gauche : les pieds, les torches et la caméra s'y repèrent. Le moteur, lui, compte en
 // cases d'une grille : `toGrid` et `toWorld` font la conversion, ici seulement.
 //
-// Vue en arrière, façon Pokémon : le chevalier de dos en bas à gauche, les monstres en haut à droite, face à face le
-// long d'une diagonale. Tout ce qui dépend de l'angle de vue des planches de combat est ici, dans « Prise de vue » ; la
+// Caméra à hauteur des yeux, en arrière, façon Pokémon : le chevalier de dos en bas à gauche, grand comme la moitié de
+// l'écran en largeur, les monstres plus haut à droite, face à face le long d'une diagonale. Tout ce qui dépend de l'angle de vue des planches de combat est ici, dans « Prise de vue » ; la
 // direction rendue, la taille et les pieds de chaque personnage se lisent dans sa planche (scene.js, Actor).
 
 // --- prise de vue ------------------------------------------------------------------------------------
 /** Une case de la grille du moteur : demi-largeur et demi-hauteur à l'écran (le sol est vu en raccourci). */
-export const GROUND = { x: 80, y: 40 };
+export const GROUND = { x: 80, y: 24 };
 /** Raccourci du sol : hauteur d'un cercle posé par terre, pour une largeur de 1. */
 export const FLATNESS = GROUND.y / GROUND.x;
 /** Pieds des personnages (points d'ancre), dans l'image. L'axe des regards va du chevalier au premier monstre. */
-export const HERO_FEET = { x: 185, y: 510 };
-export const FOE_FEET = [{ x: 375, y: 405 }, { x: 305, y: 370 }, { x: 435, y: 368 }];
+export const HERO_FEET = { x: 163, y: 304 };
+export const FOE_FEET = [{ x: 253, y: 262 }, { x: 200, y: 214 }, { x: 292, y: 212 }];
 /** Hauteurs du corps (noms d'os du moteur), en parts de la hauteur debout. */
 export const BODY = { Head: 0.85, Spine02: 0.55 };
 /** Pixels sous le point d'ancre du chevalier : son pied avancé. */
-export const UNDER_HERO = 22;
+export const UNDER_HERO = 4;
 /** Ombre de contact sous un personnage de taille 1 (demi-axes, pixels). */
-export const SHADOW = { rx: 30, ry: 9 };
+export const SHADOW = { rx: 28, ry: 7 };
 /** Pixels par mètre de La Crypte (hauteur des sauts) ; le chevalier fait ≈ 1,85 m. */
 export const METER = 60;
 /** Point de contact des lames : depuis la poitrine du chevalier, vers son regard, et vers le haut. */
@@ -31,9 +31,9 @@ export const TRAIL = { x: 6, r: 34 };
 /** Pas de côté ou en arrière d'une esquive. */
 export const DODGE = 22;
 /** Lueur des torches peintes au sol (hauteur dans l'image, rayon, intensité), et appoint sur le chevalier (hauteur, rayon, intensité). */
-export const TORCHLIGHT = { y: 250, r: 340, k: 1.15 };
+export const TORCHLIGHT = { y: 190, r: 255, k: 1.15 };
 export const FILL = { up: 32, r: 150, k: 1.6 };
-const REACH = 64;                       // place d'attaque : pixels en largeur jusqu'à la cible, × taille (les sprites ne se chevauchent pas)
+const REACH = 58;                       // place d'attaque : pixels en largeur jusqu'à la cible, × taille (les sprites ne se chevauchent pas)
 
 /** Point de la grille → pixels du monde. */
 export const toWorld = ({ gx, gy }) => ({ x: (gx - gy) * GROUND.x, y: (gx + gy) * GROUND.y });
@@ -62,11 +62,11 @@ function along(p, dx) {
 /** Décor de chaque étage. */
 export const BACKDROP_NAMES = ['crypte', 'geoles', 'trone'];
 /** Sans image (pas encore arrivée, ou perdue) : un fond uni aux mesures des décors, torches là où celui de la crypte les a. */
-export const PLAIN = { w: 573, h: 860, top: 10, fill: '#0d080a', torches: [{ x: 204, y: 129 }, { x: 414, y: 130 }] };
+export const PLAIN = { w: 430, h: 464, top: 6, fill: '#0d080a', torches: [{ x: 153, y: 97 }, { x: 310, y: 97 }] };
 
 const ENTRANCE = 180;                   // pixels en largeur que le chevalier parcourt en entrant
-const CROWDED = { x: 45, y: 30 };       // pixels : un monstre plus près que ça de la place d'attaque gêne le chevalier
-const ASIDE = { x: 56, y: 48 };         // … et s'écarte d'autant, vers le bas à droite
+const CROWDED = { x: 45, y: 24 };       // pixels : un monstre plus près que ça de la place d'attaque gêne le chevalier
+const ASIDE = { x: 50, y: 44 };         // … et s'écarte d'autant, vers le bas à droite
 
 /** Nom du décor de l'étage `floorIndex` ; `index` (assets/fonds/index.json) : les décors livrés, la crypte sert aux autres. */
 export function backdropFor(floorIndex, index = null) {

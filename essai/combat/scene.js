@@ -25,14 +25,14 @@ import { STYLES, styleOf, statsFor } from './styles.js';
 import { makeRng } from '../regles/util.js';
 import { ENEMIES } from '../regles/data.js';
 
-const SHAKE_PX = 40;              // tremblement : pixels de jeu par unité de La Crypte
+const SHAKE_PX = 20;              // tremblement : pixels de jeu par unité de La Crypte
 const LOOPS = new Set(['idle', 'walk', 'run']);
 // Éclairage des personnages, accordé au décor peint : une ambiance chaude, la lueur de chaque torche peinte qui descend
 // sur le sol devant elle (`y` : hauteur dans l'image, rayon, intensité), et une lumière d'appoint sur le chevalier : il
 // montre son dos à la lumière cuite de face et se tient le plus loin des torches ; sans elle il paraît plus sombre que
 // les créatures (arene.js : TORCHLIGHT, FILL). L'image, elle, porte déjà sa lumière : elle est montrée telle quelle.
 const AMBIENT = new THREE.Color(0.76, 0.6, 0.49);
-const HALO = { r: 11 * DK, k: 0.32 };   // halo discret autour des flammes peintes (rayon, intensité)
+const HALO = { r: 8 * DK, k: 0.32 };   // halo discret autour des flammes peintes (rayon, intensité)
 const BACKDROP_WAIT = 500;        // ms : tout le reste prêt, le décor en retard n'est plus attendu ; il viendra en cours de combat
 const ASIDE_TIME = 0.3;           // s : un monstre s'écarte devant le chevalier, et revient
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels de flamme émissifs autour de chaque point
@@ -97,7 +97,17 @@ class Actor {
     const idle = layers.meta.anims.idle.rects[this.dir].filter(r => r[2] > 0);
     this.h = Math.round(layers.anchor.y - Math.min(...idle.map(r => r[5])));
     this.w = Math.round(Math.max(...idle.map(r => r[2])) * 0.8);
+    this.cry = this.has('scream') ? this.extent('scream') : null;
     this.face = gazeOf(key);
+  }
+
+  /** Place que prend `clip`, toutes images confondues, depuis les pieds (corps seul). */
+  extent(clip) {
+    const { layers: { meta, anchor } } = this, r = meta.anims[clip].rects[this.dir].filter(q => q[2] > 0);
+    return {
+      x0: Math.min(...r.map(q => q[4])) - anchor.x, x1: Math.max(...r.map(q => q[4] + q[2])) - anchor.x,
+      y0: Math.min(...r.map(q => q[5])) - anchor.y, y1: Math.max(...r.map(q => q[5] + q[3])) - anchor.y,
+    };
   }
 
   has(clip) { return !!this.layers.meta.anims[clip]; }
@@ -321,11 +331,13 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
 
       let combat = null;
       const actor = k => actors[k];
-      const box = a => ({ x: a.feet.x, y: a.feet.y, w: a.w, h: a.h });
+      const box = a => ({ x: a.feet.x, y: a.feet.y, w: a.w, h: a.h, cry: a.cry });
+      const crown = Math.min(...foeActors.map(a => toWorld(a.home).y - a.h));
+      const shown = { get w() { return GAME.w; }, get h() { return GAME.h; }, get scale() { return view().scale; } };
       const camera = new Camera({
-        view: GAME,
+        view: shown,
         backdrop: PLAIN,              // mêmes mesures pour tous les décors
-        plan: name => shotTarget(name, { view: GAME, backdrop: PLAIN, hero: box(actors.hero), target: box(actors[combat ? combat.cur : 0]) }),
+        plan: name => shotTarget(name, { view: shown, backdrop: PLAIN, crown, hero: box(actors.hero), target: box(actors[combat ? combat.cur : 0]) }),
       });
       let flash = 0;
       const blade = () => {
@@ -526,11 +538,12 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         const s = Math.floor(time * 12);
         if (s !== flickerStep) { flickerStep = s; flicker = torchFlicker(s, place.torches.length); }
         lights.forEach(l => l.set(0, 0, 0, 0));
+        const base = camera.base;
         place.torches.forEach((t, i) => {
-          const f = flicker[i] ?? 1, at = camera.toScreen(t.x, t.y);
+          const f = flicker[i] ?? 1;
           lights[i].set(t.x, TORCHLIGHT.y, TORCHLIGHT.r, TORCHLIGHT.k * (0.7 + 0.3 * f));
           colors[i].copy(TORCH);
-          post.uniforms.glows.value[i].set(at.x, at.y, HALO.r * (0.8 + 0.2 * f) * camera.zoom, backdrop ? HALO.k * f : 0);
+          post.uniforms.glows.value[i].set(t.x - base.x, t.y - base.y, HALO.r * (0.8 + 0.2 * f), backdrop ? HALO.k * f : 0);
         });
         // Lumière d'appoint sur le chevalier (comme la lumière qui le suit en exploration).
         const hf = actors.hero.feet, fill = place.torches.length;
@@ -556,11 +569,15 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
           mesh.position.set(Math.round(f.x), -Math.round(f.y), 0);
           mesh.material.opacity = a.down ? 0 : 1 / (1 + a.lift / 40);
         }
-        const tl = camera.topLeft, z = camera.zoom;
-        camera3.left = tl.x; camera3.right = tl.x + GAME.w / z;
-        camera3.top = -tl.y; camera3.bottom = -(tl.y + GAME.h / z);
+        // Le monde au zoom 1 dans l'image de jeu ; la passe finale en agrandit la partie que la caméra montre.
+        const { base, topLeft: tl, zoom: z } = camera;
+        camera3.left = base.x; camera3.right = base.x + GAME.w;
+        camera3.top = -base.y; camera3.bottom = -(base.y + GAME.h);
         camera3.updateProjectionMatrix();
         post.uniforms.size.value.set(GAME.w, GAME.h);
+        const u = (tl.x - base.x) / GAME.w, v = 1 - (tl.y - base.y) / GAME.h, uv = post.mesh.geometry.attributes.uv;
+        uv.setXY(0, u, v).setXY(1, u + 1 / z, v).setXY(2, u, v - 1 / z).setXY(3, u + 1 / z, v - 1 / z);
+        uv.needsUpdate = true;
         renderer.setRenderTarget(gameTarget);
         renderer.clear();
         renderer.render(scene, camera3);
@@ -590,7 +607,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
       // Luminance moyenne (0–255) de chaque acteur vivant tel qu'il est à l'écran : ses pixels opaques
       // (cible de composition), lus dans l'image de jeu (vérification de l'éclairage).
       const luminance = () => {
-        const W = GAME.w, H = GAME.h;
+        const W = GAME.w, H = GAME.h, base = camera.base;
         const game = new Uint8Array(W * H * 4);
         renderer.readRenderTargetPixels(gameTarget, 0, 0, W, H, game);
         const out = {};
@@ -603,8 +620,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
           for (let cy = 0; cy < h; cy++) {
             for (let cx = 0; cx < w; cx++) {
               if (px[((h - 1 - cy) * w + cx) * 4 + 3] < 128) continue;
-              const sc = camera.toScreen(a.sprite.x + cx + 0.5, a.sprite.y + cy + 0.5);
-              const sx = Math.floor(sc.x), sy = Math.floor(sc.y);
+              const sx = a.sprite.x + cx - base.x, sy = a.sprite.y + cy - base.y;
               if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
               const j = ((H - 1 - sy) * W + sx) * 4;
               sum += 0.299 * game[j] + 0.587 * game[j + 1] + 0.114 * game[j + 2];
