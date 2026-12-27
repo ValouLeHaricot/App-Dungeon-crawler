@@ -327,7 +327,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
       await Promise.race([painted, new Promise(done => { setTimeout(done, BACKDROP_WAIT); })]);
 
       const floorOrder = 1;           // taches de sang : sur le décor, sous les ombres (2) et les acteurs
-      effects = new Effects(scene, { floorOrder, topOrder: 1000 });
+      effects = new Effects(scene, { floorOrder, topOrder: 1000, span: () => [camera.topLeft.x, camera.topLeft.x + GAME.w / camera.zoom] });
       ui = new CombatUI(layer, { onAct: id => combat?.act(id) });
       layer.hidden = false;
 
@@ -552,7 +552,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         // Lumière d'appoint sur le chevalier (comme la lumière qui le suit en exploration).
         const hf = actors.hero.feet, fill = place.torches.length;
         lights[fill].set(hf.x, hf.y - FILL.up, FILL.r, FILL.k * (0.9 + 0.1 * (flicker[0] ?? 1)));
-        colors[fill].setRGB(1.0, 0.68, 0.38);
+        colors[fill].setRGB(1.0, 0.84, 0.66);
         post.uniforms.flash.value.set(0.5, 0.06, 0.04).multiplyScalar(0.12 * Math.min(1.5, flash));   // La Crypte : flash × (0,5 ; 0,06 ; 0,04), adouci (sans le bloom)
         if (result && !closing && (endT += dt) > 0.6) {
           closing = true;
