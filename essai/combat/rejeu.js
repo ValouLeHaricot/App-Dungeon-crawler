@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { heroStats } from '../regles/regles.js';
+import { strikesFrom } from './styles.js';
 import { profileFor } from '../regles/equipement.js';
 import { makeRng } from '../regles/util.js';
 
@@ -10,7 +11,7 @@ const clipsOf = path => new Set(Object.keys(sheet(path).anims));
 const FOE_CLIPS = Object.fromEntries(['ghoul', 'skeleton', 'jailer', 'king'].map(id => [id, clipsOf(`monstres/${id}/`)]));
 
 /** Table des coups livrée avec les planches de combat du dossier `folder`. */
-export const strikesOf = folder => sheet(folder).coups;
+export const strikesOf = folder => strikesFrom(sheet(folder));
 
 /** Scène sans rendu : `note(méthode, arguments)` reçoit chaque appel ; `has` répond d'après les planches livrées. */
 export function blindScene(foes, heroFolder, note = () => {}) {

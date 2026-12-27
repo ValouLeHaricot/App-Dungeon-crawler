@@ -50,6 +50,7 @@ const INTRO_RUN = 0.35;
 const MAX_DT = 0.05;
 /** Riposte : du recul à l'impact (s). */
 const RIPOSTE_TIME = 0.24;
+const RECOVERY = 0.16;            // s : au début d'un geste, l'arme à deux mains finit son retour en garde
 
 /** Facteur de taille de La Crypte (roi 1,3, geôlier 1,18). */
 const sizeOf = (def) => (def.boss ? 1.3 : def.id === 'jailer' ? 1.18 : 1);
@@ -64,7 +65,7 @@ export class Combat {
 
   /**
    * `hero.worn` : tenue, qui donne le style (styles.js). `coups` : table livrée avec les planches du style (corps.json) :
-   * pour chaque geste, `final` et, s'il y en a un, `lourd` : { clip, w, r, h, e } (armé, recul, impact, fin, en s).
+   * pour chaque geste, `final` et, s'il y en a un, `lourd` : { clip, w, r, h, e, end } (armé, recul, impact, fin, bout du clip, en s : `strikesFrom`).
    * @param {{ scene: Scene, foes: { id: string, elite?: boolean, boss?: boolean }[], coups: object,
    *   hero: { stats: object, hp: number, skills: object, worn: string[] }, rng: { next(): number },
    *   floorIndex: number, cycle?: number, auto?: { offset?: number, wrong?: boolean, pick?: Function } | null,
@@ -136,6 +137,14 @@ export class Combat {
   pose(actor, clip, time) {
     this.clips.set(actor, clip);
     this.scene.play(actor, clip, { from: time, speed: 0 });
+  }
+  /**
+   * Pose d'un coup `m` à `t` s de son début, sur `total` s jusqu'à l'impact. Un coup à deux mains part de la garde (w = 0) :
+   * celui d'avant (`last`) y revient d'abord, sans rien changer aux instants.
+   */
+  strikePose(m, last, t, total, split) {
+    if (last && !m.w && t < RECOVERY) this.pose('hero', last.clip, lerp(last.e, last.end, t / RECOVERY));
+    else this.pose('hero', m.clip, clipPhase(m, t, total, split));
   }
   has(actor, clip) {
     return this.scene.has ? this.scene.has(actor, clip) : true;
@@ -424,6 +433,7 @@ export class Combat {
     let dead = false;
     let dealt = 0;
     let pushed = false;
+    let last = null;                 // coup d'avant dans la suite
     const firstT = 1.12 * ease;
     const runT = 0.44;
     const cueKind = heavy ? 'heavy' : kind === 'light' ? 'light' : 'skill';
@@ -451,7 +461,7 @@ export class Combat {
         const dt = yield;
         t += dt;
         this.cue.t = t;
-        this.pose('hero', m.clip, clipPhase(m, t - start, T - start));
+        this.strikePose(m, last, t - start, T - start);
         if (!swung && t - start > (T - start) * 0.6) {
           swung = true;
           this.fx('trail', 'hero', { on: true });
@@ -481,6 +491,7 @@ export class Combat {
         this.pose('hero', m.clip, lerp(m.h, m.e, 1 - Math.pow(1 - clamp(r / 0.17), 2)));
       }
       this.fx('trail', 'hero', { on: false });
+      last = m;
     }
     if (kind === 'sang' && dealt > 0) {
       const heal = Math.round(dealt * 0.25 * sk.sang);
@@ -509,7 +520,7 @@ export class Combat {
       const T = 0.82;
       while (t < T) {
         t += yield;
-        this.pose('hero', f.clip, clipPhase(f, t, T, 0.62));
+        this.strikePose(f, last, t, T, 0.62);
         if (!swung && t > T * 0.6) {
           swung = true;
           this.fx('trail', 'hero', { on: true });

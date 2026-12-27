@@ -175,15 +175,20 @@ def _lean(hands, bones, lean, twist=0.0) -> dict:
     return hands.turned(bones, root, _about(at, twist, "Z") @ _about(at, lean, "X"))
 
 
-def _clip(hands, bodies, aims=None, leans=None) -> list:
+def _clip(hands, bodies, aims=None, leans=None, veer=None) -> list:
     """Poses résolues d'une animation d'origine. `aims` : [(image, (azimut, élévation))], direction
-    imposée à l'arme (monde) ; `leans` : [(image, degrés)], buste penché en avant (ou redressé)."""
+    imposée à l'arme (monde) ; `leans` : [(image, degrés)], buste penché en avant (ou redressé) ; `veer` : [(image,
+    degrés)], arme tournée depuis sa direction d'origine (+ vers la gauche du chevalier)."""
     out = []
     for i, bones in enumerate(bodies):
         if leans:
             bones = _lean(hands, bones, _track(leans, i))
         haft = _direction(*_track(aims, i)) if aims else None
-        out.append(hands.solve(Pose(bones, haft=haft)))
+        pose = hands.solve(Pose(bones, haft=haft))
+        if veer and (angle := _track(veer, i)):
+            turn = Matrix.Rotation(math.radians(angle), 3, "Z")
+            pose = hands.solve(Pose(bones, haft=turn @ pose.haft, roll=pose.roll))
+        out.append(pose)
     return out
 
 
@@ -316,7 +321,7 @@ def _sword(hands: TwoHands) -> dict:
     thrust = _sample(hands, "hero:thrust", [0.36, 0.38, 0.40, 0.42, 0.444, 0.458, 0.472, 0.486, 0.53, 0.62,
                                             0.70, 0.78])
     out["tap"] = _joined(hands, _clip(hands, thrust, aims=[
-        (0, (0, 45)), (4, (-6, 12)), (7, (0, 3)), (9, (0, 3)), (11, (5, 45))]), guard, 3, 3)
+        (0, (0, 45)), (4, (-34, 14)), (7, (-16, 3)), (9, (-16, 3)), (11, (5, 45))]), guard, 3, 3)
 
     out["up"] = _joined(hands, _written(hands, body, [
         G(0),
@@ -324,7 +329,7 @@ def _sword(hands: TwoHands) -> dict:
         Key(3, (0.24, 0.14, -0.28), (30, -104), twist=-30, lean=14, hips=(-0.04, -0.03, -0.12)),
         Key(4, (0.25, 0.10, -0.26), (30, -118), twist=-36, lean=16, hips=(-0.05, -0.03, -0.14)),
         Key(6, (0.08, 0.34, -0.26), (-12, -50), twist=-10, lean=10, hips=(0.08, 0.0, -0.10)),
-        Key(7, (0.04, 0.44, -0.04), (-4, 5), twist=5, lean=2, hips=(0.14, 0.0, -0.02)),
+        Key(7, (0.04, 0.44, -0.04), (-28, 6), twist=5, lean=2, hips=(0.14, 0.0, -0.02)),
         Key(8, (0.0, 0.38, 0.20), (2, 58), twist=12, lean=-6, hips=(0.15, 0.0, 0.0)),
         Key(9, (-0.02, 0.30, 0.28), (6, 84), twist=14, lean=-8, hips=(0.13, 0.0, 0.0)),
         G(12),
@@ -332,8 +337,8 @@ def _sword(hands: TwoHands) -> dict:
 
     finish = _sample(hands, "hero:finish", _spread(19, 0.12, 0.52))
     out["down"] = _joined(hands, _clip(hands, finish, aims=[
-        (0, (10, 50)), (3.2, (20, 80)), (5.8, (170, 55)), (6.6, (170, 75)), (8, (0, 25)), (9, (0, -20)),
-        (15.3, (0, -22)), (18, (0, 20))]), guard, 2, 3)
+        (0, (10, 50)), (3.2, (20, 80)), (5.8, (170, 55)), (6.6, (170, 75)), (8, (-20, 25)), (9, (-44, -12)),
+        (15.3, (-44, -14)), (18, (0, 20))]), guard, 2, 3)
 
     out.update(_commons(hands, guard, SWORD_COMMONS))
     return out
@@ -386,6 +391,9 @@ def _commons(hands, guard, style: Commons) -> dict:
     return out
 
 
+# La caméra est derrière le chevalier, un peu à sa gauche : une arme tendue vers 25° d'azimut (corps et buste compris)
+# s'éloigne d'elle et se cache derrière lui. À l'impact, chaque coup la montre donc vers la droite, au-dessous de −20°.
+
 # --- double hache -------------------------------------------------------------------------------
 
 AXE_COMMONS = Commons(block=Key(0, (0.16, 0.30, 0.0), (-66, 26)), parry=Key(0, (0.17, 0.38, 0.14), (-80, 10)),
@@ -406,37 +414,46 @@ def _axe(hands: TwoHands) -> dict:
             Key(3, (0.16, 0.24, -0.02), (-40, 22), yaw=-12, twist=-40, lean=4, roll=40, hips=(-0.05, -0.03, -0.03)),
             Key(4, (0.18, 0.22, 0.0), (-42, 18), yaw=-18, twist=-50, lean=4, roll=40, hips=(-0.07, -0.03, -0.04)),
             Key(6, (0.08, 0.38, -0.05), (-30, 2), yaw=-4, twist=-14, lean=10, roll=40, hips=(0.08, 0.0, -0.06)),
-            Key(7, (0.02, 0.42, -0.06), (-12, -4), yaw=8, twist=8, lean=12, roll=impact_roll, hips=(0.14, 0.0, -0.08)),
+            Key(7, (0.02, 0.42, -0.06), (-48, -4), yaw=8, twist=8, lean=12, roll=impact_roll, hips=(0.14, 0.0, -0.08)),
             Key(8, (-0.08, 0.38, -0.08), (30, -6), yaw=15, twist=36, lean=12, roll=40, hips=(0.15, 0.02, -0.07)),
             Key(9, (-0.14, 0.28, -0.08), (end, -2), yaw=18, twist=52, lean=8, roll=40, hips=(0.12, 0.02, -0.05)),
             G(12),
         ]
-    out["left"] = _joined(hands, _written(hands, body, wide(75, 90), 13, [
+    # Revenue de l'autre côté, l'arme repasse en garde par-dessus l'épaule.
+    left = wide(75, 90)
+    left[-1:] = [Key(10.6, (-0.04, 0.28, 0.06), (35, 70), yaw=8, twist=16, lean=4, roll=20), G(12)]
+    out["left"] = _joined(hands, _written(hands, body, left, 13, [
         Step("Right", 4, 7, (0.24, 0.0), 15), Step("Right", 9, 12)]), guard, 1, 2)
-    # Vers la droite, l'arme s'arrête plus tôt : au-delà, elle pointe vers la caméra et disparaît.
-    out["right"] = _joined(hands, _written(hands, body, _mirrored(wide(32, 40), base), 13, [
+    # Vers la droite, l'arme passe par-dessus l'épaule (devant lui, son corps la cacherait) et s'arrête plus tôt : au-delà,
+    # elle pointe vers la caméra et disparaît.
+    right = _mirrored(wide(32, 40), base)
+    right.insert(1, Key(1, (-0.04, 0.26, 0.06), (30, 72), twist=12, roll=0))
+    right[4] = replace(right[4], grip=(-0.02, 0.32, 0.12), aim=(30, 55))
+    right[5] = replace(right[5], aim=(-16, -4))
+    out["right"] = _joined(hands, _written(hands, body, right, 13, [
         Step("Left", 4, 7, (0.24, 0.0), -15), Step("Left", 9, 12)]), guard, 1, 2)
 
     slam = _sample(hands, "jailer:slam", _spread(10, 0.42, 0.95) + [0.97, 0.99, 1.0, 1.0, 1.0])
-    out["down"] = _joined(hands, _clip(hands, slam, leans=[(0, 0.0), (5, 0.0), (7, -22.0), (9, -24.0), (14, -24.0)]),
+    out["down"] = _joined(hands, _clip(hands, slam, leans=[(0, 0.0), (5, 0.0), (7, -22.0), (9, -24.0), (14, -24.0)],
+                                      veer=[(0, 0.0), (6, 0.0), (8, -50.0), (12, -50.0), (14, 0.0)]),
                           guard, 2, 3)
 
     out["tap"] = _joined(hands, _written(hands, body, [
         G(0),
         Key(3, (0.18, 0.06, -0.16), (-6, 8), twist=-34, lean=0, roll=40, hips=(-0.14, -0.02, -0.06)),
-        Key(5, (0.12, 0.32, -0.08), (0, 0), twist=-10, lean=8, roll=40, hips=(0.10, 0.0, -0.08)),
-        Key(6, (0.06, 0.52, -0.06), (0, -4), twist=8, lean=16, roll=40, hips=(0.26, 0.0, -0.13)),
-        Key(7, (0.06, 0.52, -0.06), (0, -4), twist=8, lean=16, roll=40, hips=(0.28, 0.0, -0.13)),
-        Key(8, (0.08, 0.40, -0.06), (0, 6), twist=0, lean=9, roll=40, hips=(0.20, 0.0, -0.09)),
+        Key(5, (0.12, 0.32, -0.08), (-24, 0), twist=-10, lean=8, roll=70, hips=(0.10, 0.0, -0.08)),
+        Key(6, (0.10, 0.50, -0.06), (-40, -4), twist=8, lean=16, roll=90, hips=(0.26, 0.0, -0.13)),
+        Key(7, (0.10, 0.50, -0.06), (-40, -4), twist=8, lean=16, roll=90, hips=(0.28, 0.0, -0.13)),
+        Key(8, (0.08, 0.40, -0.06), (-34, 6), twist=0, lean=9, roll=70, hips=(0.20, 0.0, -0.09)),
         G(11),
     ], 12, [Step("Right", 3, 6, (0.38, 0.0)), Step("Right", 8, 11)]), guard, 1, 2)
 
     out["up"] = _joined(hands, _written(hands, body, [
         G(0),
-        Key(3, (0.14, 0.18, -0.26), (-25, -95), twist=-30, lean=14, hips=(-0.05, -0.03, -0.12)),
-        Key(4, (0.14, 0.16, -0.26), (-25, -120), twist=-36, lean=16, hips=(-0.06, -0.03, -0.14)),
-        Key(6, (0.08, 0.36, -0.22), (-10, -45), twist=-10, lean=10, hips=(0.08, 0.0, -0.10)),
-        Key(7, (0.04, 0.44, -0.02), (-4, 8), twist=5, lean=2, hips=(0.14, 0.0, -0.02)),
+        Key(3, (0.18, 0.20, -0.26), (-50, -62), twist=-30, lean=14, hips=(-0.05, -0.03, -0.12)),
+        Key(4, (0.20, 0.18, -0.26), (-58, -66), twist=-36, lean=16, hips=(-0.06, -0.03, -0.14)),
+        Key(6, (0.10, 0.36, -0.22), (-34, -42), twist=-10, lean=10, hips=(0.08, 0.0, -0.10)),
+        Key(7, (0.04, 0.44, -0.02), (-36, 8), twist=5, lean=2, roll=60, hips=(0.14, 0.0, -0.02)),
         Key(8, (0.0, 0.36, 0.22), (2, 60), twist=12, lean=-6, hips=(0.15, 0.0, 0.0)),
         Key(9, (-0.02, 0.28, 0.28), (6, 88), twist=14, lean=-8, hips=(0.13, 0.0, 0.0)),
         G(12),
@@ -451,6 +468,7 @@ def _axe(hands: TwoHands) -> dict:
         Key(4, (0.06, 0.40, -0.08), (-30, -3), yaw=30, twist=-20, lean=8, roll=40, hips=(0, 0, -0.08)),
         Key(9, (0.02, 0.42, -0.08), (-10, -5), yaw=330, twist=10, lean=8, roll=90, hips=(0, 0, -0.08)),
         Key(10, (-0.08, 0.36, -0.08), (45, -4), yaw=366, twist=35, lean=6, roll=40, hips=(0, 0, -0.06)),
+        Key(11.6, (-0.04, 0.28, 0.06), (35, 70), yaw=363, twist=16, lean=3, roll=20),
         replace(base, at=13, yaw=360),
     ]
     out["lourd"] = _joined(hands, _written(hands, body, spin, 14, [

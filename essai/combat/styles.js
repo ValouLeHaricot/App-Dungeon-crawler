@@ -41,6 +41,10 @@ export const STYLES = {
   },
 };
 
+/** Coups livrés avec les planches du style (corps.json), chacun avec `end`, la durée (s) de son clip : à deux mains, il revient à la garde. */
+export const strikesFrom = ({ coups, anims }) =>
+  Object.fromEntries(Object.entries(coups).map(([g, m]) => [g, { ...m, end: (anims[m.clip].frames - 1) / anims[m.clip].fps }]));
+
 const STYLE_OF = { epee_longue: 'epee2', hache_double: 'hache2' };
 const twoHanded = piece => piece in STYLE_OF;
 

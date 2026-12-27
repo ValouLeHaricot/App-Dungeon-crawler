@@ -21,7 +21,7 @@ import {
   backdropFor, PLAIN, SHADOW, BODY, METER, TORCHLIGHT, FILL, BLADE, TRAIL, DODGE, toWorld, homeOf, gazeOf, frontOf, asideFor, entranceOf,
 } from './arene.js';
 import { sfx } from '../sons/audio.js';
-import { STYLES, styleOf, statsFor } from './styles.js';
+import { STYLES, styleOf, statsFor, strikesFrom } from './styles.js';
 import { makeRng } from '../regles/util.js';
 import { ENEMIES } from '../regles/data.js';
 
@@ -34,6 +34,7 @@ const LOOPS = new Set(['idle', 'walk', 'run']);
 const AMBIENT = new THREE.Color(0.92, 0.88, 0.82);
 const HALO = { r: 8 * DK, k: 0.32 };   // halo discret autour des flammes peintes (rayon, intensité)
 const BACKDROP_WAIT = 500;        // ms : tout le reste prêt, le décor en retard n'est plus attendu ; il viendra en cours de combat
+const GUARD_LOWERED = 0.35;       // s : levée de la garde haute à deux mains
 const ASIDE_TIME = 0.3;           // s : un monstre s'écarte devant le chevalier, et revient
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels de flamme émissifs autour de chaque point
 const NUM_COLOR = { perfect: C.spark, good: C.bone, miss: C.boneDim, heal: C.sparkHot, poison: C.orange };
@@ -150,6 +151,7 @@ class Actor {
 
   update(dt) {
     this.t += dt * this.speed;
+    if (this.speed < 0 && this.t <= 0) this.play('idle', { from: 0 });
     const tw = this.tween;
     if (tw) {
       tw.t += dt;
@@ -374,6 +376,8 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
       const scenery = {
         play(a, clip, opts = {}) {
           if (a === 'hero' && clip === 'block') clip = guard.clip;
+          // La garde haute (à deux mains) se baisse comme elle s'est levée : ses premières images, à l'envers.
+          if (a === 'hero' && clip === 'idle' && actors.hero.clip === 'block') { actors.hero.play('block', { from: GUARD_LOWERED, speed: -1 }); return; }
           actor(a).play(clip, opts);
         },
         has: (a, clip) => actor(a).has(clip),
@@ -478,7 +482,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
         scene: scenery,
         foes: list,
         hero: { stats, hp: hero.hp ?? stats.maxHp, skills: hero.skills ?? {}, worn },
-        coups: heroCorps.meta.coups,
+        coups: strikesFrom(heroCorps.meta),
         rng: makeRng(seed),
         floorIndex,
         cycle,
