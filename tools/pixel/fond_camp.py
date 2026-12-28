@@ -23,6 +23,9 @@ from pixel.palette import ASSETS, REPO_ROOT, load_palette
 SOURCE_SIZE = (1024, 1536)
 SIZE = (744, 1116)
 FADE = 60                               # rangées du bas qui se fondent dans la couleur unie
+# Les dalles du premier plan s'éteignent trop tôt pour un écran de 932 px : de la rangée `LIFT[0]` à `LIFT[1]` (image source),
+# elles sont éclaircies de plus en plus, jusqu'à `LIFT[2]` fois ; le fondu qui les suit reste celui de l'image.
+LIFT = (840, 1040, 2.4)
 # Où chercher chaque flamme (x0, y0, x1, y1), en pixels de l'image réduite : la lune, la lanterne et les lames sont claires aussi.
 FLAMES = {"fire": (100, 392, 180, 452), "left": (258, 132, 298, 196), "right": (522, 132, 562, 196)}
 
@@ -43,7 +46,10 @@ def build(src: Path = REPO_ROOT / "incoming/fonds", out: Path = ASSETS / "fonds"
     with Image.open(src / "camp.png") as im:
         if im.size != SOURCE_SIZE:
             raise ValueError(f"camp.png : {im.width} × {im.height} px, {SOURCE_SIZE[0]} × {SOURCE_SIZE[1]} attendus")
-        a = reduce(np.array(im.convert("RGB")), SIZE)
+        a = np.array(im.convert("RGB")).astype(np.float32)
+    first, last, gain = LIFT
+    a *= np.interp(np.arange(len(a)), (first, last, last + 60), (1, gain, 1))[:, None, None]
+    a = reduce(a.clip(0, 255).astype(np.uint8), SIZE)
     colors, counts = np.unique(to_palette(a[-FADE:], palette).reshape(-1, 3), axis=0, return_counts=True)
     fill = colors[counts.argmax()]
     k = np.linspace(0, 1, FADE)[:, None, None]

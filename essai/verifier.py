@@ -39,8 +39,9 @@ fois est redemandé ; perdu pour de bon, ou Three.js injoignable : « Chargement
 recharge ; page cachée 33 s en plein transfert : le lancement va au bout. Incidents (`check_incidents`) : une erreur dans
 une image ne fige pas le jeu, dix de suite proposent de recharger ; page cachée doigt posé : le chevalier s'arrête et un
 nouveau toucher marche ; combat ouvert page cachée : en pause ; contexte WebGL perdu : combat et tambours arrêtés.
-Camp (`check_camp`, `check_camp_save`, `check_camp_forge`, `check_camp_network`) : premier écran sans option de test, à cinq
+Camp (`check_camp`, `check_camp_save`, `check_camp_tabs`, `check_camp_forge`, `check_camp_network`) : premier écran sans option de test, à six
 tailles d'écran ; camp → étage → page fermée à tout moment → reprise ; mort et roi → camp ; sauvegarde abîmée ou interdite ;
+deux onglets : aucun n'écrase la sauvegarde la plus récente de l'autre ;
 forge (double toucher, dégâts plus forts au combat) ; tenue changée pendant qu'une planche se charge ; étage perdu ; premier
 affichage à 10 Mbit/s comparé à celui de l'étage. Une adresse avec `graine`, `etage`, `tenue`, `pv`, `combat` ou `flammes`
 commence droit sur l'étage, sans sauvegarde.
@@ -54,7 +55,9 @@ import contextlib
 import functools
 import http.server
 import json
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -149,7 +152,7 @@ def main() -> int:
             check_incidents(pw, base, args, failures)
             check_page(pw, base, args, failures)
         if not args.combat_only:
-            for camp in (check_camp, check_camp_save, check_camp_forge, check_camp_network):
+            for camp in (check_camp, check_camp_save, check_camp_tabs, check_camp_forge, check_camp_network):
                 camp(pw, base, args, failures)
         if not args.partie_only:
             check_battle(pw, base, args, failures)
@@ -2309,6 +2312,7 @@ def check_direct_fights(pw, base: str, args, failures: list, errors: list) -> No
 # --- camp --------------------------------------------------------------------------------------------------------------
 
 SAVE_KEY = "donjon.sauvegarde"
+BEFORE_CAMP = "8fec1a4"             # dernier jeu qui s'ouvre sur l'étage
 PIECES = ALL_PIECES.split(",")
 
 
@@ -2348,17 +2352,21 @@ def reopen(page) -> None:
 
 
 def check_camp(pw, base: str, args, failures: list) -> None:
-    """Le camp, la forge et le sac à cinq tailles d'écran : premier écran, tout dans la zone sûre et sous le pouce, rien de coupé."""
+    """Le camp, la forge et le sac à six tailles d'écran : premier écran, tout dans la zone sûre et sous le pouce, rien de coupé."""
     errs: list = []
     levels = {**{p: 1 for p in PIECES}, "casque_1": 3, "epee_longue": 2, "plastron_2": 5}
     run = {"seed": 8, "floorIndex": 1, "hp": 64, "level": 4, "xp": 3, "skills": {}, "taken": []}
     rich = a_save(gold=60, owned=PIECES, levels=levels, worn=HEAVIEST.split(","), cycle=1, run=run)
-    for w, h in ((320, 568), (360, 640), (393, 852), (412, 915), (430, 932)):
+    for w, h in ((320, 568), (360, 640), (393, 659), (393, 852), (412, 915), (430, 932)):
         browser, page, touch = at_camp(pw, base, args, errs, rich, size=(w, h))
         name = f"{w}×{h}"
         page.wait_for_function(f"{E}.floorLoaded", timeout=60000)
         page.wait_for_timeout(300)
-        snap(page, args, f"k1-camp-{w}")
+        img = snap(page, args, f"k1-camp-{w}x{h}")
+        # Rien de noir entre le chevalier et les boutons : les dalles se voient jusqu'à 60 px (CSS) d'eux au moins.
+        top = page.evaluate("document.querySelector('.k-go').getBoundingClientRect().top")
+        strip = img[round((top - 90) * DPR):round((top - 60) * DPR)].max(axis=2)
+        check((strip > 40).mean() > 0.3, f"{name} : dalles jusqu'aux boutons ({(strip > 40).mean():.0%} de pixels éclairés juste au-dessus)", failures)
         st = page.evaluate(f"""({{ camp: {E}.atCamp, go: document.querySelector('.k-go').innerText, cycle: document.querySelector('.k-cycle').textContent, gold: document.querySelector('.h-or').innerText.trim(),
             life: getComputedStyle(document.querySelector('.h-vie')).display, seen: document.querySelector('.h-vie').getBoundingClientRect().width, game: [{E}.game.w, {E}.game.h], gpu: {E}.gpu.bytes }})""")
         check(st["camp"] and st["go"].split("\n")[0] == "Reprendre l’étage 2" and "64 / " in st["go"] and st["cycle"] == "Cycle 2" and st["gold"] == "60" and st["seen"] == 0,
@@ -2371,14 +2379,14 @@ def check_camp(pw, base: str, args, failures: list) -> None:
             return { y: root.y, b: root.bottom, cut: out.map(b => b.innerText), camp: [...document.querySelectorAll('#camp button')].filter(b => b.offsetParent).length }; }"""
         tap_el(page, touch, ".k-forge")
         page.wait_for_timeout(300)
-        snap(page, args, f"k2-forge-{w}")
+        snap(page, args, f"k2-forge-{w}x{h}")
         f = page.evaluate(cut, "#forge")
         rows = page.evaluate("[...document.querySelectorAll('#forge li')].map(l => [l.querySelector('.f-nom').textContent, l.querySelector('button').innerText.replace('\\n', ' '), l.querySelector('button').disabled])")
         check(f["y"] > h * 0.2 and f["b"] <= h - SAFE["bottom"] + 0.5 and not f["cut"] and f["camp"] == 0 and len(rows) == len(PIECES) and rows[1][1].startswith("Niveau max") and ["Plaques runiques", "Il manque 10 or 70 or", True] in rows,
               f"{name} : forge entière, rien de coupé ({f}, {rows[:3]})", failures)
         tap_el(page, touch, "#sac")
         page.wait_for_timeout(300)
-        snap(page, args, f"k3-sac-{w}")
+        snap(page, args, f"k3-sac-{w}x{h}")
         b = page.evaluate(cut, "#inventaire")
         check(not b["cut"] and b["camp"] == 0 and not page.evaluate(f"{E}.forgeOpen"), f"{name} : le sac remplace la forge, rien de coupé ({b})", failures)
         tap_at(page, touch, w / 2, h * 0.12)
@@ -2395,7 +2403,7 @@ def check_camp(pw, base: str, args, failures: list) -> None:
         shots.append(snap(page, args, "k4-camp-neuf-jeu"))
     page.evaluate("document.getElementById('ui').style.visibility = ''")
     sharp = blocks_uniform(shots[0], SCALE)
-    ground = [float(s[950:1050, 250:560].mean()) for s in shots]
+    ground = [float(s[1350:1450, 230:480].mean()) for s in shots]
     check(sharp == 1.0, f"camp net : {sharp:.4%} des pixels de jeu en blocs uniformes", failures)
     check(max(ground) - min(ground) > 0.5, f"le feu vacille sur les dalles (lumière moyenne {[round(g, 1) for g in ground]})", failures)
     snap(page, args, "k4-camp-neuf")
@@ -2499,10 +2507,71 @@ def check_camp_save(pw, base: str, args, failures: list) -> None:
     for label, script in (("interdit", "Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('interdit', 'SecurityError'); } })"),
                           ("plein", "Storage.prototype.setItem = () => { throw new DOMException('plein', 'QuotaExceededError'); }")):
         browser, page, touch = at_camp(pw, base, args, errs, setup=lambda page: page.add_init_script(script))
+        page.wait_for_function("document.getElementById('indice').textContent === 'Sauvegarde impossible sur ce téléphone' && !document.getElementById('indice').hidden", timeout=5000)
+        snap(page, args, f"k5b-stockage-{label}")
+        page.evaluate("window.__dit = 0; new MutationObserver(() => { if (document.getElementById('indice').textContent.startsWith('Sauvegarde')) __dit++; }).observe(document.getElementById('indice'), { childList: true })")
+        page.wait_for_function("document.getElementById('indice').hidden", timeout=8000)
         leave_camp(page, touch)
-        check(page.evaluate(f"{E}.partie.floorIndex") == 0, f"stockage {label} : le jeu marche sans sauvegarde", failures)
+        page.wait_for_timeout(5000)
+        check(page.evaluate(f"{E}.partie.floorIndex") == 0 and page.evaluate("__dit") == 0, f"stockage {label} : dit une seule fois, au camp ; le jeu marche sans sauvegarde", failures)
         browser.close()
     check(not errs, f"sauvegarde : aucune erreur console ({errs})", failures)
+
+
+def second_tab(page, args, errors: list, base: str):
+    """Un autre onglet du même navigateur, au camp : même sauvegarde."""
+    tab = page.context.new_page()
+    if args.three:
+        tab.route(CDN, lambda r: r.fulfill(path=str(args.three), content_type="text/javascript"))
+    tab.on("pageerror", lambda e: errors.append(str(e)))
+    tab.goto(f"{base}/essai/index.html#sans-monstre")
+    tab.wait_for_function(READY, timeout=60000)
+    cdp = page.context.new_cdp_session(tab)
+    return tab, lambda kind, pts: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": pts})
+
+
+def check_camp_tabs(pw, base: str, args, failures: list) -> None:
+    """Deux vrais onglets : la sauvegarde la plus récente n'est jamais écrasée, même par un onglet qui n'a pas reçu l'évènement."""
+    errs: list = []
+    for frozen in (False, True):
+        how = "onglet gelé, sans évènement" if frozen else "évènement reçu"
+        a_setup = (lambda page: page.add_init_script("addEventListener('storage', e => e.stopImmediatePropagation(), true)")) if frozen else (lambda page: None)
+        browser, a, touch_a = at_camp(pw, base, args, errs, a_save(gold=100), setup=a_setup)
+        b, touch_b = second_tab(a, args, errs, base)
+        tap_el(b, touch_b, ".k-forge")
+        b.wait_for_timeout(500)
+        tap_el(b, touch_b, "[data-forge=epee_1]")
+        b.wait_for_timeout(300)
+        bought = saved(b)
+        a.bring_to_front()
+        a.wait_for_timeout(300)
+        if not frozen:
+            check(a.inner_text(".h-or").strip() == "70" and a.evaluate(f"{E}.partie.levels.epee_1") == 2, f"deux onglets, {how} : l'achat de l'un apparaît au camp de l'autre", failures)
+        leave_camp(a, touch_a)
+        s = saved(a)
+        check(bought["gold"] == 70 and s["gold"] == 70 and s["levels"]["epee_1"] == 2 and s["run"] is not None, f"deux onglets, {how} : descendre dans l'un garde l'achat fait dans l'autre ({s['gold']} or, niveau {s['levels']['epee_1']})", failures)
+        # L'autre onglet, resté au camp, reprend la partie : le premier s'arrête, n'écrit plus, et propose de la reprendre ici.
+        b.bring_to_front()
+        b.wait_for_timeout(300)
+        label = b.inner_text(".k-go b")
+        leave_camp(b, touch_b)
+        open_chest(b, touch_b, 0)
+        touch_b("touchEnd", [])
+        newest = saved(b)
+        a.bring_to_front()
+        a.evaluate(f"{E}.partie.gold = 5000")
+        a.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        a.wait_for_function("!document.getElementById('recharger').hidden", timeout=5000)
+        a.wait_for_timeout(300)
+        snap(a, args, f"k10-reprendre-ici{'-gele' if frozen else ''}")
+        text = a.inner_text("#recharger")
+        check(label == "Reprendre l’étage 1" and text.startswith("Reprendre ici") and saved(a) == newest, f"deux onglets, {how} : la partie reprise ailleurs arrête celle d'ici ({text!r}), rien d'écrasé", failures)
+        tap_at(a, touch_a, W / 2, H / 2)
+        a.wait_for_function(f"{READY} && document.getElementById('recharger').hidden", timeout=60000)
+        leave_camp(a, touch_a)
+        check(saved(a) == newest and a.evaluate(f"{E}.floor.chests[0].open"), f"deux onglets, {how} : « Reprendre ici » repart de la plus récente", failures)
+        browser.close()
+    check(not errs, f"deux onglets : aucune erreur console ({errs})", failures)
 
 
 def check_camp_forge(pw, base: str, args, failures: list) -> None:
@@ -2597,7 +2666,7 @@ def check_camp_network(pw, base: str, args, failures: list) -> None:
     bad = [e for e in errs if "ERR_FAILED" not in e and "connexion coupée" not in e]
     check(not bad, f"fichiers perdus : aucune autre erreur ({bad})", failures)
 
-    def first(hash_: str, worn: list) -> float:
+    def first(base: str, hash_: str, worn: list) -> float:
         """Secondes jusqu'à la première image, cache vide (médiane de 3)."""
         times = []
         for _ in range(3):
@@ -2614,9 +2683,18 @@ def check_camp_network(pw, base: str, args, failures: list) -> None:
             browser.close()
         return sorted(times)[1]
 
-    for label, worn in (("première visite", ["epee_1"]), ("tenue la plus lourde", HEAVIEST.split(",")), ("double hache", ["casque_1", "plastron_2", "hache_double"])):
-        camp, floor = first("sans-monstre", worn), first(f"sans-monstre&graine=1&tenue={','.join(worn)}", worn)
-        check(camp <= floor, f"10 Mbit/s, cache vide, {label} : camp en {camp:.1f} s, étage en {floor:.1f} s", failures)
+    # Référence : l'étage du jeu d'avant le camp, servi et mesuré ici même, aux mêmes conditions (une durée notée une fois
+    # dépendrait de la machine et de sa charge du jour).
+    with tempfile.TemporaryDirectory() as old:
+        tree = subprocess.run(["git", "-C", str(ROOT), "archive", BEFORE_CAMP, "essai", "assets"], capture_output=True)
+        if tree.returncode:
+            check(False, f"référence du premier affichage : commit {BEFORE_CAMP} introuvable ({tree.stderr.decode().strip()})", failures)
+            return
+        subprocess.run(["tar", "x", "-C", old], input=tree.stdout, check=True)
+        with serve(Path(old)) as before:
+            for label, worn in (("première visite", ["epee_1"]), ("tenue la plus lourde", HEAVIEST.split(",")), ("double hache", ["casque_1", "plastron_2", "hache_double"])):
+                camp, floor = first(base, "sans-monstre", worn), first(before, f"sans-monstre&tenue={','.join(worn)}", worn)
+                check(camp <= floor, f"10 Mbit/s, cache vide, {label} : camp en {camp:.1f} s, étage d'avant le camp ({BEFORE_CAMP}) en {floor:.1f} s", failures)
 
 
 if __name__ == "__main__":
