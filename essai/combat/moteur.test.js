@@ -259,7 +259,7 @@ test('style bouclier : 200 combats rejoués à l’identique d’avant les style
   const seeds = Array.from({ length: 200 }, (_, i) => i + 1);
   assert.equal(shieldTrace(Combat, seeds, { rules: true }), '6f936ec19586bdaf331b727b2a84bec6ce7f8efe7bfb7ae52ec729671357cc29');
   // Tout, poses et textes compris : à relever de nouveau quand les instants d'un clip changent.
-  assert.equal(shieldTrace(Combat, seeds), 'EMPREINTE');
+  assert.equal(shieldTrace(Combat, seeds), 'f09ba3072265ad761ec3b23d39b7ab8d1014a733c5e2e3cd5fd7c03660e96b3b');
 });
 
 const until = (m, cond) => { for (let i = 0; i < 60 * 120 && !cond(); i++) m.step(); assert.ok(cond(), 'jamais arrivé'); };
