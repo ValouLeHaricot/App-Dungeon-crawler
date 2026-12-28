@@ -14,7 +14,7 @@ Conventions (partagées avec la page de jeu) :
   k = 2 regarde vers la gauche de l'écran, k = 4 tourne le dos, k = 6 regarde vers la droite.
   Pour cela la caméra tourne de +45°·k (sens trigonométrique vu de dessus), ce qui équivaut à
   tourner le personnage de -45°·k ; `view` (k fractionnaire) décale la caméra d'une planche à une seule
-  direction, dont l'étiquette ne change pas (combat : 4,8 pour 5 et 0,75 pour 1, champ `vue` du JSON) ;
+  direction, dont l'étiquette ne change pas (combat : 4,55 pour 5 et 0,55 pour 1, champ `vue` du JSON) ;
 - échelle : la hauteur projetée du corps au repos, vue en k = 0, fait `hero_px - 2` pixels, soit
   `hero_px` avec le contour de 1 pixel en haut et en bas (`round(hero_px × scale)` avec un facteur de
   taille, pour les monstres) ;
@@ -37,6 +37,7 @@ prend la profondeur de ses voisins.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import tempfile
@@ -48,6 +49,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
 from factory import coups
 from factory.accessoires import add_eyes, aim_weapon, glow_points, hold_weapon, hold_wrist, release_wrist
@@ -677,7 +679,7 @@ def render_layers(spec: RenderSpec) -> dict:
     Écrit `out/<calque>/<anim>/<dir>_<image>.png` (RGBA, palette + contour) et
     `.../<dir>_<image>.depth.png` (niveaux de gris 8 bits), plus `out/rendu.json` (taille de cellule,
     ancre, fps, nombre d'images par animation, conventions de profondeur et de direction).
-    Les images déjà présentes dans `out` (rendu interrompu, `--reprise`) sont gardées.
+    Les images déjà présentes dans `out` (`--reprise`) sont gardées si ce qu'elles montrent n'a pas changé.
     Les animations sont nommées par leur nom logique (`spec.anims`). Renvoie `{calque: {anim: nb_images}}`.
     """
     out = Path(spec.out)
@@ -709,12 +711,13 @@ def render_layers(spec: RenderSpec) -> dict:
                                                                     spec.directions)
                     for layer in layers:
                         stem = out / layer / anim / f"{k}_{i}"
-                        done = _saved_layer(stem, framing.size)
+                        shape = _shape_print(layers[layer], framing, spec.camera_k(k))
+                        done = _saved_layer(stem, framing, shape)
                         color, levels = done or _render_layer(stage, layer, tmp)
                         if layer == BODY_LAYER and spec.eyes:
                             glow[anim][k].append(_visible_glow(spec, stage, color, levels, k))
                         if not done:
-                            _save_layer(stem, color, levels)
+                            _save_layer(stem, color, levels, framing, shape)
 
     meta = {
         "cell": list(framing.size),
@@ -748,24 +751,52 @@ def render_layers(spec: RenderSpec) -> dict:
     return counts
 
 
-def _save_layer(stem: Path, color: np.ndarray, levels: np.ndarray) -> None:
+SHAPE_STEP = 1e-3        # m : deux poses plus proches que ça donnent la même image
+
+
+def _shape_print(objs, framing: _Framing, k: float) -> str:
+    """Empreinte de ce que montre une image : sommets des objets dans la pose courante, échelle, caméra. Une image
+    gardée dont l'empreinte diffère (clip, calage ou tenue retouchés) est refaite. Les textures n'y sont pas."""
+    points = np.rint((_world_vertices(objs) - framing.anchor_world) / SHAPE_STEP).astype(np.int32)
+    view = f"{framing.scale:.4f} {framing.radius:.4f} {framing.elevation} {k}"
+    return hashlib.sha256(points.tobytes() + view.encode()).hexdigest()
+
+
+def _save_layer(stem: Path, color: np.ndarray, levels: np.ndarray, framing: _Framing, shape: str) -> None:
     """Écrit couleur puis profondeur ; chaque fichier n'a son nom qu'une fois complet (`--reprise`)."""
+    note = PngInfo()
+    note.add_text("empreinte", shape)
+    note.add_text("ancre", "{} {}".format(*framing.anchor_px))
     for suffix, pixels in ((".png", color), (".depth.png", levels.astype(np.uint8))):
         part = stem.with_suffix(suffix + ".partiel")
-        Image.fromarray(pixels).save(part, format="PNG")
+        Image.fromarray(pixels).save(part, format="PNG", pnginfo=note)
         part.replace(stem.with_suffix(suffix))
 
 
-def _saved_layer(stem: Path, size) -> tuple | None:
-    """(couleur, niveaux) déjà écrits par un rendu interrompu (`--reprise`) ; None s'il en manque ou si la
-    cellule a changé."""
+def _saved_layer(stem: Path, framing: _Framing, shape: str) -> tuple | None:
+    """(couleur, niveaux) déjà écrits (`--reprise`), ramenés à la cellule courante (l'ancre tombe toujours sur un
+    pixel entier) ; None s'il en manque ou si l'empreinte a changé."""
     if not stem.with_suffix(".depth.png").is_file() or not stem.with_suffix(".png").is_file():
         return None
     with Image.open(stem.with_suffix(".png")) as im:
-        color = np.array(im)
+        if im.text.get("empreinte") != shape:
+            return None
+        color, anchor = np.array(im), [int(v) for v in im.text["ancre"].split()]
     with Image.open(stem.with_suffix(".depth.png")) as im:
         levels = np.array(im).astype(int)
-    return (color, levels) if color.shape[:2] == (size[1], size[0]) else None
+    if color.shape[:2] != (framing.size[1], framing.size[0]) or anchor != list(framing.anchor_px):
+        color, levels = _moved(color, framing, anchor), _moved(levels, framing, anchor)
+        _save_layer(stem, color, levels, framing, shape)
+    return color, levels
+
+
+def _moved(image: np.ndarray, framing: _Framing, anchor) -> np.ndarray:
+    """`image`, dont l'ancre est en `anchor`, dans la cellule de `framing`."""
+    (w, h), dx, dy = framing.size, framing.anchor_px[0] - anchor[0], framing.anchor_px[1] - anchor[1]
+    out = np.zeros((h, w, *image.shape[2:]), image.dtype)
+    y, x = (slice(max(0, d), min(n, m + d)) for d, n, m in ((dy, h, image.shape[0]), (dx, w, image.shape[1])))
+    out[y, x] = image[y.start - dy:y.stop - dy, x.start - dx:x.stop - dx]
+    return out
 
 
 # Pixel émissif pour la page (essai/main.js) : couleur de flamme, r > 0,9 et g > 0,55. Un œil est vu

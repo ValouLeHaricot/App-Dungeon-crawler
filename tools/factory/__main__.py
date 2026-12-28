@@ -70,7 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "(les autres calques sont recadrés si la cellule commune change)")
     p.add_argument("--reprise", type=Path, default=None, metavar="DOSSIER",
                    help="garde les images rendues dans ce dossier : relancée après une interruption, la même commande "
-                        "ne refait que ce qui manque (le vider si les modèles, les options ou les clips changent)")
+                        "ne refait que ce qui manque ou dont la pose, le calage ou la vue ont changé (le vider si une "
+                        "texture change)")
     p.add_argument("--preview", action="store_true",
                    help="aperçu rapide (pose de repos, 1 image par direction, calques composés) dans <out>/apercu.png")
     return p

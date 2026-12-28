@@ -77,3 +77,34 @@ def test_interrupted_render_resumes_where_it_stopped(tmp_path, monkeypatch):
     assert main([*args, "--out", str(tmp_path / "b")]) == 0
     assert len(calls) == 1 and len(images) > 1
     assert (tmp_path / "a" / "corps.png").read_bytes() == (tmp_path / "b" / "corps.png").read_bytes()
+
+
+def test_resumed_render_redoes_only_the_images_whose_pose_changed(tmp_path, monkeypatch):
+    """Un clip retouché n'est jamais mêlé à ses anciennes images ; le reste est gardé, recadré si la cellule change."""
+    from factory import render
+    calls, original, posed = [], render._render_layer, render._pose
+    monkeypatch.setattr(render, "_render_layer", lambda *a: calls.append(1) or original(*a))
+
+    def run(out, images):
+        reset_scene()
+        calls.clear()
+        assert main(["--body", str(make_test_character()), "--anims", "bend", "--hero-px", "24", "--dirs", "1",
+                     "--reprise", str(images), "--out", str(out)]) == 0
+        return len(calls)
+
+    total = run(tmp_path / "a", tmp_path / "images")
+    assert total > 1 and run(tmp_path / "a", tmp_path / "images") == 0
+
+    # Première image du clip : le personnage lève tout son corps, la cellule grandit.
+    def raised(armature, frame, anim, objs):
+        posed(armature, frame, anim, objs)
+        armature.location.z = 0.5 if frame == start[0] else 0.0
+        render.bpy.context.view_layer.update()
+    start = []
+    frames = render._sample_frames
+    monkeypatch.setattr(render, "_sample_frames", lambda *a: start.clear() or (start.append((f := frames(*a))[0]) or f))
+    monkeypatch.setattr(render, "_pose", raised)
+    assert run(tmp_path / "b", tmp_path / "images") == 1
+    run(tmp_path / "c", tmp_path / "neuf")
+    assert (tmp_path / "b" / "corps.png").read_bytes() == (tmp_path / "c" / "corps.png").read_bytes()
+    assert (tmp_path / "b" / "corps.json").read_bytes() == (tmp_path / "c" / "corps.json").read_bytes()
