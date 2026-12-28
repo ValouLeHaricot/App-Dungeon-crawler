@@ -1308,6 +1308,7 @@ def check_adventure(pw, base: str, args, failures: list) -> None:
     check_run(pw, base, args, failures, errors, seed=16, hunt=True)
     check_death(pw, base, args, failures, errors)
     check_loot(pw, base, args, failures, errors)
+    check_styles(pw, base, args, failures, errors)
     check_piece_failure(pw, base, args, failures)
     check_outfit_budget(pw, base, args, failures, errors)
     check_slow_sheet(pw, base, args, failures)
