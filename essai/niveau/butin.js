@@ -9,6 +9,9 @@ import { STYLES, styleOf, hasShield, oneHandedIn, handsFree, masteryOf, statsFor
 export const PIECES = ['casque_1', 'casque_2', 'casque_capuche', 'plastron_1', 'plastron_2', 'plastron_templier',
   'epee_1', 'epee_longue', 'hache_bucheron', 'hache_double', 'bouclier_1'];
 
+/** L'arme du départ, toujours au sac. */
+export const STARTING_PIECE = 'epee_1';
+
 /** Noms d'après ce qui se voit (rulings N24, N27) ; bonus et rareté sont ceux de l'objet lié. */
 export const NAMES = {
   casque_1: 'Heaume à plumet', casque_2: 'Chapel de fer', casque_capuche: 'Capuche',
@@ -17,10 +20,14 @@ export const NAMES = {
   bouclier_1: 'Écu croisé',
 };
 
+const FOUND = PIECES.filter(p => p !== STARTING_PIECE);       // ce qui se trouve : l'arme du départ ne tombe jamais
+// Tant qu'il manque des pièces, chance de tirer parmi celles-là ; sinon, parmi toutes (une nouvelle peut encore sortir).
+const NEW_CHANCE = 2 / 3;
 // Chance que ce qui est trouvé soit une pièce ; sinon, de l'or dans un coffre, rien sur un monstre.
 const PIECE_CHANCE = { chest: 0.5, guard: 1, monster: 0.1 };
 // Poids des raretés à l'étage 0, et ce qui s'y ajoute à chaque étage.
 const WEIGHTS = { commun: [60, -15], rare: [30, 8], epique: [10, 7] };
+const RARITIES = Object.keys(WEIGHTS);
 /** Or à la place d'une pièce (coffre sans pièce, pièce déjà au niveau 5). Coffre et gardien : entre un squelette (10–16) et un geôlier (26–38). */
 export const LOOT_GOLD = { chest: [20, 30], guard: [20, 30], monster: [5, 10] };
 
@@ -30,15 +37,20 @@ export const rarityOf = piece => itemOf(piece).rarity;
 export const rarityColor = piece => (rarityOf(piece) === 'epique' ? '#ff6b57' : RARITY[rarityOf(piece)].color);
 
 /**
- * Pièce tirée, possédée ou non ; null : pas de pièce cette fois. Le gardien ne donne que des pièces sous le niveau 5
- * (`levels`) ; null s'il n'en reste aucune.
+ * Pièce tirée, possédée ou non, jamais STARTING_PIECE ; null : pas de pièce cette fois. `owned` : pièces du sac, `last` : la dernière
+ * trouvée, qui ne sort pas deux fois de suite. Le gardien ne donne que des pièces sous le niveau 5 (`levels`) : `last`
+ * quand même s'il ne reste qu'elle, null s'il n'en reste aucune.
  */
-export function rollLoot(rng, { source, floorIndex, levels = {} }) {
+export function rollLoot(rng, { source, floorIndex, levels = {}, owned = new Set(), last = null }) {
   if (!rng.chance(PIECE_CHANCE[source])) return null;
-  const pool = source === 'guard' ? PIECES.filter(p => (levels[p] ?? 1) < MAX_ITEM_LEVEL) : PIECES;
+  const pool = FOUND.filter(p => source !== 'guard' || (levels[p] ?? 1) < MAX_ITEM_LEVEL);
   if (!pool.length) return null;
-  const rarity = rng.weighted(Object.entries(WEIGHTS).filter(([r]) => pool.some(p => rarityOf(p) === r)).map(([r, [base, more]]) => [r, base + more * floorIndex]));
-  return rng.pick(pool.filter(p => rarityOf(p) === rarity));
+  const others = pool.filter(p => p !== last), missing = others.filter(p => !owned.has(p));
+  const from = missing.length && rng.chance(NEW_CHANCE) ? missing : others.length ? others : pool;
+  const wanted = RARITIES.indexOf(rng.weighted(RARITIES.map(r => [r, WEIGHTS[r][0] + WEIGHTS[r][1] * floorIndex])));
+  // Rien de cette rareté : la suivante, puis les plus communes. Les épiques ne se multiplient pas quand les communes sont trouvées.
+  const rarity = [...RARITIES.slice(wanted), ...RARITIES.slice(0, wanted).reverse()].find(r => from.some(p => rarityOf(p) === r));
+  return rng.pick(from.filter(p => rarityOf(p) === rarity));
 }
 
 /**
@@ -47,7 +59,7 @@ export function rollLoot(rng, { source, floorIndex, levels = {} }) {
  * plus (`levelUp`) ; au niveau 5, de l'or (`piece` null). `worn` : elle est sur le chevalier. La vie ne change pas.
  */
 export function takeLoot(game, source, rng) {
-  const { owned, levels, floorIndex } = game, piece = rollLoot(rng, { source, floorIndex, levels });
+  const { owned, levels, floorIndex } = game, piece = rollLoot(rng, { source, floorIndex, levels, owned, last: game.lastFound });
   if (!piece && source === 'monster') return null;
   const levelUp = owned.has(piece), level = levelUp ? (levels[piece] ?? 1) + 1 : 1;
   if (!piece || level > MAX_ITEM_LEVEL) {
@@ -57,6 +69,7 @@ export function takeLoot(game, source, rng) {
   }
   owned.add(piece);
   levels[piece] = level;
+  game.lastFound = piece;
   if (!levelUp && fits(game.worn, piece)) dress(game, equip(game.worn, piece));
   return { piece, level, levelUp, worn: game.worn.includes(piece), gold: 0 };
 }

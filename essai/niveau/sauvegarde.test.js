@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newSave, openSlot, repair, load, store } from './sauvegarde.js';
-import { startRun, resumeRun, snapshot, enterFloor, onVictory, onKingFallen, grant, living, stairsOpen, statsOf, GUARD } from './partie.js';
+import { startRun, resumeRun, snapshot, enterFloor, onVictory, onDefeat, onKingFallen, grant, living, stairsOpen, statsOf, GUARD } from './partie.js';
 import { takeLoot, PIECES } from './butin.js';
 import { makeRng } from '../regles/util.js';
 
@@ -14,7 +14,7 @@ const saveWith = more => ({ ...newSave(), ...more });
 const runWith = more => ({ seed: 5, floorIndex: 1, hp: 60, level: 2, xp: 3, skills: { fer: 1 }, taken: [0, 'guard'], ...more });
 
 test('première visite : épée rouillée de niveau 1, ni or ni partie en cours', () => {
-  assert.deepEqual(newSave(), { v: 1, gold: 0, owned: ['epee_1'], levels: { epee_1: 1 }, worn: ['epee_1'], oneHanded: 'epee_1', cycle: 0, run: null });
+  assert.deepEqual(newSave(), { v: 1, gold: 0, owned: ['epee_1'], levels: { epee_1: 1 }, worn: ['epee_1'], oneHanded: 'epee_1', lastFound: null, cycle: 0, run: null });
   assert.deepEqual(load(memory()), newSave());
 });
 
@@ -80,6 +80,17 @@ test('arme à deux mains : jamais de bouclier avec ; dernière arme à une main 
   // Aller-retour par la partie.
   const game = startRun(repair(saveWith({ owned, worn: ['epee_longue'], oneHanded: 'hache_bucheron' })), 3);
   assert.deepEqual([game.oneHanded, snapshot(game).oneHanded, snapshot(game).worn], ['hache_bucheron', 'hache_bucheron', ['epee_longue']]);
+});
+
+test('dernière pièce trouvée : gardée d’une partie à l’autre ; absente (ancienne sauvegarde), inconnue ou pas au sac : aucune', () => {
+  const owned = ['epee_1', 'casque_2'], of = lastFound => repair(saveWith({ owned, lastFound })).lastFound;
+  assert.equal(of('casque_2'), 'casque_2');
+  for (const bad of [undefined, null, 3, '', 'epee_perdue', 'casque_1', ['casque_2'], {}, '__proto__']) assert.equal(of(bad), null, String(bad));
+  const { lastFound, ...old } = saveWith({ gold: 7, owned, run: runWith() });
+  assert.deepEqual(repair(old), repair(saveWith({ gold: 7, owned, run: runWith() })));
+  const game = startRun(repair(saveWith({ owned, lastFound: 'casque_2' })), 3);
+  assert.deepEqual([game.lastFound, snapshot(game).lastFound, onDefeat(game).lastFound], ['casque_2', 'casque_2', 'casque_2']);
+  assert.equal(resumeRun(saveWith({ owned, lastFound: 'casque_2', run: runWith() })).lastFound, 'casque_2');
 });
 
 test('Review Focus 1 — partie en cours : réparée, ou oubliée si l’étage ne peut pas être refait ; le profil reste', () => {

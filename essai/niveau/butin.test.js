@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   PIECES, NAMES, lootName, rollLoot, takeLoot, equip, rarityOf, rarityColor, bonusText, changes, bagRows, handsNote, dress, LOOT_GOLD,
 } from './butin.js';
-import { newGame, maxHpOf, onVictory, GUARD } from './partie.js';
+import { newGame, openGame, nextRun, snapshot, maxHpOf, onVictory, GUARD } from './partie.js';
 import { ITEM_FOR } from '../regles/equipement.js';
 import { ENEMIES } from '../regles/data.js';
 import { slotOf } from '../memoire.js';
@@ -12,7 +12,7 @@ import { STYLES, styleOf } from '../combat/styles.js';
 import { makeRng } from '../regles/util.js';
 
 const json = path => JSON.parse(readFileSync(new URL(`../../assets/${path}`, import.meta.url), 'utf8'));
-const draws = (n, opts) => Array.from({ length: n }, (_, i) => rollLoot(makeRng(i + 1), opts));
+const draws = (n, opts) => Array.from({ length: n }, (_, i) => rollLoot(makeRng(i + 1), { owned: start(), ...opts }));
 const start = () => new Set(['epee_1']);
 
 test('les 11 pièces : celles des planches du héros, liées à un objet, nommées, avec une icône', () => {
@@ -34,6 +34,82 @@ test('fréquences sur 20 000 tirages, à 1 point près : coffre 50 %, monstre 10
     assert.ok(Math.abs(pieces / 20000 - chance) <= 0.01, `${source} : ${pieces}`);
     assert.equal(gold, source === 'chest' ? 20000 - pieces : 0);      // coffre sans pièce : de l'or ; monstre : rien
   }
+});
+
+/** `finds` pièces trouvées de suite, une partie neuve, deux par étage ; appelle `each(butin, étage, dernière, possédées avant)`. */
+function firstRun(rng, finds, each = () => {}) {
+  const g = { owned: start(), levels: { epee_1: 1 }, worn: ['epee_1'], gold: 0, floorIndex: 0, lastFound: null };
+  for (let k = 0; k < finds;) {
+    g.floorIndex = Math.min(2, k >> 1);
+    const last = g.lastFound, had = new Set(g.owned), loot = takeLoot(g, 'chest', rng);
+    if (!loot.piece) continue;
+    k++;
+    each(loot, g.floorIndex, last, had);
+  }
+  return g;
+}
+
+test('l’Épée rouillée ne tombe jamais, d’aucune source, même au sac de personne', () => {
+  for (const source of ['chest', 'guard', 'monster']) {
+    const rng = makeRng(5);
+    for (let i = 0; i < 20000; i++) {
+      const owned = new Set(i % 2 ? PIECES : []);
+      assert.notEqual(rollLoot(rng, { source, floorIndex: i % 3, owned }), 'epee_1');
+    }
+  }
+});
+
+test('tant qu’il manque des pièces, une trouvaille est nouvelle dans au moins deux cas sur trois, quel que soit le sac', () => {
+  const others = PIECES.filter(p => p !== 'epee_1'), n = 20000;
+  for (const source of ['chest', 'guard']) {
+    for (let have = 0; have < others.length; have++) {
+      const rng = makeRng(100 + have);
+      let fresh = 0, pieces = 0;
+      while (pieces < n) {
+        const owned = new Set(['epee_1', ...rng.shuffle(others).slice(0, have)]), last = [...owned].at(-1);
+        const piece = rollLoot(rng, { source, floorIndex: pieces % 3, owned, last });
+        if (!piece) continue;
+        pieces++;
+        if (!owned.has(piece)) fresh++;
+      }
+      assert.ok(fresh / n >= 2 / 3 - 0.005, `${source}, ${have} pièces : ${fresh / n}`);
+      if (have === 0) assert.equal(fresh, n);
+    }
+  }
+});
+
+test('jamais deux fois de suite la même pièce ; d’une partie à l’autre et page rechargée comprises', () => {
+  const rng = makeRng(9);
+  let g = newGame(3), last = null, finds = 0;
+  for (let i = 0; i < 20000; i++) {
+    const loot = takeLoot(g, rng.pick(['chest', 'monster', 'guard']), rng);
+    if (loot?.piece) {
+      assert.notEqual(loot.piece, last, `trouvaille ${finds}`);
+      last = loot.piece;
+      finds++;
+      if (g.levels[last] === 5) g.levels[last] = 1;          // qu'il en reste toujours à trouver
+    }
+    if (i % 7 === 0) nextRun(g);
+    if (i % 11 === 0) g = openGame(JSON.parse(JSON.stringify(snapshot(g))), i);
+  }
+  assert.ok(finds > 5000);
+});
+
+test('gardien, une seule pièce encore sous le niveau 5 et c’est la dernière trouvée : il la donne quand même', () => {
+  const levels = Object.fromEntries(PIECES.map(p => [p, p === 'casque_2' ? 2 : 5]));
+  for (let seed = 1; seed < 200; seed++) assert.equal(rollLoot(makeRng(seed), { source: 'guard', floorIndex: 0, levels, owned: new Set(PIECES), last: 'casque_2' }), 'casque_2');
+});
+
+test('première partie, 6 trouvailles, 20 000 fois : 5 pièces nouvelles en moyenne, 3 au moins dans 99 % des cas', () => {
+  const rng = makeRng(21), counts = [], epics = [0, 0, 0], n = 20000;
+  for (let i = 0; i < n; i++) {
+    const g = firstRun(rng, 6, ({ piece }, floor) => { if (rarityOf(piece) === 'epique') epics[floor] += 1 / (2 * n); });
+    counts.push(g.owned.size - 1);
+  }
+  counts.sort((a, b) => a - b);
+  assert.ok(counts.reduce((a, b) => a + b) / n >= 5, `${counts.reduce((a, b) => a + b) / n}`);
+  assert.ok(counts[n / 100] >= 3, `${counts[n / 100]}`);
+  assert.ok(epics[0] < 0.13 && epics[0] < epics[1] && epics[1] < epics[2], `${epics}`);
 });
 
 test('raretés : 60 / 30 / 10 à l’étage 0, plus de rares et d’épiques à chaque étage', () => {
@@ -174,15 +250,15 @@ test('pièce déjà possédée : un niveau de plus, jusqu’à 5 ; au-delà, de 
       gold += r.gold;
     }
   }
-  assert.deepEqual([ups, g.gold, g.owned.size], [4 * PIECES.length, gold, PIECES.length]);
+  assert.deepEqual([ups, g.gold, g.owned.size, g.levels.epee_1], [4 * (PIECES.length - 1), gold, PIECES.length, 1]);
 });
 
-test('gardien : toujours une pièce qui peut encore progresser ; de l’or seulement quand les 11 sont au niveau 5', () => {
+test('gardien : toujours une pièce qui peut encore progresser ; de l’or seulement quand toutes celles qui tombent sont au niveau 5', () => {
   const commons = PIECES.filter(p => rarityOf(p) === 'commun'), all = Object.fromEntries(PIECES.map(p => [p, 1]));
   const maxed = names => ({ ...all, ...Object.fromEntries(names.map(p => [p, 5])) });
   const draw = (levels, seed, source = 'guard') => takeLoot({ owned: new Set(PIECES), levels: { ...levels }, worn: ['epee_1'], gold: 0, floorIndex: 0 }, source, makeRng(seed));
   assert.equal(commons.length, 3);
-  for (const full of [['epee_1'], commons, PIECES.slice(1)]) {
+  for (const full of [['epee_1'], commons, PIECES.filter(p => p !== 'casque_1')]) {
     for (let seed = 1; seed <= 1000; seed++) {
       const r = draw(maxed(full), seed);
       assert.ok(r.piece && !full.includes(r.piece) && r.level === 2 && r.gold === 0, `${full} ${seed}`);
@@ -192,6 +268,8 @@ test('gardien : toujours une pièce qui peut encore progresser ; de l’or seule
   // Coffre et monstre : une pièce déjà au niveau 5 peut sortir, elle donne de l'or.
   const share = levels => Array.from({ length: 4000 }, (_, i) => draw(levels, i + 1, 'chest')).filter(r => r.piece).length / 4000;
   assert.ok(share(maxed(commons)) < 0.25 && share(all) > 0.45);
+  // L'Épée rouillée ne compte pas : restée au niveau 1, elle ne promet rien.
+  for (let seed = 1; seed <= 100; seed++) assert.ok(draw({ ...maxed(PIECES), epee_1: 1 }, seed).gold > 0);
 });
 
 test('nom d’une trouvaille : le niveau est dit quand il monte', () => {

@@ -3,7 +3,7 @@
 //
 //   game { seed, floorIndex, floor, monsters: [{ id, ai, encounter, alive }], guard: { id, ai, encounter },
 //          guardAlive, run: { level, xp, hp, skills }, entry (copie de `run` à l'arrivée sur l'étage),
-//          ended (mort, ou roi tombé), waiting (au camp, partie pas commencée), gold, owned: Set<pièce>, levels: { pièce: 1 à 5 }, worn: [pièce], oneHanded, cycle }
+//          ended (mort, ou roi tombé), waiting (au camp, partie pas commencée), gold, owned: Set<pièce>, levels: { pièce: 1 à 5 }, worn: [pièce], oneHanded, lastFound, cycle }
 //   Un combat se désigne par l'index du monstre dans `monsters`, ou GUARD.
 import { generateFloor } from './etage.js';
 import { newMonster, spawnFarFrom, sees } from '../monstre.js';
@@ -41,8 +41,8 @@ export function beginRun(game) {
 
 /** Or, pièces, niveaux, tenue et cycle de `save`, sans lien avec elle ; partie `seed` avant son premier étage. */
 function gameFrom(save, seed, run) {
-  const { gold, owned, levels, worn, oneHanded, cycle } = repair(save);
-  return { gold, owned: new Set(owned), levels, worn, oneHanded, cycle, seed: seed >>> 0, ended: false, run };
+  const { gold, owned, levels, worn, oneHanded, lastFound, cycle } = repair(save);
+  return { gold, owned: new Set(owned), levels, worn, oneHanded, lastFound, cycle, seed: seed >>> 0, ended: false, run };
 }
 
 /** Nouvelle partie : étage 0, niveau 1, vie pleine. `seed` : entier 32 bits ; les étages et la partie suivante en découlent. */
@@ -72,11 +72,11 @@ export function resumeRun(save) {
  * y a été pris (aucune, tant qu'elle attend au camp). Roi vaincu : la victoire compte aussitôt, même avant `onKingFallen`.
  */
 export function snapshot(game) {
-  const { gold, owned, levels, worn, oneHanded, cycle, ended, waiting, seed, floorIndex, floor, entry } = game, fallen = isOver(game);
+  const { gold, owned, levels, worn, oneHanded, lastFound, cycle, ended, waiting, seed, floorIndex, floor, entry } = game, fallen = isOver(game);
   const taken = floor.chests.flatMap((chest, i) => (chest.open ? [i] : []));
   if (!game.guardAlive) taken.push('guard');
   return repair({
-    gold, owned: [...owned], levels, worn, oneHanded, cycle: fallen && !ended ? cycleAfter(cycle) : cycle,
+    gold, owned: [...owned], levels, worn, oneHanded, lastFound, cycle: fallen && !ended ? cycleAfter(cycle) : cycle,
     run: ended || fallen || waiting ? null : { seed, floorIndex, ...entry, taken },
   });
 }
