@@ -112,6 +112,18 @@ test('première partie, 6 trouvailles, 20 000 fois : 5 pièces nouvelles en moye
   assert.ok(epics[0] < 0.13 && epics[0] < epics[1] && epics[1] < epics[2], `${epics}`);
 });
 
+test('raretés épuisées : les épiques ne se multiplient pas tant qu’il manque une pièce plus commune', () => {
+  const rares = PIECES.filter(p => rarityOf(p) === 'rare'), n = 20000;
+  for (const have of [rares.slice(1), rares, PIECES.filter(p => rarityOf(p) === 'commun')]) {
+    for (const [floorIndex, weight] of [0.10, 0.17, 0.24].entries()) {
+      const rng = makeRng(31), owned = new Set(['epee_1', ...have]);
+      let epics = 0;
+      for (let i = 0; i < n; i++) if (rarityOf(rollLoot(rng, { source: 'guard', floorIndex, owned, last: have[0] })) === 'epique') epics++;
+      assert.ok(Math.abs(epics / n - weight) < 0.015, `${have} étage ${floorIndex} : ${epics / n}`);
+    }
+  }
+});
+
 test('raretés : 60 / 30 / 10 à l’étage 0, plus de rares et d’épiques à chaque étage', () => {
   const share = floorIndex => {
     const n = { commun: 0, rare: 0, epique: 0 };

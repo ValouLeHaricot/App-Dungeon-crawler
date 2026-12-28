@@ -80,6 +80,26 @@ export class TapWatch {
   }
 }
 
+/**
+ * Avale le `click` du toucher qui referme la carte : elle n'est plus là, il tomberait sur ce qu'elle cachait (le sac).
+ * `arm()` pendant son `pointerdown` ; le `pointerdown` suivant désarme (un glissé ne donne pas de clic). En capture sur
+ * `root` (window) : peu importe quand le clic arrive et sur quel élément.
+ */
+export class ClickGuard {
+  constructor(root) {
+    this.armed = false;
+    root.addEventListener('pointerdown', () => { this.armed = false; }, true);
+    root.addEventListener('click', e => {
+      if (!this.armed) return;
+      this.armed = false;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }, true);
+  }
+
+  arm() { this.armed = true; }
+}
+
 // --- dessin -----------------------------------------------------------------------------------------
 
 // Couleurs de la palette (assets/palette.json). En vue, puis déjà vu.

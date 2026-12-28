@@ -25,7 +25,7 @@ import { Camp, Forge, campView, campViewport, BUTTONS } from './niveau/camp.js';
 import { openSlot } from './niveau/sauvegarde.js';
 import { makeDresser, prefetchCombat } from './niveau/tenue.js';
 import { Hud } from './niveau/hud.js';
-import { FloorMap, TapWatch, mapView } from './niveau/carte.js';
+import { FloorMap, TapWatch, ClickGuard, mapView } from './niveau/carte.js';
 import { newGame, openGame, beginRun, enterFloor, snapshot, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
 import { STYLES, styleOf } from './combat/styles.js';
 import { makeBattleScreen, prefetchBackdrop } from './combat/scene.js';
@@ -384,7 +384,7 @@ async function main() {
   const stickEl = document.getElementById('joystick'), knob = stickEl.firstElementChild;
   // Posé sur la carte, il ne se montre qu'une fois le doigt parti : un toucher bref l'agrandit.
   const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0, quiet: false };
-  const taps = new TapWatch();
+  const taps = new TapWatch(), clicks = new ClickGuard(window);
   const showStick = () => {
     if (stick.quiet && Math.hypot(stick.dx, stick.dy) <= STICK.dead) return;
     stick.quiet = false;
@@ -403,6 +403,7 @@ async function main() {
     // Carte agrandie : le toucher qui la referme peut déjà glisser pour marcher.
     const onPlan = map.open, onMap = !onPlan && map.mini.contains(e.target);
     map.toggle(false);
+    if (onPlan) clicks.arm();
     if (onMap) taps.down(e.pointerId, e.clientX, e.clientY, e.timeStamp);
     if (stick.id !== null || e.target.closest('button') || battle.active) return;
     const r = safe.getBoundingClientRect();

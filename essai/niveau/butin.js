@@ -48,8 +48,9 @@ export function rollLoot(rng, { source, floorIndex, levels = {}, owned = new Set
   const others = pool.filter(p => p !== last), missing = others.filter(p => !owned.has(p));
   const from = missing.length && rng.chance(NEW_CHANCE) ? missing : others.length ? others : pool;
   const wanted = RARITIES.indexOf(rng.weighted(RARITIES.map(r => [r, WEIGHTS[r][0] + WEIGHTS[r][1] * floorIndex])));
-  // Rien de cette rareté : la suivante, puis les plus communes. Les épiques ne se multiplient pas quand les communes sont trouvées.
-  const rarity = [...RARITIES.slice(wanted), ...RARITIES.slice(0, wanted).reverse()].find(r => from.some(p => rarityOf(p) === r));
+  // Rien de cette rareté : les plus communes d'abord, de proche en proche, puis les plus rares. Une épique ne remplace donc
+  // une rare ou une commune que s'il ne reste qu'elles.
+  const rarity = [...RARITIES.slice(0, wanted + 1).reverse(), ...RARITIES.slice(wanted + 1)].find(r => from.some(p => rarityOf(p) === r));
   return rng.pick(from.filter(p => rarityOf(p) === rarity));
 }
 

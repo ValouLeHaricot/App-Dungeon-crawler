@@ -68,9 +68,9 @@ export class Adventure {
   /** La salle est figée : ni marche, ni monstre, ni rencontre. */
   get paused() { return this.busy || this.bagOpen || this.mapOpen; }
 
-  /** Ouvre ou ferme le sac ; renvoie son état. Refusé pendant une rencontre, un combat ou un changement d'étage. */
+  /** Ouvre ou ferme le sac ; renvoie son état. Refusé pendant une rencontre, un combat ou un changement d'étage, et carte agrandie. */
   setBag(open) {
-    this.bagOpen = open && !this.busy;
+    this.bagOpen = open && !this.busy && !this.mapOpen;
     return this.bagOpen;
   }
 

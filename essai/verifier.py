@@ -2135,6 +2135,25 @@ def check_map(pw, base: str, args, failures: list, errors: list) -> None:
     tap_at(page, touch, W / 2, H * 0.3)
     page.wait_for_timeout(200)
     check(map_shown(page) == [True, False] and not page.evaluate(f"{E}.paused"), "un autre toucher la referme", failures)
+    # Refermée d'un toucher sur le sac qu'elle cache, bref ou long : le sac reste fermé, et s'ouvre au toucher suivant.
+    bag = page.evaluate("(() => { const r = document.getElementById('sac').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, id: 3 }; })()")
+    state = f"[{E}.map.open, {E}.paused, !document.getElementById('inventaire').hidden]"
+    for label, hold in (("bref", 60), ("long", 1200)):
+        tap_at(page, touch, *middle())
+        page.wait_for_function(f"{E}.map.open", timeout=5000)
+        page.wait_for_timeout(150)
+        touch("touchStart", [bag])
+        page.wait_for_timeout(hold)
+        touch("touchEnd", [])
+        page.wait_for_timeout(400)
+        closed = page.evaluate(state)
+        tap_el(page, touch, "#sac")
+        page.wait_for_timeout(250)
+        after = page.evaluate(state)
+        tap_el(page, touch, "#sac")
+        page.wait_for_timeout(250)
+        check(closed == [False, False, False] and after == [False, True, True] and page.evaluate(state) == [False, False, False],
+              f"carte refermée d'un toucher {label} sur le sac : il reste fermé ({closed}), puis s'ouvre et se ferme normalement ({after})", failures)
     # Refermée par un glissé : le chevalier part aussitôt.
     tap_at(page, touch, *middle())
     page.wait_for_timeout(200)

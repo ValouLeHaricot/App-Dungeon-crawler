@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MINI, project, mapView, fitMap, mapKey, headingOf, TapWatch, FloorMap } from './carte.js';
+import './faux-three.js';
+import { MINI, project, mapView, fitMap, mapKey, headingOf, TapWatch, ClickGuard, FloorMap } from './carte.js';
 import { generateFloor } from './etage.js';
 import { Fog, visibility, exitCells } from './brouillard.js';
 import { gridToScreen, gridDirection } from '../iso.js';
+
+const { Adventure } = await import('./aventure.js');
 
 const key = (gx, gy) => `${gx},${gy}`;
 const look = (floor, fog, pos) => { fog.update(visibility(floor, pos), exitCells(floor, pos)); return fog; };
@@ -117,6 +120,30 @@ test('toucher bref ou glissé', () => {
   assert.equal(taps.up(2, 1100), false);           // un autre doigt
   taps.cancel(1);
   assert.equal(taps.up(1, 1100), false);
+});
+
+test('le toucher qui referme la carte : son clic, où qu’il tombe, est avalé ; le toucher suivant est libre', () => {
+  // Même élément pour tout : la capture passe avant, comme sur `window` au-dessus de la page.
+  const page = new EventTarget(), guard = new ClickGuard(page);
+  let clicks = 0;
+  page.addEventListener('click', () => { clicks++; });
+  const fire = type => page.dispatchEvent(new Event(type, { cancelable: true }));
+  const press = closing => { fire('pointerdown'); if (closing) guard.arm(); };
+  press(false); fire('click');
+  assert.equal(clicks, 1);
+  press(true); fire('pointerup'); fire('click');
+  assert.equal(clicks, 1);
+  fire('click');                                   // un seul est avalé
+  assert.equal(clicks, 2);
+  press(true); fire('pointerup');                  // glissé : aucun clic n'est venu
+  press(false); fire('pointerup'); fire('click');
+  assert.equal(clicks, 3);
+});
+
+test('sac et carte agrandie ne s’ouvrent jamais ensemble', () => {
+  const a = Object.assign(Object.create(Adventure.prototype), { busy: false, bagOpen: false, mapOpen: false });
+  assert.deepEqual([a.setMap(true), a.setBag(true), a.bagOpen, a.paused], [true, false, false, true]);
+  assert.deepEqual([a.setMap(false), a.setBag(true), a.setMap(true), a.setBag(false), a.paused], [false, true, false, false, false]);
 });
 
 /** Élément factice : une toile qui compte ses dessins. */
