@@ -104,7 +104,8 @@ export class CombatUI {
       b.dataset.act = x.id;
       b.dataset.cost = x.cost ?? 0;
       const cost = x.cost ? `<span class="cout" aria-label="${x.cost} souffle${x.cost > 1 ? 's' : ''}">${'<i></i>'.repeat(x.cost)}</span>` : '';
-      b.innerHTML = `${esc(x.name)}${cost}<small>${esc(x.sub)}</small>`;
+      // « Lame de », « Coup de » : jamais un « de » seul sur sa ligne.
+      b.innerHTML = `${esc(x.name.replace(' de ', '\u00a0de '))}${cost}<small>${esc(x.sub)}</small>`;
       b.disabled = (x.cost ?? 0) > data.breath;
       // Au premier contact (pointerdown) : un `click` peut ne pas venir quand un autre doigt est posé.
       const press = pressOnce(() => this.onAct(x.id));

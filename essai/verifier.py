@@ -50,6 +50,7 @@ Premier combat à 10 Mbit/s et 60 ms (`check_first_fight`) : durée d'écran noi
 """
 from __future__ import annotations
 
+import base64
 import argparse
 import contextlib
 import functools
@@ -998,6 +999,8 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
         check(not errors, f"{label} : aucune erreur console ({errors})", failures)
         browser.close()
 
+    check_skill_buttons(pw, base, args, failures)
+
     # Demandé d'avance, une fois l'étage affiché : le combat ne le redemande pas. (L'image du camp part dès le lancement.)
     asked: list = []
     errors = []
@@ -1129,6 +1132,64 @@ window.__audio = { made: 0, by: [], resumes: 0, osc: 0, drums: [] };
 """
 DARK = (3, 3, 11)        # volet : couleur la plus sombre de la palette
 WHITE = (250, 244, 222)  # flash : la plus claire
+
+
+# Boutons d'action : boîte, et ce qui y est écrit ou posé (pixels CSS).
+SKILL_BUTTONS = """[...document.querySelectorAll('#combat .c-actions button')].map(b => {
+    const box = r => [r.left, r.top, r.right, r.bottom], text = document.createRange(), cost = b.querySelector('.cout');
+    text.selectNodeContents(b.firstChild);
+    return { id: b.dataset.act, box: box(b.getBoundingClientRect()), name: box(text.getBoundingClientRect()), lines: text.getClientRects().length,
+        font: parseFloat(getComputedStyle(b).fontSize), cost: cost && box(cost.getBoundingClientRect()), cut: b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight }; })"""
+
+
+def check_skill_buttons(pw, base: str, args, failures: list) -> None:
+    """Compétences actives (une, deux, trois) : sur tout écran, pour chaque style d'arme, face à un gardien ou à un groupe,
+    l'interface ne couvre personne ; boutons touchables, noms lisibles. Un seul combat par style et par groupe : l'écran
+    et les compétences changent pendant le choix."""
+    # Encoche et barre d'accueil dès 659 de haut, comme dans camera.test.js : plus court, l'écran n'en a pas.
+    sizes = ((360, 640, 3), (375, 667, 2), (393, 659, 3), (412, 732, 2.625), (440, 640, 2.625), (360, 819, 3), (420, 820, 3), (393, 852, 3), (430, 932, 3))
+    sets = (["tourbillon"], ["bouclier"], ["tourbillon", "sang"], ["tourbillon", "sang", "bouclier"])
+    for weapon in ("epee_1,bouclier_1", "epee_longue", "hache_double"):
+        for foes, floor in (("king", 2), ("jailer", 1), ("ghoul,skeleton,ghoul", 0)):
+            errors: list = []
+            browser, page = open_battle(pw, base, args, f"combat={foes}&etage={floor}&tenue=casque_1,plastron_2,{weapon}", errors)
+            page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.mode === 'choose' && !b.moving; }})()", timeout=60000)
+            cdp, bad, seen = page.context.new_cdp_session(page), [], 0
+            for w, h, dpr in sizes:
+                cdp.send("Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": dpr, "mobile": True})
+                page.evaluate("""([top, bottom]) => { const s = document.documentElement.style;
+                    s.setProperty('--safe-top', `${top}px`); s.setProperty('--safe-bottom', `${bottom}px`); dispatchEvent(new Event('resize')); }""",
+                              [SAFE["top"], SAFE["bottom"]] if h >= 659 else [0, 0])
+                page.wait_for_function(f"innerWidth === {w} && innerHeight === {h} && window.__essai.view.dpr === {dpr}", timeout=10000)
+                for skills in sets:
+                    offered = [s for s in skills if s != "bouclier" or "bouclier_1" in weapon]
+                    if not offered:
+                        continue
+                    page.evaluate("s => { const c = window.__essai.combat; c.skills = s; c.s.breath = 4; c.choose(); }", dict.fromkeys(skills, 1))
+                    page.wait_for_function(f"!{BATTLE}.moving", timeout=10000)
+                    page.wait_for_timeout(120)
+                    v, boxes, buttons = page.evaluate(f"[window.__essai.view, window.__essai.battleBoxes(), {SKILL_BUTTONS}]")
+                    bar, low = page.evaluate("document.querySelector('#combat .c-ennemi').getBoundingClientRect().bottom"), interface_top(page)
+                    who = [[(q * v["scale"] + o) / v["dpr"] for q, o in zip(r, (v["ox"], v["oy"]) * 2)] for r in boxes.values()]
+                    name, seen = f"{w} × {h}, {len(offered)} ({offered[-1]})", seen + 1
+                    if [b["id"] for b in buttons] != ["light", "heavy", "guard", *offered]:
+                        bad.append(f"{name} : boutons {[b['id'] for b in buttons]}")
+                    if min(r[1] for r in who) < bar or max(r[3] for r in who) > low:
+                        bad.append(f"{name} : têtes à {min(r[1] for r in who):.0f} (barre {bar:.0f}), pieds à {max(r[3] for r in who):.0f} (interface {low:.0f})")
+                    for i, b in enumerate(buttons):
+                        (x0, y0, x1, y1), (n0, m0, n1, m1) = b["box"], b["name"]
+                        if x1 - x0 < 44 or y1 - y0 < 44 or x0 < 5.5 or x1 > w - 5.5 or y1 > h or any(
+                                x0 < o[2] and x1 > o[0] and y0 < o[3] and y1 > o[1] for o in (q["box"] for q in buttons[:i])):
+                            bad.append(f"{name} : bouton {b['id']} en {[round(q, 1) for q in b['box']]}")
+                        if b["cut"] or b["lines"] > 2 or b["font"] < 11.5 or n0 < x0 + 3 or n1 > x1 - 3 or m1 > y1 - 3 or (b["cost"] and b["cost"][3] > m0 + 3):
+                            bad.append(f"{name} : nom de {b['id']} mal écrit ({b})")
+                    if len(skills) == 3:
+                        # Par CDP : `page.screenshot` remettrait la taille d'écran de départ.
+                        (args.captures / f"c5-{weapon.split(',')[0]}-{foes.split(',')[0]}-{w}x{h}.png").write_bytes(
+                            base64.b64decode(cdp.send("Page.captureScreenshot", {"format": "png"})["data"]))
+            check(seen == len(sizes) * (4 if "bouclier_1" in weapon else 3) and not bad and not errors,
+                  f"compétences, {weapon}, {foes} : {seen} vues, personne sous l'interface, boutons touchables et lisibles ({len(bad)} : {bad[:4]}, {errors})", failures)
+            browser.close()
 
 
 def new_page(pw, args, errors: list):

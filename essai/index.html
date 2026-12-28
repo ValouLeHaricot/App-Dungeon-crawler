@@ -222,7 +222,6 @@
   /* À cheval sur le bord du haut : le nom et le texte tiennent chacun sur une ligne. */
   #combat .cout { position: absolute; top: -8px; left: 50%; transform: translateX(-50%); }
   #combat .c-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
-  #combat .c-actions.many { grid-template-columns: 1fr 1fr 1fr; }
   #combat .c-actions button {
     position: relative; min-height: 56px; padding: 4px 2px; font-family: inherit; font-weight: 700; font-size: 15px; line-height: 1.1;
     color: #faf4de; background: #15141f; border: 3px solid #453635; border-radius: 0;
@@ -231,6 +230,21 @@
   #combat .c-actions button.main { background: #5a1915; border-color: #95291e; box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e; }
   #combat .c-actions button.skill { border-color: #c86b2b; }
   #combat .c-actions button small { display: block; margin-top: 3px; font-size: 10.5px; font-weight: 600; color: #a48f8e; }
+  @media (min-height: 820px) {
+    /* Le nom sur deux lignes (« Coup de bouclier ») laisse sa place au coût. */
+    #combat .c-actions.many button.skill { padding-top: 9px; }
+  }
+  @media (max-height: 819px) {
+    /* Écran court : avec les compétences, tout tient sur une rangée, noms seuls ; l'interface garde sa hauteur, et le
+       plan de combat (camera.js) la place des pieds. Chaque bouton est aussi large que son nom le demande. */
+    #combat .c-actions.many { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(min-content, auto); gap: 4px; }
+    #combat .c-actions.many button { height: 56px; min-width: 44px; padding: 5px 5px 2px; font-size: 14px; }
+    #combat .c-actions.many button:first-child:nth-last-child(5),
+    #combat .c-actions.many button:first-child:nth-last-child(5) ~ button { font-size: 13px; }
+    #combat .c-actions.many button:first-child:nth-last-child(6),
+    #combat .c-actions.many button:first-child:nth-last-child(6) ~ button { padding-inline: clamp(1px, 3vw - 8.6px, 5px); font-size: clamp(11.5px, 3.2vw, 13px); }
+    #combat .c-actions.many small { display: none; }
+  }
   #combat .c-actions button:disabled { opacity: .4; }
   #combat .c-actions button:active { transform: translateY(2px); }
   /* Transition (tâche 7) : en pixels de jeu, agrandie sans lissage, au-dessus de tout ; capte les touchers. */

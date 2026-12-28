@@ -13,6 +13,9 @@ const CLOSE = ['final', 'scream'];
 // Mesurés dans la page (pixels CSS, zone sûre) : bas de la barre du monstre et du message, hauteur des boutons et de la vie.
 // check_backdrops (verifier.py) compare les personnages à l'interface réelle.
 const BAR = 40, TOAST = 42, INTERFACE = 89, LIFE = 33;
+// Avec des compétences : deux rangées de boutons, sauf sur un écran court, où tout tient sur une (index.html).
+const TWO_ROWS = 162;
+const SHORT = Number(/@media \(max-height: (\d+)px\) \{\s*\/\* Écran court/.exec(readFileSync(new URL('../index.html', import.meta.url), 'utf8'))?.[1] ?? 0);
 const at = (who, box) => ({ ...toWorld(homeOf(who, 3)), ...box });
 const sheet = path => JSON.parse(readFileSync(new URL(`../../assets/${path}.json`, import.meta.url), 'utf8'));
 
@@ -84,7 +87,7 @@ test('tout écran de 360 à 440 × 640 à 956 : personnages aussi gros, décor c
           const v = wideView(view, PLAIN, crown);
           if (v.x0 < SHAKE || v.x0 + view.w > PLAIN.w - SHAKE || v.y0 < SHAKE) assert.fail(`bord visible, ${label}`);
           if (name === 'groupe de 3' && crown < v.y0 + (notch + TOAST) * css) assert.fail(`message sur une tête, ${label}`);
-          const top = v.y0 + (notch + BAR) * css, bottom = v.y0 + (h - home - INTERFACE) * css;
+          const top = v.y0 + (notch + BAR) * css, bottom = v.y0 + (h - home - (h <= SHORT ? INTERFACE : TWO_ROWS)) * css;
           for (const b of boxes) {
             if (b.x0 < v.x0 || b.x1 > v.x0 + view.w || b.y0 < top || b.y1 > bottom) assert.fail(`${name}, coupé : ${JSON.stringify(b)}, ${JSON.stringify(v)}, ${label}`);
           }
