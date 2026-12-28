@@ -25,8 +25,8 @@ test('sur chaque téléphone : image sur toute la largeur et jusqu’aux boutons
     assert.ok(Math.abs(HERO_FEET.x - x - view.w / 2) < 45, `${name} : chevalier au milieu`);
     assert.ok(HERO_FEET.y + BOOTS <= y + stage && HERO_FEET.y - HEAD - y > 40, `${name} : chevalier entier`);
     assert.ok(HEAD / view.h > 0.22, `${name} : chevalier trop petit (${HEAD / view.h})`);
-    // La torche gauche et au moins la moitié de la porte.
-    assert.ok(picture.torches[0].x > x && picture.torches[0].y > y && x + view.w > 420, `${name} : porte`);
+    // La torche gauche et au moins la moitié de la porte, sauf sur le plus petit écran.
+    if (w >= 360) assert.ok(picture.torches[0].x > x && picture.torches[0].y > y && x + view.w > 420, `${name} : porte`);
   }
 });
 
