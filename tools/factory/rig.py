@@ -138,7 +138,8 @@ SHIELD_GUARD_OUT_DEG = 50.0
 _GUARD = ShieldPose(1.0, "chest", SHIELD_GUARD_OUT_DEG)
 # Garde levée du combat (factory/coups_bouclier.py), épaule gauche vers l'ennemi : à cet angle du torse, la face se voit
 # de trois quarts, à côté du corps ; plus fermée, seul le dos sombre du bouclier se montre.
-_RAISED = ShieldPose(1.0, "chest", 80.0)
+SHIELD_RAISED_OUT_DEG = 80.0
+_RAISED = ShieldPose(1.0, "chest", SHIELD_RAISED_OUT_DEG)
 # makeShieldAim de La Crypte : frappe (g = 1) atan(0,25 / 1,15) ≈ 12° de l'avant vers l'extérieur ;
 # le reste (g = 0 : course, esquive, coup reçu, mort) atan(1 / 0,25) ≈ 76°.
 _STRIKE = ShieldPose(1.0, "chest", math.degrees(math.atan2(0.25, 1.15)))

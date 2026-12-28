@@ -685,18 +685,19 @@ def test_shield_guard_is_on_the_forearm_facing_forward_turned_outward(anim, hold
     """Revue (combat, tâche 2) : en parade et en blocage, le bouclier à 30 % de l'avant-bras et tourné
     vers l'extérieur restait derrière (axe à 70° de l'avant-bras). En garde (parry, block ; idle aussi
     en tenue de combat, C15) il est tout entier sur l'avant-bras, pointe vers la main, face vers l'avant
-    du torse (qui suit sa rotation) tournée de SHIELD_GUARD_OUT_DEG vers l'extérieur, pour se voir à
+    du torse (qui suit sa rotation) tournée de SHIELD_GUARD_OUT_DEG (levée, en combat : SHIELD_RAISED_OUT_DEG) vers l'extérieur, pour se voir à
     côté du corps de dos (C16) ; repasser en marche rend la tenue de la locomotion."""
     import bpy
     import numpy as np
-    from factory.rig import FORWARD, SHIELD_FOREARM_SHARE, SHIELD_GUARD_OUT_DEG, use_action
+    from factory.rig import FORWARD, SHIELD_FOREARM_SHARE, SHIELD_GUARD_OUT_DEG, SHIELD_RAISED_OUT_DEG, use_action
     body, arm = load_body(make_test_character(forearm=True, arm_actions=("parade", "marche")))
     glb = make_test_shield()
     boss, tip = _boss_vertices(glb), _tip_vertices(glb)
     shield = attach_equipment(body, arm, glb, shield_hold=hold)
     parade = next(a for a in bpy.data.actions if a.name.startswith("parade"))
     f0, f1 = use_action(arm, parade, anim)
-    out = math.radians(SHIELD_GUARD_OUT_DEG)
+    raised = hold == "combat" and anim in ("parry", "block")      # garde levée du combat, vue de trois quarts
+    out = math.radians(SHIELD_RAISED_OUT_DEG if raised else SHIELD_GUARD_OUT_DEG)
     guard = FORWARD * math.cos(out) + Vector((-1, 0, 0)) * math.sin(out)   # bras gauche du test : -X
     for f, turn in ((f0, 0.0), (f1, 40.0)):
         bpy.context.scene.frame_set(int(f))
