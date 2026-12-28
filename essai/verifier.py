@@ -34,6 +34,8 @@ introuvable : ses monstres dorment, nouvel essai au toucher.
 Butin et sac (`check_loot`) : coffre ouvert en marchant contre lui, « Trouvé : … », pièce portée ou au sac (point sur
 l'icône), sac ouvert (tout est figé, ses touchers ne font ni marcher ni combattre), pièce équipée visible en
 exploration et en combat, pièce qui ne se charge pas, butin sur l'écran de victoire, planche lente mais vivante.
+Mini-carte (`check_map`) : se découvre en marchant, un toucher bref l'agrandit, un glissé fait marcher ; cachée en combat,
+au camp et sac ouvert ; monstres seulement en vue ; de 360 × 640 à 430 × 932.
 Lancement (`check_launch`) : écran de chargement et commandes cachées jusqu'à la première image ; un fichier perdu une
 fois est redemandé ; perdu pour de bon, ou Three.js injoignable : « Chargement impossible », en français, un toucher
 recharge ; page cachée 33 s en plein transfert : le lancement va au bout. Incidents (`check_incidents`) : une erreur dans
@@ -1374,6 +1376,7 @@ def check_adventure(pw, base: str, args, failures: list) -> None:
     check_run(pw, base, args, failures, errors, seed=16, hunt=True)
     check_death(pw, base, args, failures, errors)
     check_loot(pw, base, args, failures, errors)
+    check_map(pw, base, args, failures, errors)
     check_styles(pw, base, args, failures, errors)
     check_piece_failure(pw, base, args, failures)
     check_outfit_budget(pw, base, args, failures, errors)
@@ -2051,6 +2054,179 @@ def check_loot(pw, base: str, args, failures: list, errors: list) -> None:
     page.reload()
     page.wait_for_function("window.__essai && window.__essai.ready", timeout=30000)
     check(page.evaluate("document.getElementById('pouce').hidden"), "visite suivante : plus d'aide au premier pas", failures)
+    browser.close()
+
+
+MAP_BOX = """(() => { const b = id => { const e = document.getElementById(id), r = e.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height, shown: r.width > 0 && getComputedStyle(e).display !== 'none' }; };
+    return { mini: b('carte'), full: b('plan'), bag: b('sac'), thumb: b('pouce'), canvas: (r => ({ x: r.x, r: r.right, y: r.y, b: r.bottom }))(document.querySelector('#plan canvas').getBoundingClientRect()) }; })()"""
+
+
+def map_shown(page) -> list:
+    """[mini-carte à l'écran, carte agrandie à l'écran]."""
+    return page.evaluate("['carte', 'plan'].map(id => document.getElementById(id).getClientRects().length > 0)")
+
+
+def map_pixels(page, selector: str) -> dict:
+    """Ce qui est vraiment dessiné sur la toile : pixels non vides, et leur milieu (en part de la toile)."""
+    return page.evaluate("""s => { const c = document.querySelector(s), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0, x0 = c.width, x1 = -1, y0 = c.height, y1 = -1;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { const x = i / 4 % c.width, y = Math.floor(i / 4 / c.width); n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        return { n, w: c.width, h: c.height, box: [x0, y0, x1, y1] }; }""", selector)
+
+
+def check_map(pw, base: str, args, failures: list, errors: list) -> None:
+    """Mini-carte : découverte en marchant, toucher bref et glissé, cachée en combat, au camp et sac ouvert, tailles d'écran."""
+    browser, page, touch = open_page(pw, base, args, "graine=11&auto", errors)
+    page.wait_for_timeout(500)
+    page.evaluate(f"{E}.partie.monsters.forEach(m => {{ m.ai = {{ ...m.ai, calm: 999 }}; }})")
+    middle = lambda: page.evaluate("(() => { const r = document.getElementById('carte').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()")
+    known = lambda: page.evaluate(f"({{ n: {E}.map.cells.length, fog: {E}.fog.seen.size, draws: {E}.map.draws, all: {E}.floor.floor.reduce((a, b) => a + b, 0) }})")
+    snap(page, args, "m1-carte-depart")
+    first, ink = known(), map_pixels(page, "#carte canvas")
+    page.wait_for_timeout(700)
+    still = known()
+    check(map_shown(page) == [True, False] and 0 < first["n"] == first["fog"] < first["all"] / 3 and ink["n"] > 200,
+          f"mini-carte au départ : la salle seulement ({first['n']}/{first['all']} cases, {ink['n']} pixels)", failures)
+    check(still["draws"] == first["draws"], f"à l'arrêt, elle n'est pas redessinée ({first['draws']} → {still['draws']})", failures)
+
+    # Glissé depuis la carte : marche ; toucher bref : agrandie.
+    spot = middle()
+    p0 = page.evaluate(f"[{E}.player.gx, {E}.player.gy]")
+    touch("touchStart", [{"x": spot[0], "y": spot[1], "id": 1}])
+    page.wait_for_timeout(120)
+    early = page.evaluate(f"{E}.stickVisible")
+    for i in range(1, 6):
+        touch("touchMove", [{"x": spot[0] + 10 * i, "y": spot[1] - 4 * i, "id": 1}])
+        page.wait_for_timeout(20)
+    page.wait_for_timeout(500)
+    during = page.evaluate(f"[{E}.stickVisible, {E}.player.action, {E}.map.open]")
+    touch("touchEnd", [])
+    page.wait_for_timeout(150)
+    p1 = page.evaluate(f"[{E}.player.gx, {E}.player.gy]")
+    check(not early and during == [True, "walk", False] and p0 != p1 and map_shown(page) == [True, False],
+          f"glissé depuis la carte : le chevalier marche, la carte ne s'agrandit pas ({during})", failures)
+
+    # La découverte grandit pendant une vraie marche, dans un couloir.
+    door = page.evaluate(f"(() => {{ const f = {E}.floor, r = f.rooms.find(r => r.kind === 'start'), inside = ([x, y]) => x >= r.x - 1 && x <= r.x + r.w && y >= r.y - 1 && y <= r.y + r.h;"
+                         " return f.corridors.map(c => inside(c[0]) ? c : inside(c.at(-1)) ? [...c].reverse() : null).find(Boolean); })()")
+    page.evaluate("""window.__decouverte = []; (function c() { const m = window.__essai.map; if (__decouverte.at(-1) !== m.cells.length) __decouverte.push(m.cells.length); window.__suivi = requestAnimationFrame(c); })()""")
+    walk_to(page, touch, *door[-1])
+    page.wait_for_timeout(300)
+    steps = page.evaluate("cancelAnimationFrame(window.__suivi), window.__decouverte")
+    after = known()
+    check(len(steps) >= 3 and steps == sorted(steps) and after["n"] > first["n"] and after["n"] == after["fog"],
+          f"la carte se découvre en marchant ({steps})", failures)
+    snap(page, args, "m2-carte-couloir")
+
+    # Orientation : le chevalier est au centre, et une case plus haut à l'écran est plus haut sur la carte.
+    page.evaluate(f"""(() => {{ const e = {E}, f = e.floor; for (const c of f.corridors.slice(0, -1)) for (const [x, y] of c) f.floor[y * f.w + x] && e.fog.seen.add(`${{x}},${{y}}`);
+        for (const r of f.rooms.slice(0, -1)) for (let i = 0; i < r.w * r.h; i++) e.fog.seen.add(`${{r.x + i % r.w}},${{r.y + Math.floor(i / r.w)}}`); }})()""")
+    page.wait_for_timeout(200)
+    snap(page, args, "m3-carte-exploree")
+    tap_at(page, touch, *middle())
+    page.wait_for_timeout(250)
+    snap(page, args, "m4-carte-agrandie")
+    box, full = page.evaluate(MAP_BOX), map_pixels(page, "#plan canvas")
+    x0, y0, x1, y1 = full["box"]
+    check(map_shown(page)[1] and page.evaluate(f"{E}.paused && {E}.map.open && !{E}.stickVisible") and box["full"]["w"] == W and box["full"]["h"] == H,
+          "toucher bref : la carte prend tout l'écran, l'étage est figé, pas de joystick", failures)
+    check(x0 > 0 and y0 > 0 and x1 < full["w"] - 1 and y1 < full["h"] - 1 and x1 - x0 > full["w"] * 0.6,
+          f"carte agrandie : tout l'étage découvert tient dans l'écran ({full['box']} dans {full['w']} × {full['h']})", failures)
+    tap_at(page, touch, W / 2, H * 0.3)
+    page.wait_for_timeout(200)
+    check(map_shown(page) == [True, False] and not page.evaluate(f"{E}.paused"), "un autre toucher la referme", failures)
+    # Refermée par un glissé : le chevalier part aussitôt.
+    tap_at(page, touch, *middle())
+    page.wait_for_timeout(200)
+    opened = map_shown(page)[1]
+    touch("touchStart", [{"x": STICK_AT[0], "y": STICK_AT[1], "id": 1}])
+    touch("touchMove", [{"x": STICK_AT[0] + 40, "y": STICK_AT[1], "id": 1}])
+    page.wait_for_timeout(250)
+    st = page.evaluate(f"[{E}.map.open, {E}.player.action, {E}.stickVisible]")
+    touch("touchEnd", [])
+    check(opened and st == [False, "walk", True], f"carte agrandie, glissé : elle se referme et le chevalier marche ({st})", failures)
+
+    # Pouce au joystick, second doigt sur la carte : agrandie, le chevalier s'arrête.
+    held = {"x": STICK_AT[0] + 45, "y": STICK_AT[1], "id": 1}
+    touch("touchStart", [{**held, "x": STICK_AT[0]}])
+    touch("touchMove", [held])
+    page.wait_for_timeout(150)
+    spot = middle()
+    touch("touchStart", [held, {"x": spot[0], "y": spot[1], "id": 2}])
+    page.wait_for_timeout(60)
+    walking = page.evaluate(f"{E}.player.action")
+    touch("touchEnd", [])              # Chrome ne dit le second doigt levé qu'avec le premier
+    page.wait_for_timeout(200)
+    st = page.evaluate(f"[{E}.map.open, {E}.player.action, {E}.stickVisible]")
+    tap_at(page, touch, W / 2, H * 0.3)
+    page.wait_for_timeout(200)
+    check(walking == "walk" and st == [True, "idle", False] and not page.evaluate(f"{E}.map.open"), f"second doigt sur la carte, pouce au joystick : agrandie, le chevalier s'arrête ({walking}, {st})", failures)
+
+    # Sac ouvert : cachée.
+    tap_el(page, touch, "#sac")
+    page.wait_for_timeout(200)
+    hidden = map_shown(page)
+    tap_el(page, touch, "#sac")
+    page.wait_for_timeout(200)
+    check(hidden == [False, False] and map_shown(page) == [True, False], f"sac ouvert : carte cachée, puis de retour ({hidden})", failures)
+
+    # Monstre : seulement en vue.
+    foes = lambda: page.evaluate(f"{E}.map.foes.length")
+    page.evaluate(f"{E}.teleport({E}.floor.start.gx, {E}.floor.start.gy)")
+    page.wait_for_timeout(500)
+    away = foes()
+    stand_near(page, 0)
+    page.wait_for_timeout(400)
+    near = foes()
+    snap(page, args, "m5-carte-monstre")
+    check(away == 0 and near >= 1, f"monstre sur la carte seulement en vue ({away} → {near})", failures)
+
+    # Rencontre : cachée de la transition au dernier écran de fin ; la découverte est gardée.
+    seen = known()["n"]
+    page.evaluate("""window.__carteVue = []; (function c() { const e = window.__essai; if (e.paused && document.getElementById('carte').getClientRects().length + document.getElementById('plan').getClientRects().length) __carteVue.push(e.endScreen ?? (e.battle ? 'combat' : 'transition')); requestAnimationFrame(c); })()""")
+    page.evaluate(f"(() => {{ const e = {E}, m = e.partie.monsters[0]; m.ai = {{ ...m.ai, gx: e.player.gx + 0.4, gy: e.player.gy, mode: 'chase', calm: 0 }}; }})()")
+    page.wait_for_function(f"{E}.paused", timeout=20000)
+    finish_fight(page, touch, args, quick=True)
+    page.wait_for_function(f"!{E}.paused", timeout=60000)
+    page.wait_for_timeout(300)
+    leaks = page.evaluate("window.__carteVue")
+    check(leaks == [] and map_shown(page) == [True, False] and known()["n"] >= seen,
+          f"combat et écrans de fin : carte cachée ({leaks}) ; ensuite, découverte gardée ({seen} → {known()['n']} cases)", failures)
+
+    # Escalier ouvert : la carte le dit aussitôt.
+    page.evaluate(f"""(() => {{ const e = {E}, s = e.floor.stairs; e.partie.guardAlive = false; s.open = true; e.teleport(...(e.blocked(s.gx + 1, s.gy + 1) ? [s.gx + 1, s.gy] : [s.gx + 1, s.gy + 1])); }})()""")
+    page.wait_for_timeout(500)
+    check(page.evaluate(f"{E}.map.stairs?.open") is True, "escalier ouvert sur la carte", failures)
+    snap(page, args, "m6-carte-escalier")
+
+    # Tailles d'écran : ne touche ni le sac ni l'aide au premier pas, dans la zone sûre ; agrandie, tout tient.
+    page.evaluate("document.getElementById('pouce').hidden = false")
+    for w, h in ((360, 640), (375, 667), (393, 852), (430, 932)):
+        page.set_viewport_size({"width": w, "height": h})
+        page.wait_for_timeout(300)
+        box = page.evaluate(MAP_BOX)
+        m, bag, thumb = box["mini"], box["bag"], box["thumb"]
+        fits = m["x"] >= 0 and m["b"] <= h - SAFE["bottom"] + 0.5 and m["y"] > h * 0.6 and 90 <= m["w"] <= 100 and m["w"] == m["h"]
+        check(fits and m["r"] + 8 <= bag["x"] and m["r"] + 8 <= thumb["x"], f"{w} × {h} : mini-carte de {m['w']:.0f} px dans son coin, loin du sac et de l'aide", failures)
+        hero = page.evaluate(f"(() => {{ const e = {E}, p = e.heroOnScreen(); return (p.y + 8) * e.view.scale / e.view.dpr; }})()")
+        check(hero < m["y"], f"{w} × {h} : les pieds du chevalier ({hero:.0f}) au-dessus de la carte ({m['y']:.0f})", failures)
+        tap_at(page, touch, m["x"] + m["w"] / 2, m["y"] + m["h"] / 2)
+        page.wait_for_timeout(250)
+        full, box = map_pixels(page, "#plan canvas"), page.evaluate(MAP_BOX)
+        x0, y0, x1, y1 = full["box"]
+        check(map_shown(page)[1] and x0 > 0 and y0 > 0 and x1 < full["w"] - 1 and y1 < full["h"] - 1 and box["canvas"]["y"] >= SAFE["top"] and box["canvas"]["b"] <= h - SAFE["bottom"],
+              f"{w} × {h} : carte agrandie entière ({full['box']} dans {full['w']} × {full['h']})", failures)
+        snap(page, args, f"m7-carte-{w}x{h}")
+        tap_at(page, touch, w / 2, h * 0.3)
+        page.wait_for_timeout(150)
+    browser.close()
+
+    # Au camp : ni carte ni toucher qui l'ouvre.
+    browser, page, touch = at_camp(pw, base, args, errors)
+    camp = map_shown(page)
+    tap_at(page, touch, 50, H * 0.45)
+    page.wait_for_timeout(150)
+    check(camp == [False, False] and map_shown(page) == [False, False], f"au camp : pas de carte ({camp})", failures)
     browser.close()
 
 

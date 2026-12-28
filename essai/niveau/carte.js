@@ -6,7 +6,7 @@ import { TILE, gridToScreen, gridDirection } from '../iso.js';
 /** Mini-carte : demi-largeur d'une case, en pixels de carte (un pixel CSS, soit un pixel du jeu sur iPhone). */
 export const MINI = { half: 6 };
 const FULL = { min: 4, max: 16, margin: 8 };      // carte agrandie : demi-largeurs permises, marge autour
-const TAP = { move: 10, ms: 400 };                // toucher bref : pas plus loin que la zone morte du joystick
+const TAP = { move: 10, ms: 600 };                // toucher bref : pas plus loin que la zone morte du joystick ; un pouce lent compte
 
 const tile = v => Math.floor(v + 0.5);
 const key = (gx, gy) => `${gx},${gy}`;
@@ -84,7 +84,7 @@ export class TapWatch {
 
 // Couleurs de la palette (assets/palette.json). En vue, puis déjà vu.
 const INK = '#03030b';
-const GROUND = ['#6e5349', '#382927'], BACK_WALL = ['#d6bba6', '#80675f'], FRONT_WALL = ['#95807f', '#5a453f'];
+const GROUND = ['#6e5349', '#453635'], BACK_WALL = ['#d6bba6', '#80675f'], FRONT_WALL = ['#95807f', '#5a453f'];
 const COLORS = { o: '#f29936', c: '#f9e3a4', g: '#b5a09e', b: '#c86b2b', d: '#80675f', r: '#95291e', w: '#faf4de' };
 // Repères, un caractère par pixel ; point : vide. Un liseré sombre les détache du sol.
 const ICONS = {
@@ -92,7 +92,7 @@ const ICONS = {
   stairs: ['oo.....', 'oooo...', 'ccoooo.', 'ooccooo', 'ooooccc'],
   chest: ['.bbbbb.', 'bbbbbbb', 'ccccccc', 'bbbcbbb', 'bbbbbbb'],
   empty: ['ddddddd', 'd.....d', 'ddddddd', 'd.....d', 'ddddddd'],
-  foe: ['.rrrrr.', 'rrrrrrr', 'rccrccr', 'rrrrrrr', '.r.r.r.'],
+  foe: ['..rrrrr..', '.rrrrrrr.', 'rrccrccrr', 'rrccrccrr', 'rrrrrrrrr', '.rr.r.rr.'],
 };
 
 /** Pixels [x, y, couleur] d'un repère, autour de son centre. */
@@ -113,8 +113,8 @@ function heroPixels(dir) {
 const PIXELS = Object.fromEntries(Object.entries(ICONS).map(([name, rows]) => [name, iconPixels(rows)]));
 const HEROES = Array.from({ length: 8 }, (_, dir) => heroPixels(dir));
 
-/** Dessine `view` (mapView) dans `ctx`, `w` × `h` pixels de carte ; `place` : { half, x, y } (fitMap). */
-export function drawMap(ctx, view, w, h, { half, x: ox, y: oy }) {
+/** Dessine `view` (mapView) dans `ctx`, `w` × `h` pixels de carte ; `place` : { half, x, y } (fitMap), `size` : pixels de carte par pixel de repère. */
+export function drawMap(ctx, view, w, h, { half, size, x: ox, y: oy }) {
   const rect = (color, x, y, rw, rh) => { ctx.fillStyle = color; ctx.fillRect(x, y, rw, rh); };
   const at = c => { const p = project(c.gx, c.gy, half); return { x: p.x + ox, y: p.y + oy }; };
   const near = view.cells.map(c => ({ ...c, ...at(c) })).filter(c => c.x > -half && c.x < w + half && c.y > -half && c.y < h + half);
@@ -138,7 +138,6 @@ export function drawMap(ctx, view, w, h, { half, x: ox, y: oy }) {
       if (walls.east) rect(front, x + half - i - 2, low, 2, 1);
     }
   }
-  const size = half >= 10 ? 2 : 1;                  // grandes cases : repères deux fois plus gros
   const stamp = (pixels, c) => {
     const p = at(c);
     for (const [x, y] of pixels) rect(INK, p.x + (x - 1) * size, p.y + (y - 1) * size, 3 * size, 3 * size);
@@ -176,7 +175,7 @@ export class FloorMap {
     this.last.set(el, now);
     if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
     const view = mapView(state), centre = project(view.hero.gx, view.hero.gy, MINI.half);
-    const place = this.open ? fitMap(view.cells, w, h) : { half: MINI.half, x: (w >> 1) - centre.x, y: (h >> 1) - centre.y };
+    const place = this.open ? { size: 2, ...fitMap(view.cells, w, h) } : { size: 1, half: MINI.half, x: (w >> 1) - centre.x, y: (h >> 1) - centre.y };
     drawMap(canvas.getContext('2d'), view, w, h, place);
     this.draws++;
   }
