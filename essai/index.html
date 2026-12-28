@@ -62,6 +62,20 @@
   #sac[aria-expanded="true"] { background: #441a15; border-color: #c86b2b; }
   #sac:active { transform: translateY(2px); }
   #sac.neuf::after { content: ''; position: absolute; top: -6px; right: -6px; width: 9px; height: 9px; background: #f29936; border: 3px solid #03030b; }
+  /* Carte de l'étage : même cadre que le sac, dans l'autre coin ; cachée au camp et sac ouvert (en combat, avec #ui). Agrandie : tout l'écran. */
+  #carte {
+    position: absolute; left: 8px; bottom: 8px; width: 90px; height: 90px; pointer-events: auto; cursor: pointer;
+    background: #0d080a; border: 3px solid #453635; box-shadow: 0 0 0 1px #03030b;
+  }
+  #carte > canvas, #plan > canvas { display: block; width: 100%; image-rendering: pixelated; image-rendering: crisp-edges; }
+  #inventaire:not([hidden]) ~ #carte, .au-camp #carte, #plan[hidden] { display: none; }
+  #plan {
+    position: fixed; inset: 0; z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; text-align: center; pointer-events: auto; cursor: pointer;
+    padding: calc(var(--safe-top) + 10px) var(--safe-right) calc(var(--safe-bottom) + 14px) var(--safe-left); background: #0d080a;
+  }
+  #plan > canvas { flex: 1; min-height: 0; }
+  #plan > b { font-size: 20px; line-height: 26px; color: #f9e3a4; }
+  #plan > small { font-size: 14px; line-height: 20px; font-weight: 600; }
   #inventaire {
     position: absolute; left: 0; right: 0; bottom: 0; max-height: max(62%, min(450px, 80%)); box-sizing: border-box; padding: 5px;
     display: flex; flex-direction: column; gap: 4px; overflow-y: auto; touch-action: pan-y; pointer-events: auto;
@@ -367,6 +381,7 @@
 <link rel="modulepreload" href="./niveau/aventure.js">
 <link rel="modulepreload" href="./niveau/brouillard.js">
 <link rel="modulepreload" href="./niveau/camp.js">
+<link rel="modulepreload" href="./niveau/carte.js">
 <link rel="modulepreload" href="./niveau/creatures.js">
 <link rel="modulepreload" href="./niveau/etage.js">
 <link rel="modulepreload" href="./niveau/forge.js">
@@ -385,6 +400,7 @@
     <div id="haut"></div>
     <div id="pouce" aria-hidden="true"><i></i></div>
     <div id="inventaire" role="group" aria-label="Sac" hidden></div>
+    <div id="carte" role="button" aria-label="Carte de l’étage"><canvas width="90" height="90"></canvas></div>
     <div id="camp" hidden>
       <p class="k-cycle"></p>
       <button type="button" class="k-go"><b></b><small></small></button>
@@ -392,6 +408,7 @@
     </div>
     <div id="forge" role="group" aria-label="Forge" hidden></div>
     <button id="sac" type="button" aria-label="Sac" aria-controls="inventaire" aria-expanded="false"></button>
+    <div id="plan" role="button" aria-label="Carte agrandie : toucher pour fermer" hidden><b></b><canvas></canvas><small>Toucher pour fermer</small></div>
     <p id="debug" aria-hidden="true"></p>
   </div>
   <div id="joystick" aria-hidden="true"><div></div></div>

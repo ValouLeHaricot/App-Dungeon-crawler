@@ -25,6 +25,7 @@ import { Camp, Forge, campView, campViewport, BUTTONS } from './niveau/camp.js';
 import { openSlot } from './niveau/sauvegarde.js';
 import { makeDresser, prefetchCombat } from './niveau/tenue.js';
 import { Hud } from './niveau/hud.js';
+import { FloorMap, TapWatch, mapView } from './niveau/carte.js';
 import { newGame, openGame, beginRun, enterFloor, snapshot, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
 import { STYLES, styleOf } from './combat/styles.js';
 import { makeBattleScreen, prefetchBackdrop } from './combat/scene.js';
@@ -282,6 +283,17 @@ async function main() {
     },
   });
   const hud = new Hud(document.getElementById('haut'));
+  const map = new FloorMap({
+    mini: document.getElementById('carte'), full: document.getElementById('plan'),
+    setOpen(open) {
+      const on = adventure.setMap(open);
+      if (on) {
+        release({ pointerId: stick.id });
+        map.full.querySelector('b').textContent = `Étage ${game.floorIndex + 1}`;
+      }
+      return on;
+    },
+  });
   const forge = new Forge({
     panel: document.getElementById('forge'), game,
     changed() {
@@ -370,8 +382,12 @@ async function main() {
   // Joystick flottant (R29) : il naît là où le pouce se pose dans les 60 % bas de l'écran (hors
   // boutons : ils captent leurs propres touchers), suit le doigt et disparaît au relâcher.
   const stickEl = document.getElementById('joystick'), knob = stickEl.firstElementChild;
-  const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 };
+  // Posé sur la carte, il ne se montre qu'une fois le doigt parti : un toucher bref l'agrandit.
+  const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0, quiet: false };
+  const taps = new TapWatch();
   const showStick = () => {
+    if (stick.quiet && Math.hypot(stick.dx, stick.dy) <= STICK.dead) return;
+    stick.quiet = false;
     const m = Math.min(Math.hypot(stick.dx, stick.dy), STICK.max), a = Math.atan2(stick.dy, stick.dx);
     Object.assign(stickEl.style, { display: 'block', left: `${stick.x0}px`, top: `${stick.y0}px` });
     knob.style.transform = `translate(${Math.cos(a) * m}px, ${Math.sin(a) * m}px)`;
@@ -384,16 +400,21 @@ async function main() {
       if (!e.target.closest('#forge')) forge.toggle(false);
       return;
     }
+    // Carte agrandie : le toucher qui la referme peut déjà glisser pour marcher.
+    const onPlan = map.open, onMap = !onPlan && map.mini.contains(e.target);
+    map.toggle(false);
+    if (onMap) taps.down(e.pointerId, e.clientX, e.clientY, e.timeStamp);
     if (stick.id !== null || e.target.closest('button') || battle.active) return;
     const r = safe.getBoundingClientRect();
     if (e.clientY - r.top < r.height * (1 - STICK.zone)) return;
     stick.id = e.pointerId;
-    stick.x0 = e.clientX - r.left; stick.y0 = e.clientY - r.top; stick.dx = stick.dy = 0;
+    stick.x0 = e.clientX - r.left; stick.y0 = e.clientY - r.top; stick.dx = stick.dy = 0; stick.quiet = onPlan || onMap;
     safe.setPointerCapture(e.pointerId);
     showStick();
     e.preventDefault();
   });
   safe.addEventListener('pointermove', e => {
+    taps.move(e.pointerId, e.clientX, e.clientY);
     if (e.pointerId !== stick.id) return;
     const r = safe.getBoundingClientRect();
     stick.dx = e.clientX - r.left - stick.x0; stick.dy = e.clientY - r.top - stick.y0;
@@ -405,12 +426,18 @@ async function main() {
     stick.id = null; stick.dx = stick.dy = 0;
     stickEl.style.display = 'none';
   };
-  safe.addEventListener('pointerup', release);
+  safe.addEventListener('pointerup', e => {
+    release(e);
+    if (taps.up(e.pointerId, e.timeStamp)) map.toggle(true);
+  });
   // Son débloqué dès le premier toucher de la salle (joystick compris), avant la première rencontre :
   // au pointerup / click (iPhone), et repris au toucher suivant après un passage en arrière-plan. La
   // couche de combat (#combat) est dans #safe : ses touchers remontent ici aussi.
   unlockOn(safe);
-  safe.addEventListener('pointercancel', release);
+  safe.addEventListener('pointercancel', e => {
+    taps.cancel(e.pointerId);
+    release(e);
+  });
   safe.addEventListener('lostpointercapture', release);
   // Page cachée doigt posé (appel, verrouillage) : son lever n'arrivera jamais.
   const letGo = () => release({ pointerId: stick.id });
@@ -498,6 +525,7 @@ async function main() {
   async function openBattle(opts) {
     ui.hidden = true;
     bag.toggle(false);
+    map.toggle(false);
     release({ pointerId: stick.id });
     inBattle = true;
     relayout();
@@ -533,6 +561,7 @@ async function main() {
         ui.hidden = on;
         if (!on) return;
         bag.toggle(false);
+        map.toggle(false);
         release({ pointerId: stick.id });
       },
       // Matériaux prêts avant la première image de l'étage (pas d'à-coup en entrant dans une salle).
@@ -688,6 +717,7 @@ async function main() {
       else {
         step(dt);
         render(dt);
+        map.update({ floor: game.floor, fog: adventure.level.fog, player, foes: adventure.inSight });
       }
       hud.update(game);
       const ms = performance.now() - t;
@@ -716,6 +746,8 @@ async function main() {
     get camera() { return { x: cam.px, y: cam.py }; },
     /** Position du héros à l'écran (pixels de jeu de la fenêtre). */
     heroOnScreen() { const h = heroScreen(); return { x: h.x - cam.px, y: h.y - cam.py }; },
+    /** Carte de l'étage : agrandie ou non, nombre de dessins, ce qu'elle montre. */
+    get map() { return { open: map.open, draws: map.draws, ...mapView({ floor: game.floor, fog: adventure.level.fog, player, foes: adventure.inSight }) }; },
     get stickVisible() { return stickEl.style.display === 'block'; },
     /** Pièces de décor posées (nom, case, coin haut-gauche en pixels du monde, miroir), par groupe. */
     get placed() {

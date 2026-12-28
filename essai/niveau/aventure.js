@@ -41,9 +41,10 @@ export class Adventure {
       onArrive: id => this.wake(id),
     });
     this.busy = false;            // rencontre, combat ou changement d'étage
-    this.bagOpen = false;
+    this.bagOpen = this.mapOpen = false;
     this.reveal = false;          // écran couvert jusqu'à l'ouverture du combat
     this.level = null;
+    this.inSight = [];            // monstres dessinés, à la dernière image
     this.retryTimer = 0;
     this.sheetNotice = null;
     this.battleNotice = null;
@@ -65,12 +66,18 @@ export class Adventure {
   }
 
   /** La salle est figée : ni marche, ni monstre, ni rencontre. */
-  get paused() { return this.busy || this.bagOpen; }
+  get paused() { return this.busy || this.bagOpen || this.mapOpen; }
 
   /** Ouvre ou ferme le sac ; renvoie son état. Refusé pendant une rencontre, un combat ou un changement d'étage. */
   setBag(open) {
     this.bagOpen = open && !this.busy;
     return this.bagOpen;
+  }
+
+  /** De même pour la carte agrandie. */
+  setMap(open) {
+    this.mapOpen = open && !this.paused;
+    return this.mapOpen;
   }
 
   get foes() { return this.noMonsters ? [] : living(this.game); }
@@ -176,11 +183,13 @@ export class Adventure {
    */
   draw(dt) {
     const actors = [];
+    this.inSight = [];
     for (const f of this.foes) {
       const { ai } = f;
       const shade = this.level.fog.shade(tile(ai.gx), tile(ai.gy)), visible = ai.mode === 'chase' || shade === 1;
       // Sur une case jamais vue, il disparaît d'un coup (poursuite finie dans le noir) ; ailleurs, en fondu.
       const sprite = this.creatures.draw(f, visible, !visible && shade === 0 ? Infinity : dt);
+      if (sprite && visible) this.inSight.push(ai);
       if (sprite) actors.push({ gx: ai.gx, gy: ai.gy, sprite });
     }
     return actors;
@@ -236,7 +245,7 @@ export class Adventure {
 
   pause() {
     this.busy = true;
-    this.bagOpen = false;
+    this.bagOpen = this.mapOpen = false;
     this.page.freeze(true);
   }
 
