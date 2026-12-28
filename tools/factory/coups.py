@@ -50,14 +50,15 @@ def _timing(clip, w, r, h, e) -> dict:
 
 
 COUPS = {
-    # Valeurs de MOVES et FINISHER (essai/combat/moteur.js), inchangées.
+    # Instants pris sur les planches : à `h`, l'arme est tendue vers l'ennemi, pieds au sol (ceux de La Crypte visaient sa
+    # caméra à elle ; vu d'ici, le coup portait avant la fente, ou en plein saut).
     "bouclier": {
-        "tap": _timing("thrust", 0.5, 0.64, 0.8, 1.02),
+        "tap": _timing("thrust", 1.1, 1.35, 1.62, 1.85),
         "left": _timing("attack", 0.18, 0.4, 0.6, 0.8),
         "right": _timing("slashr", 0.92, 1.12, 1.4, 1.62),
-        "up": _timing("upper", 0.72, 0.96, 1.12, 1.22),
-        "down": _timing("finish", 0.55, 0.76, 1.05, 1.2),
-        "final": _timing("finish", 0.2, 0.74, 1.05, 1.75),
+        "up": _timing("upper", 0.72, 0.96, 1.12, 1.28),
+        "down": _timing("finish", 0.55, 0.95, 1.22, 1.4),
+        "final": _timing("finish", 0.2, 0.9, 1.22, 1.75),
     },
     "epee2": {
         "tap": _timing("tap", 0.0, 0.4, 0.7, 0.9),
@@ -304,6 +305,7 @@ def _sword(hands: TwoHands) -> dict:
         Key(7, (0.06, 0.46, -0.04), (-22, 0)),
         Key(8, (-0.04, 0.42, -0.12), (12, -30)),
         Key(9, (-0.16, 0.30, -0.14), (75, -20)),
+        Key(10, (-0.06, 0.30, 0.04), (30, 78)),
         Key(11, (0.02, 0.32, -0.12), (8, 50)),
     ], 12), guard, 2, 2)
 
@@ -347,13 +349,15 @@ def _sword(hands: TwoHands) -> dict:
 @dataclass(frozen=True)
 class Commons:
     """Ce qui change d'un style à l'autre dans les clips communs : garde haute (`block`), parade
-    (`parry`), et direction de l'arme quand il est touché (`hit`)."""
+    (`parry`), direction de l'arme quand il est touché (`hit`), et port de l'arme en course et en esquive (`carry` ;
+    None : comme en garde)."""
     block: Key
     parry: Key
     hit: list
+    carry: Key | None = None
 
 
-SWORD_COMMONS = Commons(block=Key(0, (0.10, 0.32, -0.02), (-62, 38)), parry=Key(0, (0.06, 0.36, 0.10), (112, 30)),
+SWORD_COMMONS = Commons(block=Key(0, (0.10, 0.32, -0.02), (-62, 38)), parry=Key(0, (0.0, 0.38, 0.20), (-78, 8)),
                         hit=[(0, (8, 48)), (4, (40, 70)), (7, (35, 60)), (12, (8, 48))])
 
 
@@ -366,10 +370,19 @@ def _carried(hands, bodies, guard: Pose) -> list:
     return out
 
 
+def _lowered(hands, bodies, share: float) -> list:
+    """Même mouvement, sauts ramenés à `share` de leur hauteur (le pied le plus bas mesure le saut)."""
+    def ground(bones):
+        return min(hands.ankle(bones, side)[0].z for side in ("Right", "Left"))
+    rest = min(ground(b) for b in bodies)
+    return [{n: Matrix.Translation((0, 0, -(1 - share) * (ground(b) - rest))) @ m for n, m in b.items()} for b in bodies]
+
+
 def _commons(hands, guard, style: Commons) -> dict:
-    out = {"run": _carried(hands, _sample(hands, "hero:run", _loop("hero:run", COMBAT_FPS)), guard)}
+    held = guard if style.carry is None else _written(hands, guard.source, [style.carry], 1)[0]
+    out = {"run": _carried(hands, _sample(hands, "hero:run", _loop("hero:run", COMBAT_FPS)), held)}
     dodge = _sample(hands, "hero:dodge", _real_time("hero:dodge", 1.4))
-    out["dodge"] = _joined(hands, _carried(hands, dodge, guard), guard, 1, 3)
+    out["dodge"] = _joined(hands, _carried(hands, dodge, held), guard, 1, 3)
     # Parade : le moteur y entre à 0,45 s, déjà au contact ; l'arme recule sous le choc puis revient.
     parry = _sample(hands, "hero:parry", _real_time("hero:parry", 1.3))
     shock = replace(style.parry, at=7, grip=(style.parry.grip[0], style.parry.grip[1] - 0.07, style.parry.grip[2] - 0.03))
@@ -397,7 +410,8 @@ def _commons(hands, guard, style: Commons) -> dict:
 # --- double hache -------------------------------------------------------------------------------
 
 AXE_COMMONS = Commons(block=Key(0, (0.16, 0.30, 0.0), (-66, 26)), parry=Key(0, (0.17, 0.38, 0.14), (-80, 10)),
-                      hit=[(0, (-10, 62)), (4, (-25, 72)), (7, (-20, 66)), (12, (-10, 62))])
+                      hit=[(0, (-10, 62)), (4, (-25, 72)), (7, (-20, 66)), (12, (-10, 62))],
+                      carry=Key(0, (0.20, 0.22, -0.02), (-70, 72)))
 
 
 def _axe(hands: TwoHands) -> dict:
@@ -421,7 +435,8 @@ def _axe(hands: TwoHands) -> dict:
         ]
     # Revenue de l'autre côté, l'arme repasse en garde par-dessus l'épaule.
     left = wide(75, 90)
-    left[-1:] = [Key(10.6, (-0.04, 0.28, 0.06), (35, 70), yaw=8, twist=16, lean=4, roll=20), G(12)]
+    left[-1:] = [Key(10.2, (-0.04, 0.28, 0.06), (35, 66), yaw=8, twist=16, lean=4, roll=20),
+                 Key(11, (0.14, 0.26, 0.02), (-62, 66), yaw=4, roll=60), G(12)]
     out["left"] = _joined(hands, _written(hands, body, left, 13, [
         Step("Right", 4, 7, (0.24, 0.0), 15), Step("Right", 9, 12)]), guard, 1, 2)
     # Vers la droite, l'arme passe par-dessus l'épaule (devant lui, son corps la cacherait) et s'arrête plus tôt : au-delà,
@@ -468,15 +483,20 @@ def _axe(hands: TwoHands) -> dict:
         Key(4, (0.06, 0.40, -0.08), (-30, -3), yaw=30, twist=-20, lean=8, roll=40, hips=(0, 0, -0.08)),
         Key(9, (0.02, 0.42, -0.08), (-10, -5), yaw=330, twist=10, lean=8, roll=90, hips=(0, 0, -0.08)),
         Key(10, (-0.08, 0.36, -0.08), (45, -4), yaw=366, twist=35, lean=6, roll=40, hips=(0, 0, -0.06)),
-        Key(11.6, (-0.04, 0.28, 0.06), (35, 70), yaw=363, twist=16, lean=3, roll=20),
+        Key(11.2, (-0.04, 0.28, 0.06), (35, 66), yaw=364, twist=16, lean=3, roll=20),
+        Key(12, (0.14, 0.26, 0.02), (-62, 66), yaw=361, roll=60),
         replace(base, at=13, yaw=360),
     ]
     out["lourd"] = _joined(hands, _written(hands, body, spin, 14, [
         Step("Right", 3, 5, around=170), Step("Left", 5, 7, around=240),
         Step("Right", 7, 9, around=360), Step("Left", 9, 11, around=360)]), guard, 1, 2)
 
-    charge = _sample(hands, "jailer:charge", _spread(20, 0.30, 0.62))
-    out["final"] = _joined(hands, _clip(hands, charge), guard, 2, 3)
+    # Bond du geôlier, abaissé (en entier il sort de l'écran), et arme tournée vers l'ennemi à l'arrivée : elle tombait
+    # aux pieds du chevalier, loin de sa cible.
+    charge = _lowered(hands, _sample(hands, "jailer:charge", _spread(20, 0.30, 0.62)), 0.3)
+    out["final"] = _joined(hands, _clip(hands, charge, leans=[(0, 0.0), (6, 0.0), (8, -30.0), (15, -30.0), (19, 0.0)], aims=[
+        (0, (-10, 62)), (2, (-60, 96)), (5, (-60, 104)), (6, (-50, 70)), (7, (-46, 46)), (8, (-46, 16)), (9, (-46, 2)), (15, (-46, -4)),
+        (17, (-40, 20)), (19, (-10, 62))]), guard, 2, 3)
     out.update(_commons(hands, guard, AXE_COMMONS))
     return out
 

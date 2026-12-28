@@ -51,7 +51,7 @@ from mathutils import Matrix, Vector
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from factory import coups
+from factory import coups, coups_bouclier
 from factory.accessoires import add_eyes, aim_weapon, glow_points, hold_weapon, hold_wrist, release_wrist
 from factory.deux_mains import TwoHands
 from factory.enplace import strip_root_motion
@@ -564,6 +564,8 @@ def _load(spec: RenderSpec):
              for stem, p in zip(stems, spec.items)}
     if two_handed:
         _bake_two_handed(spec, armature, two_handed, items, grip)
+    elif spec.style == "bouclier":
+        coups_bouclier.write_clips(armature, grip or find_action("attack"), spec.fps, spec.anims)
     item_objs = set(items.values())
     # Calque corps : tous les maillages déformés par l'armature (corps, yeux, cheveux…), hors pièces.
     # Les autres objets de la scène (ex. formes d'os « Icosphere » créées par l'import glTF) ne sont pas rendus.
