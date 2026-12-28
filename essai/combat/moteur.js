@@ -362,8 +362,8 @@ export class Combat {
     const { light, heavy, guard } = this.style;
     const acts = [
       { id: 'light', name: 'Frapper', sub: `${light.gestures + (this.skills.double ?? 0)} gestes, +1 souffle` },
-      { id: 'heavy', name: 'Coup lourd', sub: `${heavy.gestures} gestes${heavy.all ? ' sur tous' : ''}, −2 souffles`, cost: 2 },
-      { id: 'guard', name: 'Garde', sub: guard.stance === 1 ? 'Soigne, dégâts ÷ 2' : `Soigne, dégâts −${Math.round(100 - 50 * guard.stance)}\u00a0%` },
+      { id: 'heavy', name: 'Coup lourd', sub: `${heavy.gestures} gestes${heavy.all ? ' sur tous' : ''}`, cost: 2 },
+      { id: 'guard', name: 'Garde', sub: guard.stance === 1 ? 'Soin, dégâts ÷ 2' : `Soin, dégâts −${Math.round(100 - 50 * guard.stance)}\u00a0%` },
     ];
     for (const id of ['tourbillon', 'sang', 'bouclier'])
       if (this.skills[id] && canUse(id, this.worn)) acts.push({ id, name: SKILLS[id].name, sub: `${SKILLS[id].cost} souffle${SKILLS[id].cost > 1 ? 's' : ''}`, cost: SKILLS[id].cost, skill: true });
@@ -946,9 +946,10 @@ export class Combat {
     this.setSlow(0.35);
     this.shot('dead', 1.4);
     this.play('hero', 'death', 0.25, 1.15, 0.1);
+    // Le monstre finit son coup (le roi frappe en plein bond) avant de reculer.
+    yield* wait(0.7);
     this.play(this.cur, 'idle', null, 1, 0.5);
     this.scene.moveTo(this.cur, 'home', 0.7);
-    yield* wait(0.7);
     yield* wait(1.4);
     this.sfx('thud', 0.6);
     this.fx('dust', 'hero');

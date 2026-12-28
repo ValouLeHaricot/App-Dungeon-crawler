@@ -32,13 +32,22 @@ function shieldFight(seed) {
   };
 }
 
-/** Empreinte de tout ce que `Combat` demande à la scène, image par image, dans les combats au bouclier des graines `seeds`. */
-export function shieldTrace(Combat, seeds) {
+/**
+ * Empreinte de tout ce que `Combat` demande à la scène, image par image, dans les combats au bouclier des graines `seeds`.
+ * `rules` : seulement ce qui se joue (gestes attendus et jugés, dégâts, vie, rythme, sons, effets), sans les poses, les
+ * déplacements ni le texte des boutons.
+ */
+export function shieldTrace(Combat, seeds, { rules = false } = {}) {
   const hash = createHash('sha256');
   for (const seed of seeds) {
     const { foes, skills, worn, ...rest } = shieldFight(seed), stats = heroStats(profileFor(worn), skills);
     let clock = 1000, over = null;
-    const note = (m, args) => hash.update(JSON.stringify([m, args], (k, v) => (typeof v === 'function' ? 'f' : v)));
+    let frame = 0;
+    const keep = (k, v) => (typeof v === 'function' ? 'f' : rules && k === 'sub' ? undefined : v);
+    const note = (m, args) => {
+      if (!rules) hash.update(JSON.stringify([m, args], keep));
+      else if (m !== 'play' && m !== 'moveTo') hash.update(JSON.stringify([frame, m, args], keep));
+    };
     const c = new Combat({
       ...rest, foes, scene: blindScene(foes, 'hero-combat/', note), coups: strikesOf('hero-combat/'),
       hero: { stats, hp: stats.maxHp, skills, worn }, rng: makeRng(seed), now: () => clock, onEnd: r => { over = r; },
@@ -47,7 +56,7 @@ export function shieldTrace(Combat, seeds) {
     const free = c.auto.pick;
     c.auto = { ...c.auto, pick: (acts, s) => (s.turn % 3 === 0 ? acts.filter(a => a.cost && a.cost <= s.breath).at(-1)?.id : null) ?? free(acts) };
     c.start();
-    for (let i = 0; i < 60 * 60 * 20 && !over; i++) { clock += 1 / 60; c.update(1 / 60); }
+    for (let i = 0; i < 60 * 60 * 20 && !over; i++) { frame = i; clock += 1 / 60; c.update(1 / 60); }
     hash.update(JSON.stringify(over));
   }
   return hash.digest('hex');

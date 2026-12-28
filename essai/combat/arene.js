@@ -26,8 +26,6 @@ export const SHADOW = { rx: 28, ry: 7 };
 export const METER = 60;
 /** Point de contact des lames : depuis la poitrine du chevalier, vers son regard, et vers le haut. */
 export const BLADE = { reach: 16, up: 4 };
-/** Traînée d'arme : décalage de son centre depuis la poitrine, rayon de l'arc. */
-export const TRAIL = { x: 6, r: 34 };
 /** Pas de côté ou en arrière d'une esquive. */
 export const DODGE = 22;
 /** Lueur des torches peintes au sol (hauteur dans l'image, rayon, intensité), et appoint sur le chevalier (hauteur, rayon, intensité). */

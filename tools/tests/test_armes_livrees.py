@@ -85,3 +85,43 @@ def test_two_handed_sets_share_cell_and_layers(folder, style):
     if "combat" not in folder:
         assert set(sheets[0]["anims"]) == {"idle", "walk"}
         assert all(len(r) == a["frames"] for a in sheets[0]["anims"].values() for r in a["rects"])
+
+
+# --- coups vus à l'écran --------------------------------------------------------------------------
+
+ONE_HANDED = [("hero-combat", "bouclier", w) for w in WEAPONS]
+STRIKES = [(folder, style, weapon, gesture)
+           for folder, style, weapon in ONE_HANDED + [(f"hero-combat-{s}", s, w) for s, w in TWO_HANDED.items()]
+           for gesture in COUPS[style]]
+REACH = 58                  # essai/combat/arene.js : du chevalier à une cible de taille 1, en largeur
+
+
+def _layer(folder: str, name: str, clip: str, image: int):
+    """(couleur opaque ?, profondeur) d'une image d'un calque, dans la cellule commune ; et l'ancre."""
+    meta = json.loads((ASSETS / folder / f"{name}.json").read_text())
+    x, y, w, h, ox, oy = meta["anims"][clip]["rects"][5][image]
+    solid, depth = (np.zeros(meta["cell"][::-1], int) for _ in range(2))
+    with Image.open(ASSETS / folder / f"{name}.png") as im:
+        solid[oy:oy + h, ox:ox + w] = np.array(im.crop((x, y, x + w, y + h)).convert("RGBA"))[..., 3] > 0
+        depth[oy:oy + h, ox:ox + w] = np.array(im.crop((x + w, y, x + 2 * w, y + h)).convert("RGBA"))[..., 0]
+    return solid > 0, np.where(solid > 0, depth, 0), meta["anchor"]
+
+
+@pytest.mark.parametrize("folder,style,weapon,gesture", STRIKES)
+def test_at_impact_the_weapon_is_seen_reaching_for_the_foe(folder, style, weapon, gesture):
+    """À l'instant `h`, l'arme n'est ni cachée par le corps ou l'armure, ni levée derrière lui, ni loin de la cible, et le
+    chevalier a un pied au sol."""
+    move = COUPS[style][gesture]
+    fps = json.loads((ASSETS / folder / "corps.json").read_text())["anims"][move["clip"]]["fps"]
+    image = int(move["h"] * fps + 1e-6)
+    solid, depth, (ax, ay) = _layer(folder, weapon, move["clip"], image)
+    worn = [_layer(folder, n, move["clip"], image) for n in ("corps", "plastron_2", "casque_2")]
+    seen = solid & (depth >= np.max([d for _, d, _ in worn], axis=0))
+    assert seen.sum() >= 0.5 * solid.sum() and seen.sum() >= 60, f"{seen.sum()} px vus sur {solid.sum()}"
+    rows, cols = np.nonzero(seen)
+    tip = cols.max() + 1 - ax
+    assert REACH - 18 <= tip <= REACH + 40, f"bout de l'arme à {tip} px du chevalier"
+    high = ay - rows[cols >= cols.max() - 2].mean()
+    assert 15 <= high <= 125, f"bout de l'arme à {high:.0f} px du sol"
+    body_rows = np.nonzero(worn[0][0].any(axis=1))[0]
+    assert ay - body_rows.max() <= 6, f"pieds à {ay - body_rows.max()} px du sol"

@@ -5,7 +5,7 @@
 // D'après les effets de La Crypte (src/render/fx.js), redessinés en pixels.
 // Chiffres et flèches sont en gros pixels (BIG), à l'échelle des personnages.
 import * as THREE from 'three';
-import { FLATNESS, TRAIL } from './arene.js';
+import { FLATNESS } from './arene.js';
 
 // Couleurs de la palette (assets/palette.json).
 export const C = {
@@ -195,7 +195,7 @@ export class Effects {
     this.textures = new Map();
     this.ring = { flat: new Flat(scene, topOrder + 3), outer: new Flat(scene, topOrder + 4), icon: new Flat(scene, topOrder + 5), cue: null, res: null, resT: 0, at: null };
     this.marker = { flat: new Flat(scene, topOrder + 2), at: null, t: 0 };
-    this.trail = { on: false, at: null, t: 0, side: 1 };
+    this.trail = { on: false, at: null, last: null };
     this.time = 0;
     this.m4 = new THREE.Matrix4();
     this.col = new THREE.Color();
@@ -271,9 +271,9 @@ export class Effects {
     }
   }
 
-  /** Traînée d'arme : un arc de pixels clairs qui balaie devant le héros tant qu'elle est allumée. */
+  /** Traînée d'arme, tant qu'elle est allumée : pixels clairs sur le chemin de la pointe. `at` : () => { tip, center }. */
   setTrail(on, at) {
-    if (on && !this.trail.on) { this.trail.t = 0; this.trail.side = -this.trail.side; }
+    if (on !== this.trail.on) this.trail.last = null;
     this.trail.on = on;
     this.trail.at = at;
   }
@@ -308,18 +308,19 @@ export class Effects {
       }
     }
     this.particles = this.particles.filter(p => p.age < p.life);
-    // Traînée d'arme : arc devant le héros, de haut en bas.
+    // Traînée d'arme : quand l'image change, un arc autour du chevalier relie la pointe d'avant à la nouvelle.
     const tr = this.trail;
     if (tr.on && tr.at) {
-      tr.t += dt;
-      const c = tr.at();
-      const a0 = -2.2, a1 = 0.9;
-      const k = Math.min(1, tr.t / 0.18);
-      for (let s = 0; s < 6; s++) {
-        const a = a0 + (a1 - a0) * Math.max(0, k - s * 0.04);
-        const rr = TRAIL.r + s % 2;
-        this.particles.push({ x: c.x + Math.cos(a) * rr * c.face, y: c.y + Math.sin(a) * rr * 0.8, vx: 0, vy: 0, g: 0, life: 0.09, age: 0, color: s < 2 ? C.sparkHot : C.boneDim, size: 2, floor: null });
+      const { tip, center: c } = tr.at(), from = tr.last;
+      if (tip && from && (tip.x !== from.x || tip.y !== from.y)) {
+        const [a, b] = [from, tip].map(p => ({ r: Math.hypot(p.x - c.x, p.y - c.y), t: Math.atan2(p.y - c.y, p.x - c.x) }));
+        const turn = Math.atan2(Math.sin(b.t - a.t), Math.cos(b.t - a.t)), n = Math.min(40, Math.ceil(Math.hypot(tip.x - from.x, tip.y - from.y) / 3));
+        for (let i = 0; i <= n; i++) {
+          const k = i / Math.max(1, n), t = a.t + turn * k, r = a.r + (b.r - a.r) * k;
+          this.particles.push({ x: c.x + Math.cos(t) * r, y: c.y + Math.sin(t) * r, vx: 0, vy: 0, g: 0, life: 0.05 + 0.1 * k, age: 0, color: k > 0.6 ? C.sparkHot : C.boneDim, size: k > 0.4 ? 2 : 1, floor: null });
+        }
       }
+      tr.last = tip;
     }
     // Chiffres.
     const { left, right, top } = this.span();

@@ -12,7 +12,7 @@ import { slotOf } from '../memoire.js';
  *   dégâts du coup final, toujours sur une seule créature ; `heavy.all` : chaque geste touche tous les
  *   monstres vivants, ceux qui ne sont pas visés pour la part `side`.
  * `guard` : part des dégâts de La Crypte qui passe : `soft` quand le geste est « Bien », `stance` après « Garde »
- *   (qui les divise déjà par 2) ; `clip` : pose tenue face à un monstre qui attaque.
+ *   (qui les divise déjà par 2).
  * `mastery` : part de dégâts en plus par niveau de l'arme, au-delà de ce qu'elle gagne déjà. Un bouclier bloque plus à
  *   chaque niveau ; une arme à deux mains, qui s'en passe, frappe plus fort.
  * `riposte` : dégâts de base rendus par une parade parfaite (0 : aucune riposte).
@@ -23,8 +23,7 @@ export const STYLES = {
     says: 'À une main',
     light: { gestures: HERO_MOVES.light.gestures, dmg: HERO_MOVES.light.dmg, gap: HERO_MOVES.light.gap, final: 16 },
     heavy: { gestures: HERO_MOVES.heavy.gestures, dmg: HERO_MOVES.heavy.dmg, gap: HERO_MOVES.heavy.gap, final: 26, all: false },
-    // Vu en mouvement, `block` cache le bouclier ou le lève par la tranche : `idle`, bouclier au côté, se lit mieux (C17).
-    guard: { soft: 1, stance: 1, clip: 'idle' },
+    guard: { soft: 1, stance: 1 },
     mastery: 0, riposte: 0,
   },
   epee2: {
@@ -32,7 +31,7 @@ export const STYLES = {
     says: '3 coups rapides, parade parfaite : riposte',
     light: { gestures: 3, dmg: 7, gap: 0.58, final: 28 },
     heavy: { gestures: 3, dmg: 14.5, gap: 0.6, final: 43, all: false },
-    guard: { soft: 0.97, stance: 1, clip: 'block' },
+    guard: { soft: 0.97, stance: 1 },
     mastery: 0.048, riposte: 5,
   },
   hache2: {
@@ -40,7 +39,7 @@ export const STYLES = {
     says: '2 coups puissants, le lourd sur tous, garde faible',
     light: { gestures: 2, dmg: 32, gap: 1, final: 60 },
     heavy: { gestures: 2, dmg: 26, gap: 1.05, final: 42, all: true, side: 0.5 },
-    guard: { soft: 1.25, stance: 1.6, clip: 'block' },
+    guard: { soft: 1.25, stance: 1.6 },
     mastery: 0.07, riposte: 0,
   },
 };

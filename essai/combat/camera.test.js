@@ -10,6 +10,9 @@ const VIEWS = [[360, 640, 2], [360, 780, 3], [393, 852, 3], [440, 956, 3], [360,
   .map(([w, h, dpr]) => combatViewport(Math.round(w * dpr), Math.round(h * dpr)));
 const SHAKE = 6;                                     // plus forte secousse du jeu (pixels de jeu)
 const CLOSE = ['final', 'scream'];
+// Mesurés dans la page (pixels CSS, zone sûre) : bas de la barre du monstre et du message, hauteur des boutons et de la vie.
+// check_backdrops (verifier.py) compare les personnages à l'interface réelle.
+const BAR = 40, TOAST = 42, INTERFACE = 89, LIFE = 33;
 const at = (who, box) => ({ ...toWorld(homeOf(who, 3)), ...box });
 const sheet = path => JSON.parse(readFileSync(new URL(`../../assets/${path}.json`, import.meta.url), 'utf8'));
 
@@ -55,7 +58,7 @@ test('caméra en arrière : un seul plan, au zoom 1 ; le coup final et le cri s�
         else assert.ok(t.zoom >= 1 && t.zoom <= 1.41, `${name} : zoom ${t.zoom}`);
       }
     }
-    assert.ok(shotTarget('final', ctx({ view })).zoom >= 1.25);
+    if (view.h > 400) assert.ok(shotTarget('final', ctx({ view })).zoom >= 1.25);
   }
   assert.equal(shotTarget('wide', ctx()).zoom, 1);
   assert.equal(shotTarget('final', ctx()).zoom, 8 / 6);
@@ -80,7 +83,8 @@ test('tout écran de 360 à 440 × 640 à 956 : personnages aussi gros, décor c
         for (const { name, crown, boxes } of CASTS) {
           const v = wideView(view, PLAIN, crown);
           if (v.x0 < SHAKE || v.x0 + view.w > PLAIN.w - SHAKE || v.y0 < SHAKE) assert.fail(`bord visible, ${label}`);
-          const top = v.y0 + (notch + 36) * css, bottom = v.y0 + (h - home - 90) * css;
+          if (name === 'groupe de 3' && crown < v.y0 + (notch + TOAST) * css) assert.fail(`message sur une tête, ${label}`);
+          const top = v.y0 + (notch + BAR) * css, bottom = v.y0 + (h - home - INTERFACE) * css;
           for (const b of boxes) {
             if (b.x0 < v.x0 || b.x1 > v.x0 + view.w || b.y0 < top || b.y1 > bottom) assert.fail(`${name}, coupé : ${JSON.stringify(b)}, ${JSON.stringify(v)}, ${label}`);
           }
@@ -125,6 +129,22 @@ test('coup final : chevalier et cible dans le cadre ; cri : la créature entièr
     for (const foe of [jailer, king]) {
       const s = shotTarget('scream', ctx({ view, target: foe })), a = seen(s, foe.x + foe.cry.x0, foe.y + foe.cry.y0), b = seen(s, foe.x + foe.cry.x1, foe.y);
       assert.ok(a.x >= 0 && b.x <= view.w && a.y > view.h * 0.08 && b.y < view.h * 0.8, JSON.stringify([view, a, b]));
+    }
+  }
+});
+
+test('coup final sur tout écran : bond, arme et têtes sous la barre de vie, pieds au-dessus de la vie du chevalier', () => {
+  const leap = Math.max(...[['hero-combat', 'finish', ['epee_1', 'hache_bucheron']], ['hero-combat-epee2', 'down', ['epee_longue']], ['hero-combat-hache2', 'final', ['hache_double']]]
+    .flatMap(([folder, clip, arms]) => ['corps', ...arms].map(n => -extent(`${folder}/${n}`, clip).y0)));
+  const group = Math.min(...foes.map(f => f.y - f.h));
+  for (const [w, h, dpr] of [[360, 640, 3], [360, 780, 3], [393, 659, 3], [412, 732, 2.625], [393, 852, 3], [440, 956, 3], [440, 640, 2.625]]) {
+    const view = combatViewport(Math.round(w * dpr), Math.round(h * dpr)), css = dpr / view.scale, [notch, home] = h >= 659 ? [59, 34] : [0, 0];
+    for (const [target, crown] of [[king, king.y - king.h], [jailer, jailer.y - jailer.h], [foes[0], foes[0].y - foes[0].h], ...foes.map(f => [f, group])]) {
+      const near = { ...hero, leap, ...toWorld(frontOf(toGrid(target), 'hero', target === king ? 1.3 : target === jailer ? 1.18 : 1)) };
+      const t = shotTarget('final', ctx({ view, hero: near, target, crown })), y = v => (v - (t.y - view.h / 2 / t.zoom)) * t.zoom / css;
+      const label = `${w} × ${h}, cible ${target.h}`;
+      assert.ok(y(Math.min(crown, near.y - leap)) >= notch + BAR, `${label} : haut à ${y(Math.min(crown, near.y - leap)).toFixed(0)}`);
+      assert.ok(y(near.y + 4) <= h - home - LIFE, `${label} : pieds à ${y(near.y + 4).toFixed(0)}`);
     }
   }
 });

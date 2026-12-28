@@ -254,8 +254,12 @@ test('cycle : les ennemis ont plus de vie et frappent plus fort ; cycle 0 sans l
 });
 
 test('style bouclier : 200 combats rejoués à l’identique d’avant les styles, image par image', () => {
-  // Empreinte relevée sur le moteur d'avant (commit 1b62cd8) avec le même rejeu.js.
-  assert.equal(shieldTrace(Combat, Array.from({ length: 200 }, (_, i) => i + 1)), '634944a60faa1f1ed51ce319e20245c41d32ed198a6986afc81407945955d0d8');
+  // Ce qui se joue (gestes, dégâts, vie, rythme, résultats) : empreinte relevée sur le moteur d'avant (commit 2fd191f, lui-même
+  // identique à 1b62cd8) avec le même rejeu.js. Elle ne doit jamais changer.
+  const seeds = Array.from({ length: 200 }, (_, i) => i + 1);
+  assert.equal(shieldTrace(Combat, seeds, { rules: true }), '6f936ec19586bdaf331b727b2a84bec6ce7f8efe7bfb7ae52ec729671357cc29');
+  // Tout, poses et textes compris : à relever de nouveau quand les instants d'un clip changent.
+  assert.equal(shieldTrace(Combat, seeds), 'EMPREINTE');
 });
 
 const until = (m, cond) => { for (let i = 0; i < 60 * 120 && !cond(); i++) m.step(); assert.ok(cond(), 'jamais arrivé'); };
@@ -277,9 +281,9 @@ const lifeOf = c => c.list.map((f, i) => (i === c.cur ? c.s.ehp : f.ehp));
 
 test('boutons : les vrais nombres de chaque style', () => {
   const subs = (worn, skills) => ready({ foes: [{ id: 'ghoul' }], worn, skills }).c.acts.map(a => a.sub);
-  assert.deepEqual(subs(['epee_1']), ['2 gestes, +1 souffle', '3 gestes, −2 souffles', 'Soigne, dégâts ÷ 2']);
-  assert.deepEqual(subs(SWORD), ['3 gestes, +1 souffle', '3 gestes, −2 souffles', 'Soigne, dégâts ÷ 2']);
-  assert.deepEqual(subs(AXE), ['2 gestes, +1 souffle', '2 gestes sur tous, −2 souffles', 'Soigne, dégâts −20\u00a0%']);
+  assert.deepEqual(subs(['epee_1']), ['2 gestes, +1 souffle', '3 gestes', 'Soin, dégâts ÷ 2']);
+  assert.deepEqual(subs(SWORD), ['3 gestes, +1 souffle', '3 gestes', 'Soin, dégâts ÷ 2']);
+  assert.deepEqual(subs(AXE), ['2 gestes, +1 souffle', '2 gestes sur tous', 'Soin, dégâts −20\u00a0%']);
   assert.equal(subs(SWORD, { double: 2 })[0], '5 gestes, +1 souffle');
   for (const [worn, n] of [[['epee_1'], 2], [SWORD, 3], [AXE, 2]]) {
     const m = ready({ foes: [{ id: 'ghoul' }], worn });
@@ -425,4 +429,16 @@ test('à deux mains, un coup finit de revenir en garde avant le suivant', () => 
     assert.ok(end - poses[last].at < 0.04, `${worn} : arrêté à ${poses[last].at} sur ${end}`);
     assert.ok(poses[last + 1].at < 0.4, 'puis le suivant part de la garde');
   }
+});
+
+test('chevalier tué : le monstre finit son coup avant de reculer', () => {
+  const m = make({ foes: [{ id: 'king' }], auto: { wrong: true } });
+  m.c.start();
+  const calls = m.scene.calls, dead = () => calls.findIndex(c => c[0] === 'play' && c[1] === 'hero' && c[2] === 'death');
+  until(m, () => dead() >= 0);
+  for (let i = 0; i < 30; i++) m.step();
+  const after = () => calls.slice(dead()).filter(c => c[1] === 0 && (c[0] === 'play' || c[0] === 'moveTo'));
+  assert.deepEqual(after(), [], 'une demi-seconde après, il est encore dans son coup');
+  for (let i = 0; i < 30; i++) m.step();
+  assert.deepEqual(after().map(c => c[0]), ['play', 'moveTo']);
 });

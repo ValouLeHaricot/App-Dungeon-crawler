@@ -22,6 +22,7 @@ export const SHOTS = ['wide', 'push', 'foe', 'final', 'scream', 'dead', 'win'];
 export const STAGE = { top: 0.1, bottom: 0.71 };
 export const NAMEPLATE = 54;              // pixels du monde : place de l'encoche et de la barre du monstre, au-dessus de sa tête
 const CLOSER = 4 / 3;              // rapprochement du coup final et du cri
+const FINISH_LOW = 0.84;           // coup final : les boutons sont cachés, les pieds peuvent descendre jusque-là (part de la hauteur)
 const CRY_MARGIN = 3;              // pixels du monde autour d'une créature qui crie
 const COMBAT_MIN = { w: 180, h: 320 };   // plus petite fenêtre de jeu du combat
 const SNAP_ZOOM = 0.01, SNAP_POS = 0.25;
@@ -50,14 +51,22 @@ function centerFor(fx, fy, zoom, view) {
 /**
  * Cible d'un plan. `ctx` : { view: {w, h, scale}, backdrop: {w, top}, hero, target, crown } (acteurs { x, y (pieds), w, h } ;
  * `target` : la créature visée ou qui crie, avec `cry`, la place que prend son cri autour de ses pieds { x0, y0, x1, y1 } ;
- * `crown` : voir wideView).
+ * `crown` : voir wideView). Pour `final`, `hero.leap` : hauteur de son bond, arme comprise.
  */
 export function shotTarget(name, { view, backdrop, hero, target, crown }) {
   if (!SHOTS.includes(name)) throw new Error(`plan inconnu : ${name}`);
   const closer = Math.round(view.scale * CLOSER);      // pixels de l'écran par pixel du monde
   // Gros plan sur l'impact, entre le chevalier et sa cible.
   const chest = a => a.y - a.h * BODY.Spine02;
-  if (name === 'final') return centerFor((hero.x + target.x) / 2, (chest(hero) + chest(target)) / 2, closer / view.scale, view);
+  if (name === 'final') {
+    // Ni le bond du chevalier ni une tête ne passe sous la barre de vie, ni ses pieds sous l'interface : le plan se
+    // rapproche moins, ou pas, sur un écran court.
+    const top = Math.min(crown ?? Infinity, target.y - target.h, hero.y - (hero.leap ?? hero.h)), feet = Math.max(hero.y, target.y) + UNDER_HERO;
+    const fit = Math.floor(view.scale * (FINISH_LOW * view.h - NAMEPLATE) / (feet - top));
+    const zoom = Math.max(view.scale, Math.min(closer, fit)) / view.scale;
+    const shot = centerFor((hero.x + target.x) / 2, (chest(hero) + chest(target)) / 2, zoom, view), half = view.h / 2 / zoom;
+    return { ...shot, y: Math.min(Math.max(shot.y, feet - FINISH_LOW * view.h / zoom + half), top - NAMEPLATE / zoom + half) };
+  }
   // Gros plan sur la créature qui crie, entière, bras ouverts : le roi laisse moins de place pour s'approcher.
   if (name === 'scream') {
     const { x0, x1, y0 } = target.cry;

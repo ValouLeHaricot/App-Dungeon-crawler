@@ -28,13 +28,13 @@ test('l’index livré : crypte présente, noms connus ; sans lui, un fond uni �
   assert.ok(PLAIN.torches.length > 0);
 });
 
-test('pieds de la maquette à ± 14 px (elle est composée sans interface), dans la vue de 393 × 852', () => {
+test('pieds de la maquette à ± 6 px (± 10 pour le monstre de devant), dans la vue de 393 × 852', () => {
   const v = wideView(combatViewport(1179, 2556), index.crypte);
   const seen = who => { const p = at(homeOf(who, 3)); return [p.x - v.x0, p.y - v.y0]; };
   const mockup = { hero: [47, 300], 0: [136, 249], 1: [80, 211], 2: [181, 208] };
   for (const [who, [x, y]] of Object.entries(mockup)) {
     const p = seen(who === 'hero' ? who : +who);
-    assert.ok(Math.abs(p[0] - x) <= 14 && Math.abs(p[1] - y) <= 14, `${who} : ${p}`);
+    assert.ok(Math.abs(p[0] - x) <= 6 && Math.abs(p[1] - y) <= (who === '0' ? 10 : 6), `${who} : ${p}`);
   }
   assert.throws(() => homeOf(1, 1));
 });

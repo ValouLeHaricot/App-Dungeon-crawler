@@ -11,14 +11,14 @@ import {
   Sprite, loadTexture, makeLightUniforms, makePost, torchFlicker, DK, QUAD, TORCH, MAX_LIGHTS,
 } from '../rendu.js';
 import { loadJSON, prefetch } from '../chargement.js';
-import { textureBytes, MAX_TEXTURE_SIDE } from '../memoire.js';
+import { textureBytes, MAX_TEXTURE_SIDE, slotOf } from '../memoire.js';
 import { Camera, shotTarget, NAMEPLATE } from './camera.js';
 import { Effects, C } from './effets.js';
 import { CombatUI } from './interface.js';
 import { Gestures } from './gestes.js';
 import { Combat } from './moteur.js';
 import {
-  backdropFor, PLAIN, SHADOW, BODY, METER, TORCHLIGHT, FILL, BLADE, TRAIL, DODGE, toWorld, homeOf, gazeOf, frontOf, asideFor, entranceOf,
+  backdropFor, PLAIN, SHADOW, BODY, METER, TORCHLIGHT, FILL, BLADE, DODGE, toWorld, homeOf, gazeOf, frontOf, asideFor, entranceOf,
 } from './arene.js';
 import { sfx } from '../sons/audio.js';
 import { STYLES, styleOf, statsFor, strikesFrom } from './styles.js';
@@ -34,7 +34,7 @@ const LOOPS = new Set(['idle', 'walk', 'run']);
 const AMBIENT = new THREE.Color(0.92, 0.88, 0.82);
 const HALO = { r: 8 * DK, k: 0.32 };   // halo discret autour des flammes peintes (rayon, intensité)
 const BACKDROP_WAIT = 500;        // ms : tout le reste prêt, le décor en retard n'est plus attendu ; il viendra en cours de combat
-const GUARD_LOWERED = 0.35;       // s : levée de la garde haute à deux mains
+const GUARD_LOWERED = 0.35;       // s : levée de la garde (premières images de `block`)
 const ASIDE_TIME = 0.3;           // s : un monstre s'écarte devant le chevalier, et revient
 const GLOW_RADIUS = 2.5;          // yeux de la goule : pixels de flamme émissifs autour de chaque point
 const NUM_COLOR = { perfect: C.spark, good: C.bone, miss: C.boneDim, heal: C.sparkHot, poison: C.orange };
@@ -100,6 +100,16 @@ class Actor {
     this.w = Math.round(Math.max(...idle.map(r => r[2])) * 0.8);
     this.cry = this.has('scream') ? this.extent('scream') : null;
     this.face = gazeOf(key);
+  }
+
+  /** Pointe de l'arme à l'écran du monde : le coin de son image le plus loin de la poitrine. Null si elle est cachée. */
+  get tip() {
+    const { state, frame, layers, anchor } = this.layers, name = Object.keys(layers).find(n => n !== 'corps' && slotOf(n) === 'epee');
+    const [, , w, h, ox, oy] = layers[name]?.meta.anims[state.name]?.rects[state.dir][frame] ?? [0, 0, 0, 0, 0, 0];
+    if (!w) return null;
+    const f = this.feet, c = this.bone('Spine02'), x = f.x - anchor.x + ox, y = f.y - this.lift - anchor.y + oy;
+    return [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => ({ x: px, y: py }))
+      .reduce((a, b) => (Math.hypot(b.x - c.x, b.y - c.y) > Math.hypot(a.x - c.x, a.y - c.y) ? b : a));
   }
 
   /** Place que prend `clip`, toutes images confondues, depuis les pieds (corps seul). */
@@ -301,7 +311,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
 
       // Planches : tenue de combat du chevalier, une planche par espèce de créature (partagée). Toutes demandées
       // ensemble ; une pièce perdue fait échouer setWorn, plus bas.
-      const { combat: folder, guard } = STYLES[styleOf(worn)];
+      const { combat: folder } = STYLES[styleOf(worn)];
       const pieces = new Map(worn.map(name => [name, load(folder, name)]));
       for (const piece of pieces.values()) piece.catch(() => {});
       const [heroIndex, heroCorps] = await Promise.all([
@@ -311,6 +321,10 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
       heroLayers = new HeroLayers(renderer, heroCorps, { names: heroIndex.calques, load: name => pieces.get(name) });
       await heroLayers.setWorn(worn);
       actors.hero = new Actor('hero', 'hero', heroLayers, lightUniforms, homeOf('hero', list.length));
+      // Hauteur du coup final, arme comprise (gros plan).
+      const leapClip = heroCorps.meta.coups.final.clip;
+      actors.hero.leap = Math.max(...Object.values(heroLayers.layers).map(l => heroLayers.anchor.y
+        - Math.min(...l.meta.anims[leapClip].rects[actors.hero.dir].filter(r => r[2] > 0).map(r => r[5]))));
       const foeActors = list.map((f, i) => {
         const layers = new HeroLayers(renderer, species.get(f.id), { names: ['corps'], load: () => Promise.reject(new Error('une seule planche')) });
         return new Actor(i, f.id, layers, lightUniforms, homeOf(i, list.length));
@@ -333,7 +347,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
 
       let combat = null;
       const actor = k => actors[k];
-      const box = a => ({ x: a.feet.x, y: a.feet.y, w: a.w, h: a.h, cry: a.cry });
+      const box = a => ({ x: a.feet.x, y: a.feet.y, w: a.w, h: a.h, cry: a.cry, leap: a.leap });
       const crown = Math.min(...foeActors.map(a => toWorld(a.home).y - a.h));
       const shown = { get w() { return GAME.w; }, get h() { return GAME.h; }, get scale() { return view().scale; } };
       const camera = new Camera({
@@ -375,8 +389,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
 
       const scenery = {
         play(a, clip, opts = {}) {
-          if (a === 'hero' && clip === 'block') clip = guard.clip;
-          // La garde haute (à deux mains) se baisse comme elle s'est levée : ses premières images, à l'envers.
+          // La garde levée se baisse comme elle s'est levée : ses premières images, à l'envers.
           if (a === 'hero' && clip === 'idle' && actors.hero.clip === 'block') { actors.hero.play('block', { from: GUARD_LOWERED, speed: -1 }); return; }
           actor(a).play(clip, opts);
         },
@@ -427,7 +440,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
             case 'impact': { const p = at(who, o); effects.impact(p.x, p.y, o.k ?? 1); break; }
             case 'splat': effects.splat(feet.x, feet.y, o.k ?? 1); break;
             case 'trail':
-              effects.setTrail(!!o.on, () => { const b = actors.hero.bone('Spine02'); return { x: b.x + TRAIL.x, y: b.y, face: 1 }; });
+              effects.setTrail(!!o.on, () => ({ tip: actors.hero.tip, center: actors.hero.bone('Spine02') }));
               break;
             case 'imp': who.impulse(o.v ?? [0, 0, 0]); break;
             case 'push': {

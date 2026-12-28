@@ -187,9 +187,10 @@
   #combat .c-msg.foe { color: #f29936; font-size: 18px; }
   @keyframes c-pop { from { transform: scale(1.4); } to { transform: scale(1); } }
   #combat .c-toast {
-    position: absolute; left: 50%; top: 64px; transform: translateX(-50%); margin: 0; pointer-events: none;
-    box-sizing: border-box; width: max-content; max-width: calc(100% - 20px); padding: 4px 10px; text-align: center;
-    font-size: 13px; color: #d6bba6; background: #15141f; border: 2px solid #453635;
+    /* À droite de la barre du monstre, au-dessus de toutes les têtes. */
+    position: absolute; right: 10px; top: 6px; margin: 0; pointer-events: none;
+    box-sizing: border-box; width: max-content; max-width: calc(100% - 218px); padding: 3px 7px; text-align: center;
+    font-size: 11.5px; line-height: 1.15; color: #d6bba6; background: #15141f; border: 2px solid #453635;
   }
   /* Tiers bas : suite de gestes, vie et souffle, actions. */
   #combat .c-bas {
@@ -216,11 +217,11 @@
     width: 9px; height: 9px; background: #15141f; border: 2px solid #453635; transform: rotate(45deg); display: inline-block;
   }
   #combat .c-souffle > i.on, #combat .cout > i { background: #f29936; border-color: #c86b2b; }
-  #combat .cout { margin-left: 6px; vertical-align: middle; }
+  #combat .cout { position: absolute; top: 6px; right: 7px; }   /* dans le coin : le nom et le texte tiennent chacun sur une ligne */
   #combat .c-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
   #combat .c-actions.many { grid-template-columns: 1fr 1fr 1fr; }
   #combat .c-actions button {
-    min-height: 56px; padding: 4px 4px; font-family: inherit; font-weight: 700; font-size: 15px; line-height: 1.1;
+    position: relative; min-height: 56px; padding: 4px 2px; font-family: inherit; font-weight: 700; font-size: 15px; line-height: 1.1;
     color: #faf4de; background: #15141f; border: 3px solid #453635; border-radius: 0;
     box-shadow: inset 0 -4px 0 #03030b, inset 0 4px 0 #382927; cursor: pointer; touch-action: manipulation;
   }
