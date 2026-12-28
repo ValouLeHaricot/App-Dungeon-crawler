@@ -219,7 +219,8 @@
     width: 9px; height: 9px; background: #15141f; border: 2px solid #453635; transform: rotate(45deg); display: inline-block;
   }
   #combat .c-souffle > i.on, #combat .cout > i { background: #f29936; border-color: #c86b2b; }
-  #combat .cout { position: absolute; top: 6px; right: 7px; }   /* dans le coin : le nom et le texte tiennent chacun sur une ligne */
+  /* À cheval sur le bord du haut : le nom et le texte tiennent chacun sur une ligne. */
+  #combat .cout { position: absolute; top: -8px; left: 50%; transform: translateX(-50%); }
   #combat .c-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
   #combat .c-actions.many { grid-template-columns: 1fr 1fr 1fr; }
   #combat .c-actions button {

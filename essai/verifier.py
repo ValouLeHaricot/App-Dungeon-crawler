@@ -988,6 +988,11 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
             .map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); })""")
         check(len(rects) == 5 and all(a >= 0 and t >= 0 and c <= size[0] and d <= size[1] for a, t, c, d in rects),
               f"{label} : commandes et barres entières à l'écran ({rects})", failures)
+        clear = page.evaluate("""[...document.querySelectorAll('#combat .c-actions button')].every(b => {
+            const r = document.createRange(), c = b.querySelector('.cout'); r.selectNodeContents(b.firstChild);
+            return r.getClientRects().length === 1 && b.querySelector('small').getClientRects()[0].height < 16
+                && (!c || c.getBoundingClientRect().bottom <= r.getBoundingClientRect().top + 3); })""")
+        check(clear, f"{label} : boutons sur une ligne, coût en souffle hors du nom", failures)
         guard = "jailer" in hash_ or "king" in hash_
         check(entry[0] == ("scream" if guard else "wide"), f"{label} : cri d'entrée {'en gros plan' if guard else 'vu de loin'} ({entry})", failures)
         check(not errors, f"{label} : aucune erreur console ({errors})", failures)
