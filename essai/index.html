@@ -181,6 +181,8 @@
     text-shadow: 2px 0 0 #03030b, -2px 0 0 #03030b, 0 2px 0 #03030b, 0 -2px 0 #03030b, 0 4px 0 #2e1a19;
     animation: c-pop .25s steps(3) both;
   }
+  /* Ni gestes ni boutons (coup final) : plus bas, sous les pieds du chevalier. */
+  #combat:has(.c-seq[hidden]):has(.c-actions[hidden]) .c-msg { bottom: 40px; }
   #combat .c-msg.perfect { color: #f9e3a4; }
   #combat .c-msg.good { color: #d6bba6; }
   #combat .c-msg.miss { color: #a48f8e; }

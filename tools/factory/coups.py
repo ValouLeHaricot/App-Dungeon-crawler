@@ -75,7 +75,7 @@ COUPS = {
         "up": _timing("up", 0.0, 0.4, 0.7, 0.9),
         "down": _timing("down", 0.0, 0.5, 0.9, 1.1),
         "lourd": _timing("lourd", 0.0, 0.3, 0.9, 1.1),
-        "final": _timing("final", 0.0, 0.5, 0.8, 1.6),
+        "final": _timing("final", 0.0, 0.5, 0.72, 1.6),
     },
 }
 
