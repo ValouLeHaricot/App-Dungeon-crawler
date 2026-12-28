@@ -718,7 +718,7 @@ def check_backdrop(page, game: np.ndarray, label: str, failures: list, name: str
     for t in entry["torches"]:                     # ce que le halo éclaircit (mesuré : 26 px au plus)
         ring &= np.hypot(x[None, :] + 0.5 - t["x"], (y[:, None] + 0.5 - t["y"]) * 1.25) > 27
     seen_part, edges = same[bare].mean(), same[ring & bare].mean()
-    check(bare.mean() >= 0.3 and seen_part >= 0.8 and edges >= 0.97, f"{label} : décor peint à l'écran, pixel pour pixel, jusqu'aux bords "
+    check(bare.mean() >= 0.3 and seen_part >= 0.95 and edges >= 0.97, f"{label} : décor peint à l'écran, pixel pour pixel, jusqu'aux bords "
           f"({seen_part:.0%} du décor à découvert, {bare.mean():.0%} de la vue ; {edges:.1%} des bords)", failures)
 
 
