@@ -102,14 +102,22 @@ class Actor {
     this.face = gazeOf(key);
   }
 
-  /** Pointe de l'arme à l'écran du monde : le coin de son image le plus loin de la poitrine. Null si elle est cachée. */
-  get tip() {
-    const { state, frame, layers, anchor } = this.layers, name = Object.keys(layers).find(n => n !== 'corps' && slotOf(n) === 'epee');
-    const [, , w, h, ox, oy] = layers[name]?.meta.anims[state.name]?.rects[state.dir][frame] ?? [0, 0, 0, 0, 0, 0];
-    if (!w) return null;
-    const f = this.feet, c = this.bone('Spine02'), x = f.x - anchor.x + ox, y = f.y - this.lift - anchor.y + oy;
-    return [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => ({ x: px, y: py }))
-      .reduce((a, b) => (Math.hypot(b.x - c.x, b.y - c.y) > Math.hypot(a.x - c.x, a.y - c.y) ? b : a));
+  /**
+   * Pointe de l'arme et milieu du corps dans l'image courante (pixels du monde). La pointe est le coin de l'image de l'arme
+   * le plus loin du corps, tel qu'il est à cet instant (debout, accroupi, en l'air) ; null si l'arme est cachée.
+   */
+  get swing() {
+    const { state, frame, layers, anchor } = this.layers, f = this.feet;
+    const box = name => {
+      const [, , w, h, ox, oy] = layers[name]?.meta.anims[state.name]?.rects[state.dir][frame] ?? [0, 0, 0, 0, 0, 0];
+      return w ? { x: f.x - anchor.x + ox, y: f.y - this.lift - anchor.y + oy, w, h } : null;
+    };
+    const weapon = box(Object.keys(layers).find(n => n !== 'corps' && slotOf(n) === 'epee')), body = box('corps');
+    const center = body ? { x: body.x + body.w / 2, y: body.y + body.h / 2 } : this.bone('Spine02');
+    if (!weapon) return { tip: null, center };
+    const { x, y, w, h } = weapon, away = p => Math.hypot(p.x - center.x, p.y - center.y);
+    const tip = [{ x, y }, { x: x + w, y }, { x, y: y + h }, { x: x + w, y: y + h }].reduce((p, q) => (away(q) > away(p) ? q : p));
+    return { tip, center };
   }
 
   /** Place que prend `clip`, toutes images confondues, depuis les pieds (corps seul). */
@@ -440,7 +448,7 @@ export function makeBattleScreen({ renderer, gameTarget, layer, view, present })
             case 'impact': { const p = at(who, o); effects.impact(p.x, p.y, o.k ?? 1); break; }
             case 'splat': effects.splat(feet.x, feet.y, o.k ?? 1); break;
             case 'trail':
-              effects.setTrail(!!o.on, () => ({ tip: actors.hero.tip, center: actors.hero.bone('Spine02') }));
+              effects.setTrail(!!o.on, () => actors.hero.swing);
               break;
             case 'imp': who.impulse(o.v ?? [0, 0, 0]); break;
             case 'push': {
