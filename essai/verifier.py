@@ -963,9 +963,17 @@ def check_backdrops(pw, base: str, args, failures: list) -> None:
         browser, page = open_battle(pw, base, args, f"{hash_}&tenue={HEAVIEST}", errors, size)
         # Entrée : la caméra se rapproche du gardien qui crie, reste en arrière pour les autres monstres.
         entry = page.wait_for_function(f"(() => {{ const b = {BATTLE}; return b && b.clips[0] === 'scream' && !b.moving && [b.shot, b.zoom]; }})()", timeout=60000, polling=16).json_value()
+        label = f"{hash_.split('&')[0]}, {size[0]} × {size[1]}"
+        if "," in hash_:                               # « Touche une créature… » : à côté de la barre, sur aucune tête
+            page.wait_for_function("!document.querySelector('#combat .c-toast').hidden", timeout=60000, polling=16)
+            toast = page.evaluate("(() => { const r = document.querySelector('#combat .c-toast').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()")
+            page.wait_for_function(f"!{BATTLE}.moving", timeout=20000)
+            v, seen = page.evaluate("window.__essai.view"), page.evaluate("window.__essai.battleBoxes()")
+            css = [[(q * v["scale"] + o) / v["dpr"] for q, o in zip(r, (v["ox"], v["oy"]) * 2)] for r in seen.values()]
+            over = [r for r in css if r[0] < toast[2] and r[2] > toast[0] and r[1] < toast[3] and r[3] > toast[1]]
+            check(not over and toast[0] >= 0 and toast[2] <= size[0], f"{label} : le message ne couvre personne ({[round(q) for q in toast]})", failures)
         page.wait_for_function(choose, timeout=60000)
         page.wait_for_timeout(200)
-        label = f"{hash_.split('&')[0]}, {size[0]} × {size[1]}"
         game = battle_shot(page, args, f"c4-{name}-{size[0]}x{size[1]}")
         check_wide(page, game, label, failures, name)
         # Personnages entiers, sous la barre de vie et au-dessus de l'interface (boîte de leurs pixels à l'écran).
@@ -2097,6 +2105,13 @@ def check_styles(pw, base: str, args, failures: list, errors: list) -> None:
         check(fights[style] < GPU_BUDGET_MB and b["gpu"]["maxSide"] <= MAX_TEXTURE and sorted(b["worn"]) == sorted(["casque_1", "plastron_2", *weapon.split(",")]) and not over,
               f"combat {style} : {fights[style]} Mo, tenue {b['worn']}, boutons {subs}", failures)
         battle_shot(page, args, f"s3-{style}-combat")
+        # « Garde » : la pose change (bouclier levé, arme en travers) et tient jusqu'à l'attaque.
+        page.evaluate("(() => { const c = window.__essai.combat; c.auto = { pick: () => 'rien' }; c.act('guard'); })()")
+        page.wait_for_timeout(600)
+        pose = page.evaluate(f"{BATTLE}.clips.hero")
+        battle_shot(page, args, f"s6-{style}-garde")
+        check(pose == "block", f"{style} : « Garde » lève la garde à l'écran ({pose})", failures)
+        page.wait_for_function(f"{BATTLE}.mode === 'choose'", timeout=60000)
         if style == "hache2":
             page.evaluate("""(() => { const c = window.__essai.combat; window.__vie = c.list.map((f, i) => (i === c.cur ? c.s.ehp : f.ehp));
                 c.auto = { pick: () => 'rien' }; c.act('heavy'); })()""")
