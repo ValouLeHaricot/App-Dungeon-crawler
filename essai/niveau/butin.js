@@ -149,11 +149,11 @@ const cellText = (worn, piece, level) => (slotOf(piece) === 'epee' && styleOf([p
 
 const ROWS = [['casque', 'Casque'], ['plastron', 'Plastron'], ['epee', 'Arme'], ['bouclier', 'Bouclier']];
 
-/** Rangées du sac : [{ slot, label, pieces: [{ piece, name, rarity, color, bonus, worn, hands, note, changes }] }]. */
+/** Rangées du sac : [{ slot, label, pieces: [{ piece, name, level, rarity, color, bonus, worn, hands, note, changes }] }]. */
 export const bagRows = ({ owned, worn, levels, oneHanded }) => ROWS.map(([slot, label]) => ({
   slot, label,
   pieces: PIECES.filter(p => owned.has(p) && slotOf(p) === slot).map(piece => ({
-    piece, name: NAMES[piece], rarity: rarityOf(piece), color: rarityColor(piece), bonus: cellText(worn, piece, levels[piece]),
+    piece, name: NAMES[piece], level: levels[piece] ?? 1, rarity: rarityOf(piece), color: rarityColor(piece), bonus: cellText(worn, piece, levels[piece]),
     worn: worn.includes(piece), hands: STYLES[styleOf([piece])].hands, note: handsNote(worn, piece, oneHanded), changes: changes(worn, piece, levels, oneHanded).filter(c => !c.said),
   })),
 }));

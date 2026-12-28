@@ -3,7 +3,7 @@
 //
 //   game { seed, floorIndex, floor, monsters: [{ id, ai, encounter, alive }], guard: { id, ai, encounter },
 //          guardAlive, run: { level, xp, hp, skills }, entry (copie de `run` à l'arrivée sur l'étage),
-//          ended (mort, ou roi tombé), gold, owned: Set<pièce>, levels: { pièce: 1 à 5 }, worn: [pièce], oneHanded, cycle }
+//          ended (mort, ou roi tombé), waiting (au camp, partie pas commencée), gold, owned: Set<pièce>, levels: { pièce: 1 à 5 }, worn: [pièce], oneHanded, cycle }
 //   Un combat se désigne par l'index du monstre dans `monsters`, ou GUARD.
 import { generateFloor } from './etage.js';
 import { newMonster, spawnFarFrom, sees } from '../monstre.js';
@@ -24,6 +24,20 @@ export const maxHpOf = game => statsOf(game).maxHp;
 
 /** Première partie d'une sauvegarde neuve. */
 export const newGame = seed => startRun(newSave(), seed);
+
+/** Au lancement, au camp : partie en cours de `save`, ou la suivante, `seed`, qui attend (`beginRun`). */
+export const openGame = (save, seed) => resumeRun(save) ?? Object.assign(startRun(save, seed), { waiting: true });
+
+/** Retour au camp, partie finie : la suivante est prête et attend. */
+export const toCamp = game => Object.assign(nextRun(game), { waiting: true });
+
+/** Départ du camp : la partie qui attendait commence, vie pleine de la tenue et des niveaux choisis au camp. */
+export function beginRun(game) {
+  if (!game.waiting) return;
+  game.waiting = false;
+  restHero(game);
+  game.entry = { ...game.run };
+}
 
 /** Or, pièces, niveaux, tenue et cycle de `save`, sans lien avec elle ; partie `seed` avant son premier étage. */
 function gameFrom(save, seed, run) {
@@ -55,15 +69,15 @@ export function resumeRun(save) {
 
 /**
  * Sauvegarde de `game` à cet instant : le profil tel qu'il est, la partie telle qu'à l'arrivée sur l'étage, moins ce qui
- * y a été pris. Roi vaincu : la victoire compte aussitôt, même avant `onKingFallen`.
+ * y a été pris (aucune, tant qu'elle attend au camp). Roi vaincu : la victoire compte aussitôt, même avant `onKingFallen`.
  */
 export function snapshot(game) {
-  const { gold, owned, levels, worn, oneHanded, cycle, ended, seed, floorIndex, floor, entry } = game, fallen = isOver(game);
+  const { gold, owned, levels, worn, oneHanded, cycle, ended, waiting, seed, floorIndex, floor, entry } = game, fallen = isOver(game);
   const taken = floor.chests.flatMap((chest, i) => (chest.open ? [i] : []));
   if (!game.guardAlive) taken.push('guard');
   return repair({
     gold, owned: [...owned], levels, worn, oneHanded, cycle: fallen && !ended ? cycleAfter(cycle) : cycle,
-    run: ended || fallen ? null : { seed, floorIndex, ...entry, taken },
+    run: ended || fallen || waiting ? null : { seed, floorIndex, ...entry, taken },
   });
 }
 

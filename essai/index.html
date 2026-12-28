@@ -63,11 +63,11 @@
   #sac:active { transform: translateY(2px); }
   #sac.neuf::after { content: ''; position: absolute; top: -6px; right: -6px; width: 9px; height: 9px; background: #f29936; border: 3px solid #03030b; }
   #inventaire {
-    position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%; box-sizing: border-box; padding: 5px;
+    position: absolute; left: 0; right: 0; bottom: 0; max-height: max(62%, min(450px, 80%)); box-sizing: border-box; padding: 5px;
     display: flex; flex-direction: column; gap: 4px; overflow-y: auto; touch-action: pan-y; pointer-events: auto;
     background: #0d080a; border-top: 3px solid #453635; box-shadow: 0 60px 0 #0d080a;   /* jusque sous la barre d'accueil */
   }
-  #inventaire[hidden], #pouce[hidden], #debug[hidden] { display: none; }
+  #inventaire[hidden], #camp[hidden], #forge[hidden], #pouce[hidden], #debug[hidden] { display: none; }
   .s-rangee { display: flex; gap: 4px; flex: none; }
   .s-rangee:last-child { margin-right: 62px; min-height: 58px; }      /* le sac reste à sa place */
   .s-rangee > p { flex: 1; margin: 0; padding: 0 10px; min-height: 38px; display: flex; align-items: center; font-size: 13px; color: #95807f; border: 3px dashed #2e1a19; }
@@ -93,6 +93,7 @@
   .n4 .ic, .n4 .s-ecart { grid-area: 1 / 1 / 2 / 3; }
   .n4 .s-ecart { align-self: start; justify-self: end; width: 38px; text-align: right; text-shadow: 0 0 2px #03030b, 0 1px 0 #03030b; }
   .n4 .deux { flex-grow: 1.5; }                         /* deux mains : le style et le bouclier à dire */
+  @media (max-width: 340px) { .n4 .deux { flex-grow: 1.15; } .n4 .s-nom { letter-spacing: -.05em; } }
   .n4 .ic { margin-bottom: -2px; }
   .n3 .s-nom, .n3 .s-bonus, .n4 .s-nom, .n4 .s-bonus { line-height: 12px; }
   .n4 .s-mains { line-height: 11px; }
@@ -104,6 +105,46 @@
   .n1 .s-ecart, .n2 .s-ecart { grid-area: 3 / 2; align-self: start; font-size: 12px; line-height: 14px; }
   .n1 .s-mains, .n2 .s-mains { grid-area: 4 / 2; font-size: 12px; line-height: 14px; }
   .n1 .s-ecart > *, .n2 .s-ecart > * { display: inline-block; margin-right: 8px; }
+  .s-piece { position: relative; }
+  .s-niveau { position: absolute; left: 0; top: 0; padding: 0 3px 1px; font-style: normal; font-size: 10px; line-height: 12px; letter-spacing: -.02em; color: #f9e3a4; background: #2e1a19; box-shadow: 0 0 0 1px #453635; }
+  /* Camp : l'or et le cycle en haut, les choix sous le pouce, le sac à sa place. */
+  #camp { position: absolute; inset: 0; }
+  #inventaire:not([hidden]) ~ #camp > button, #camp:has(~ #forge:not([hidden])) > button { display: none; }
+  #camp > button, #forge button {
+    padding: 0 8px; font: inherit; font-weight: 700; line-height: 1.15; color: #faf4de; pointer-events: auto; touch-action: manipulation; cursor: pointer;
+    background: #15141f; border: 3px solid #453635; border-radius: 0; box-shadow: inset 0 -4px 0 #03030b, inset 0 4px 0 #382927;
+  }
+  #camp > button:active, #forge button:active:enabled { transform: translateY(2px); }
+  #camp > .k-go { position: absolute; left: 8px; right: 8px; bottom: 72px; height: 68px; font-size: 20px; letter-spacing: .04em; background: #5a1915; border-color: #95291e; box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e; }
+  #camp small { display: block; margin-top: 3px; font-size: 13px; font-weight: 600; letter-spacing: 0; color: #d6bba6; }
+  #camp > .k-forge { position: absolute; left: 8px; right: 72px; bottom: 8px; height: 56px; font-size: 17px; letter-spacing: .04em; border-color: #c86b2b; }
+  .k-cycle { position: absolute; left: 12px; top: 6px; margin: 0; font-size: 15px; line-height: 20px; color: #f29936; }
+  .au-camp #haut > :first-child, .au-camp .h-etage, .au-camp #pouce { display: none; }
+  .au-camp #haut { justify-content: flex-end; }
+  .au-camp .h-or, .k-cycle { text-shadow: 1px 0 0 #03030b, -1px 0 0 #03030b, 0 -1px 0 #03030b, 0 2px 0 #03030b, 0 0 4px #03030b; }
+  #forge {
+    position: absolute; left: 0; right: 0; bottom: 0; max-height: 72%; box-sizing: border-box; padding: 5px 5px 8px;
+    display: flex; flex-direction: column; gap: 6px; pointer-events: auto; background: #0d080a; border-top: 3px solid #453635; box-shadow: 0 60px 0 #0d080a;
+  }
+  #forge ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 4px; }
+  #forge li { flex: none; display: flex; align-items: center; gap: 4px; min-height: 62px; padding: 3px 5px 5px 0; box-sizing: border-box; background: #15141f; border: 3px solid #453635; box-shadow: inset 0 -3px 0 #03030b; }
+  #forge li.f-fait { background: #2e1a19; border-color: #f29936; }
+  #forge li .ic { margin: -4px -4px -4px -2px; }
+  #forge li > div { flex: 1; min-width: 0; }
+  #forge li span { display: block; }
+  .f-nom { font-size: 13.5px; line-height: 16px; }
+  #forge li .f-niveau { display: flex; align-items: center; gap: 8px; height: 14px; font-size: 11px; color: #a48f8e; }
+  .f-niveau > i { display: flex; gap: 3px; }
+  .f-niveau i i { width: 8px; height: 8px; background: #03030b; box-shadow: 0 0 0 1px #453635; }
+  .f-niveau i i.on { background: #f29936; box-shadow: 0 0 0 1px #99461d; }
+  .f-bonus, .f-gain { font-size: 12px; line-height: 14px; font-weight: 600; }
+  .f-gain { color: #f9e3a4; }
+  #forge li button { flex: none; width: 104px; height: 50px; padding: 0 1px; font-size: 13.5px; background: #5a1915; border-color: #95291e; box-shadow: inset 0 -4px 0 #2e1a19, inset 0 4px 0 #95291e; }
+  #forge li button small { display: block; margin-top: 2px; font-size: 12.5px; color: #f9e3a4; }
+  #forge li button:disabled { cursor: default; font-size: 12px; letter-spacing: -.02em; color: #a48f8e; background: #15141f; border-color: #2e1a19; box-shadow: none; }
+  #forge li button:disabled small { color: #a48f8e; }
+  #forge li.f-fait button:disabled { font-size: 14px; color: #f9e3a4; }
+  #forge .f-fermer { flex: none; height: 56px; margin: 0 67px 0 3px; font-size: 16px; }
   /* Aide au premier pas : un pouce qui glisse, en bas ; disparaît à la première marche. */
   #pouce { position: absolute; left: 50%; bottom: 70px; width: 84px; height: 84px; margin-left: -42px; box-sizing: border-box; border: 3px solid #d6bba6; border-radius: 50%; opacity: .35; }
   #pouce > i { position: absolute; left: 24px; top: 24px; width: 30px; height: 30px; border-radius: 50%; background: #d6bba6; animation: pouce 2.4s steps(8) infinite; }
@@ -278,9 +319,19 @@
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
 <!-- Tout le programme d'un coup, au lieu d'un aller-retour par étage d'import (liste vérifiée : page.test.js). -->
+<!-- D’abord ce qui sert à demander la tenue enregistrée (premier script, plus bas). -->
+<link rel="modulepreload" href="./chargement.js">
+<link rel="modulepreload" href="./niveau/sauvegarde.js">
+<link rel="modulepreload" href="./combat/styles.js">
+<link rel="modulepreload" href="./niveau/butin.js">
+<link rel="modulepreload" href="./memoire.js">
+<link rel="modulepreload" href="./regles/data.js">
+<link rel="modulepreload" href="./regles/equipement.js">
+<link rel="modulepreload" href="./regles/niveaux.js">
+<link rel="modulepreload" href="./regles/regles.js">
+<link rel="modulepreload" href="./regles/util.js">
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" crossorigin>
 <link rel="modulepreload" href="./main.js">
-<link rel="modulepreload" href="./chargement.js">
 <link rel="modulepreload" href="./combat/arene.js">
 <link rel="modulepreload" href="./combat/camera.js">
 <link rel="modulepreload" href="./combat/descente.js">
@@ -290,29 +341,22 @@
 <link rel="modulepreload" href="./combat/moteur.js">
 <link rel="modulepreload" href="./combat/niveau-ui.js">
 <link rel="modulepreload" href="./combat/scene.js">
-<link rel="modulepreload" href="./combat/styles.js">
 <link rel="modulepreload" href="./combat/transition.js">
 <link rel="modulepreload" href="./hero.js">
 <link rel="modulepreload" href="./icones.js">
 <link rel="modulepreload" href="./iso.js">
-<link rel="modulepreload" href="./memoire.js">
 <link rel="modulepreload" href="./monstre.js">
 <link rel="modulepreload" href="./niveau/aventure.js">
 <link rel="modulepreload" href="./niveau/brouillard.js">
-<link rel="modulepreload" href="./niveau/butin.js">
+<link rel="modulepreload" href="./niveau/camp.js">
 <link rel="modulepreload" href="./niveau/creatures.js">
 <link rel="modulepreload" href="./niveau/etage.js">
+<link rel="modulepreload" href="./niveau/forge.js">
 <link rel="modulepreload" href="./niveau/hud.js">
 <link rel="modulepreload" href="./niveau/partie.js">
 <link rel="modulepreload" href="./niveau/rendu-etage.js">
 <link rel="modulepreload" href="./niveau/sac.js">
-<link rel="modulepreload" href="./niveau/sauvegarde.js">
 <link rel="modulepreload" href="./niveau/tenue.js">
-<link rel="modulepreload" href="./regles/data.js">
-<link rel="modulepreload" href="./regles/equipement.js">
-<link rel="modulepreload" href="./regles/niveaux.js">
-<link rel="modulepreload" href="./regles/regles.js">
-<link rel="modulepreload" href="./regles/util.js">
 <link rel="modulepreload" href="./rendu.js">
 <link rel="modulepreload" href="./sons/audio.js">
 </head>
@@ -323,6 +367,12 @@
     <div id="haut"></div>
     <div id="pouce" aria-hidden="true"><i></i></div>
     <div id="inventaire" role="group" aria-label="Sac" hidden></div>
+    <div id="camp" hidden>
+      <p class="k-cycle"></p>
+      <button type="button" class="k-go"><b></b><small></small></button>
+      <button type="button" class="k-forge"><b>Forge</b></button>
+    </div>
+    <div id="forge" role="group" aria-label="Forge" hidden></div>
     <button id="sac" type="button" aria-label="Sac" aria-controls="inventaire" aria-expanded="false"></button>
     <p id="debug" aria-hidden="true"></p>
   </div>
@@ -398,9 +448,13 @@
   })();
 </script>
 <script type="module">
-  // Le plus gros fichier du lancement part sans attendre le reste du programme.
+  // Le camp part sans attendre le reste du programme : la tenue enregistrée (le plus gros), puis l'image.
   import { prefetch } from './chargement.js';
-  prefetch('hero/corps.png', { once: true });
+  import { load } from './niveau/sauvegarde.js';
+  import { STYLES, styleOf } from './combat/styles.js';
+  const { worn } = load(), folder = STYLES[styleOf(worn)].exploration;
+  const sheets = ['png', 'json'].flatMap(ext => ['corps', ...worn].map(n => `${folder}${n}.${ext}`));
+  for (const file of [...sheets, 'fonds/camp.png', 'fonds/camp.json']) prefetch(file, { once: true });
 </script>
 <script type="module" src="./main.js"></script>
 </body>

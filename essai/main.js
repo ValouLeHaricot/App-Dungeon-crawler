@@ -3,7 +3,8 @@
 // facteur entier (R37 : ≈ 393 × 852 au facteur 3 sur iPhone 15). Sol et objets en case de 160 × 80, murs
 // hauts de 2,2 × le héros (R35) ; un décor qui passe devant un acteur devient translucide. La caméra suit
 // le héros (R28) ; il marche au joystick virtuel, au pouce (R29). Le fil de la partie (monstres, combats,
-// escalier, mort) est dans niveau/aventure.js.
+// escalier, mort) est dans niveau/aventure.js. Avant et après chaque partie : le camp (niveau/camp.js), premier écran
+// montré ; l'étage se charge derrière lui.
 import * as THREE from 'three';
 import {
   TILE, GAME, gridToScreen, gameViewport, topLeftFor, flameOverride,
@@ -20,9 +21,11 @@ import { loadCreatureSheets } from './niveau/creatures.js';
 import { NAMES, PIECES, lootName, rarityColor, dress } from './niveau/butin.js';
 import { icon } from './icones.js';
 import { Bag } from './niveau/sac.js';
+import { Camp, Forge, campView, campViewport, BUTTONS } from './niveau/camp.js';
+import { openSlot } from './niveau/sauvegarde.js';
 import { makeDresser, prefetchCombat } from './niveau/tenue.js';
 import { Hud } from './niveau/hud.js';
-import { newGame, enterFloor, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
+import { newGame, openGame, beginRun, enterFloor, snapshot, grant, restHero, living, LAST_FLOOR } from './niveau/partie.js';
 import { STYLES, styleOf } from './combat/styles.js';
 import { makeBattleScreen, prefetchBackdrop } from './combat/scene.js';
 import { combatViewport } from './combat/camera.js';
@@ -52,6 +55,8 @@ const ACTOR_BOX = { half: 26, h: 112 };
 const SEEN_MARGIN = 12;           // px : un monstre n'engage que s'il est à l'écran, avec cette marge
 const HINT_MS = 2400;             // indice affiché (« Le gardien tient encore l'escalier »)
 const FOUND_MS = 1500;            // « Trouvé : … »
+const NO_SAVE_MS = 4000;          // « Sauvegarde impossible sur ce téléphone »…
+const NO_SAVE_WAIT = 4000;        // … après ce que l'écran avait à dire (« Trouvé : … », « Étage 1 »)
 const WAIT_MS = 1000;             // écran noir depuis plus longtemps : « Chargement… »
 const MAX_FAULTS = 10;            // images de suite en erreur : le jeu ne reprendra pas
 const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus d'aide au premier pas
@@ -61,24 +66,29 @@ const THUMB_KEY = 'donjon.pouce'; // le joueur a déjà marché une fois : plus 
 const DECOR_NAMES = FLOOR_DECOR_NAMES;
 
 // --- chargement ------------------------------------------------------------------------------
-/**
- * Ce qu'il faut pour la première image. Tout est demandé d'un coup, le corps du héros (le plus gros) d'abord, chaque
- * fichier retenté s'il échoue ; l'arme portée au départ (`worn`) suit d'avance. Les planches de monstres viennent
- * après : sans la sienne, un monstre dort.
- */
-async function loadAssets(worn) {
-  const decor = {}, folder = STYLES[styleOf(worn)].exploration;
+/** Le chevalier : corps (le plus gros) et jeu de planches ; les pièces portées (`worn`) suivent d'avance. Chaque fichier est retenté. */
+async function loadHero(worn) {
+  const style = styleOf(worn), folder = STYLES[style].exploration;
   for (const piece of worn) for (const ext of ['json', 'png']) void prefetch(`${folder}${piece}.${ext}`, { once: true });
-  const [corps, decorIndex, set, sheets] = await Promise.all([
+  const [corps, set] = await Promise.all([
     loadHeroLayer(folder, 'corps', again),        // seul le corps : les pièces, quand elles sont portées (R32)
-    again(() => loadJSON(`${CONF.decor}index.json`)), again(() => heroSet(styleOf(worn))), loadCreatureSheets(),
+    again(() => heroSet(style)),
+  ]);
+  return { corps, set };
+}
+
+/** Ce qu'il faut à un étage. Les planches de monstres viennent après : sans la sienne, un monstre dort. */
+async function loadFloorAssets() {
+  const decor = {};
+  const [decorIndex, sheets] = await Promise.all([
+    again(() => loadJSON(`${CONF.decor}index.json`)), loadCreatureSheets(),
     ...DECOR_NAMES.map(async name => { decor[name] = { texture: await again(() => loadTexture(`${CONF.decor}${name}.png`)) }; }),
   ]);
   for (const name of DECOR_NAMES) {
     if (!decorIndex[name]) throw new Error(`pièce de décor « ${name} » absente de ${CONF.decor}index.json`);
     decor[name].meta = decorIndex[name];
   }
-  return { decor, corps, set, sheets };
+  return { decor, sheets };
 }
 
 /** Jeu de planches d'exploration du style (HeroLayers) : sa liste de calques est lue une fois. */
@@ -175,11 +185,11 @@ async function main() {
   // Contexte WebGL perdu (iPhone : mémoire reprise par le système, appli longtemps en arrière-plan) : les
   // planches ont quitté le GPU, on ne les renvoie pas une à une ; un toucher recharge la page.
   let battle, halted = false;     // halted : jeu arrêté pour de bon : il ne reste qu'à recharger
-  function halt(text) {
+  function halt(text, detail) {
     halted = true;
     battle?.halt();
     sfx.halt();
-    page.reload(text);
+    page.reload(text, detail);
   }
   canvas.addEventListener('webglcontextlost', () => halt('Affichage perdu — Toucher pour recharger'));
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // couleurs de la palette telles quelles
@@ -195,25 +205,38 @@ async function main() {
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: false,
   });
   // Test : `#graine=N` fixe la partie (étages et tirages des combats), `#etage=N` (0, 1 ou 2) son premier
-  // étage, `#tenue=casque_1,plastron_1…` donne ces pièces et les porte, `#pv=N` : N PV au départ.
+  // étage, `#tenue=casque_1,plastron_1…` donne ces pièces et les porte, `#pv=N` : N PV au départ. Avec l'une de ces
+  // options, une partie neuve commence droit sur l'étage, sans lire ni écrire la sauvegarde ; avec `#camp` en plus, au camp.
   const hashNumber = name => { const m = new RegExp(`(?:^#|&)${name}=(\\d+)`).exec(location.hash); return m ? +m[1] : null; };
   const seed = (hashNumber('graine') ?? Math.random() * 2 ** 32) >>> 0;
-  const game = newGame(seed);
-  const given = (/(?:^#|&)tenue=([^&]*)/.exec(location.hash)?.[1] ?? '').split(',').filter(n => PIECES.includes(n));
-  if (given.length) {
-    grant(game, given);
-    dress(game, given.filter((n, i) => given.findIndex(m => slotOf(m) === slotOf(n)) === i));
+  const skipCamp = /(?:^#|&)(?:graine|etage|tenue|pv|combat|flammes)=/.test(location.hash) && !/(?:^#|&)camp(?:&|$)/.test(location.hash);
+  const slot = openSlot();
+  const game = skipCamp ? newGame(seed) : openGame(slot.load(), seed);
+  const save = (state = snapshot(game)) => {
+    if (skipCamp || halted) return;
+    const result = slot.store(state);
+    if (result === 'stale') changedElsewhere();
+    else if (result === 'failed') tellNoSave();
+  };
+  if (skipCamp) {
+    const given = (/(?:^#|&)tenue=([^&]*)/.exec(location.hash)?.[1] ?? '').split(',').filter(n => PIECES.includes(n));
+    if (given.length) {
+      grant(game, given);
+      dress(game, given.filter((n, i) => given.findIndex(m => slotOf(m) === slotOf(n)) === i));
+    }
+    restHero(game);
+    const hp = hashNumber('pv'), stage = hashNumber('etage');
+    if (hp) game.run.hp = Math.min(game.run.hp, hp);
+    game.entry = { ...game.run };     // la vie vient de changer : c'est elle que garde la sauvegarde
+    if (stage && stage <= LAST_FLOOR) enterFloor(game, stage);
   }
-  const { decor, corps, set, sheets } = await loadAssets(game.worn);
+  let atCamp = !skipCamp;               // le camp est à l'écran (ou va l'être) à la place de l'étage
+  let decor = {}, adventure = null;   // l'étage : null tant que ses fichiers ne sont pas là (loadFloor)
 
+  const { corps, set } = await loadHero(game.worn);
   const hero = new HeroLayers(renderer, corps, set);
   const heroSprite = new Sprite(hero.texture, hero.cell.w, hero.cell.h, lightUniforms);
   scene.add(heroSprite.mesh);
-  restHero(game);
-  const hp = hashNumber('pv'), stage = hashNumber('etage');
-  if (hp) game.run.hp = Math.min(game.run.hp, hp);
-  game.entry = { ...game.run };     // la vie vient de changer : c'est elle que garde la sauvegarde
-  if (stage && stage <= LAST_FLOOR) enterFloor(game, stage);
 
   const player = { ...game.floor.start, dir: 0, action: 'idle' };
   const heroScreen = () => gridToScreen(player.gx, player.gy);
@@ -234,32 +257,48 @@ async function main() {
   // Tenue `game.worn` sur le chevalier (niveau/tenue.js).
   let fight = null;               // combat ouvert : la tenue de la partie n'y change pas
   const applyWorn = makeDresser({
-    game, hero, setOf: heroSet, fight: () => fight, ready: () => launchScreen.hidden, done: () => showDebug(),
-    hint: showHint, mark: () => bag.mark(),
+    game, hero, setOf: heroSet, fight: () => fight, ready: () => launchScreen.hidden, hint: showHint, mark: () => bag.mark(),
+    done() {
+      showDebug();
+      if (atCamp) camp.render();
+    },
   });
   const bag = new Bag({
     button: document.getElementById('sac'), panel: document.getElementById('inventaire'), game,
     setOpen(open) {
+      if (atCamp) {
+        forge.toggle(false);
+        return open && !leaving;
+      }
       const on = adventure.setBag(open);
       if (on) release({ pointerId: stick.id });
       return on;
     },
     wear(worn, piece) {
       dress(game, worn);
+      save();
       sfx.ui();
       void applyWorn(piece);
     },
   });
   const hud = new Hud(document.getElementById('haut'));
+  const forge = new Forge({
+    panel: document.getElementById('forge'), game,
+    changed() {
+      save();
+      camp.render();
+      sfx.clang();
+    },
+  });
   thumb.start(document.getElementById('pouce'));
 
   // Ligne de débogage (`#debug`) : échelle, et mémoire GPU des textures (décor, calques du héros chargés, cibles
   // de rendu ; RGBA 8 bits, budget R32).
   const debug = document.getElementById('debug');
   debug.hidden = !/(?:^#|&)debug(?:&|$)/.test(location.hash);
-  const decorSizes = Object.values(decor).map(d => ({ w: d.texture.image.width, h: d.texture.image.height }));
+  const decorSizes = () => Object.values(decor).map(d => ({ w: d.texture.image.width, h: d.texture.image.height }));
   const bytesOf = sizes => sizes.reduce((s, t) => s + textureBytes(t.w, t.h), 0);
-  const ownSizes = () => [...decorSizes, ...hero.textureSizes, { w: GAME.w, h: GAME.h }];   // tout sauf les monstres
+  const ownSizes = () => [...decorSizes(), ...hero.textureSizes, ...(atCamp ? camp.textureSizes : []), { w: GAME.w, h: GAME.h }];   // tout sauf les monstres
   const gpu = () => {
     const sizes = [...ownSizes(), ...(adventure?.creatures.textureSizes ?? [])];
     return {
@@ -268,7 +307,7 @@ async function main() {
       layers: Object.keys(hero.layers),
     };
   };
-  let view, adventure;
+  let view;
   // De la mise en place d'un combat à sa fermeture, la salle n'est pas dessinée (elle renverrait au GPU les planches
   // qui viennent d'en sortir), et la fenêtre de jeu est celle du combat.
   let inBattle = false;
@@ -277,16 +316,54 @@ async function main() {
   };
   const transition = new Transition(document.getElementById('transition'), { speed: 1 / (+(/(?:^#|&)lent=(\d+)/.exec(location.hash)?.[1] ?? 1) || 1) });
   const relayout = () => {
-    view = layout(canvas, renderer, inBattle ? combatViewport : gameViewport);
+    view = layout(canvas, renderer, inBattle ? combatViewport : atCamp ? campViewport : gameViewport);
     transition.layout(GAME.w, GAME.h, { x: view.ox / view.dpr, y: view.oy / view.dpr, w: view.pw / view.dpr, h: view.ph / view.dpr });
     // La fenêtre de jeu suit l'écran : image de jeu, caméra et post-traitement à la nouvelle taille.
     gameTarget.setSize(GAME.w, GAME.h);
     camera.right = GAME.w; camera.bottom = -GAME.h;
     camera.updateProjectionMatrix();
     post.material.uniforms.size.value.set(GAME.w, GAME.h);
+    camp.stage = ((ui.parentElement.getBoundingClientRect().bottom - BUTTONS) * view.dpr - view.oy) / view.scale;
     showDebug();
     return view;
   };
+  // Enregistrer ne marche pas (navigation privée, stockage plein) : dit une fois, au calme, sans gêner le jeu.
+  let noSaveSaid = false;
+  function tellNoSave(delay = NO_SAVE_WAIT) {
+    if (noSaveSaid) return;
+    noSaveSaid = true;
+    setTimeout(() => showHint('Sauvegarde impossible sur ce téléphone', { ms: NO_SAVE_MS }), delay);
+  }
+  // Un autre onglet a écrit une sauvegarde plus récente. Au camp, elle prend la place de celle d'ici ; pendant une partie,
+  // cet onglet s'arrête, n'écrit plus rien, et propose de reprendre ici (la page se recharge avec elle).
+  function changedElsewhere() {
+    if (halted) return;
+    if (!atCamp) {
+      halt('Reprendre ici', 'Une partie plus récente est ouverte dans un autre onglet.');
+      return;
+    }
+    const next = game.waiting ? game.seed : Math.random() * 2 ** 32;
+    Object.assign(game, { waiting: false }, openGame(slot.load(), next));
+    if (adventure) {
+      adventure.build();
+      void adventure.approach();
+    }
+    camp.render();
+    forge.render();
+    bag.render();
+    void applyWorn();
+  }
+  // Un onglet gelé ne reçoit pas l'évènement : il regarde à son retour.
+  const lookElsewhere = () => { if (!skipCamp && slot.stale()) changedElsewhere(); };
+  addEventListener('storage', lookElsewhere);
+  addEventListener('pageshow', lookElsewhere);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) lookElsewhere(); });
+
+  const camp = new Camp({
+    renderer, gameTarget, camera, view: GAME, present, hero, game, root: document.getElementById('camp'),
+    leave: () => { void leaveCamp(); },
+    openForge(at) { if (!leaving && forge.press(true, at)) sfx.ui(); },
+  });
   relayout();
   addEventListener('resize', relayout);
 
@@ -301,8 +378,12 @@ async function main() {
   };
   const safe = ui.parentElement;
   safe.addEventListener('pointerdown', e => {
-    void adventure.retrySheets();
+    void adventure?.retrySheets();
     if (bag.takes(e.target)) return;
+    if (atCamp) {
+      if (!e.target.closest('#forge')) forge.toggle(false);
+      return;
+    }
     if (stick.id !== null || e.target.closest('button') || battle.active) return;
     const r = safe.getBoundingClientRect();
     if (e.clientY - r.top < r.height * (1 - STICK.zone)) return;
@@ -318,7 +399,7 @@ async function main() {
     stick.dx = e.clientX - r.left - stick.x0; stick.dy = e.clientY - r.top - stick.y0;
     showStick();
   });
-  canvas.addEventListener('pointerdown', () => bag.toggle(false));   // hors de la zone sûre (encoche, barre d'accueil)
+  canvas.addEventListener('pointerdown', () => { bag.toggle(false); forge.toggle(false); });   // hors de la zone sûre (encoche, barre d'accueil)
   const release = e => {
     if (e.pointerId !== stick.id) return;
     stick.id = null; stick.dx = stick.dy = 0;
@@ -442,7 +523,7 @@ async function main() {
   // `#auto` : gestes parfaits ; `#auto=mal` : gestes toujours faux (défaite) ; `#sans-monstre` : étages vides.
   const autoHash = /(?:^#|&)auto(=mal)?(?:&|$)/.exec(location.hash);
   const screens = new LevelScreens(document.getElementById('niveau'));
-  adventure = new Adventure({
+  const makeFloor = sheets => new Adventure({
     game, renderer, scene, lightUniforms, decor, sheets, player, radius: HERO_RADIUS, rng: makeRng(seed),
     auto: autoHash ? (autoHash[1] ? { wrong: true } : {}) : null,
     noMonsters: /(?:^#|&)sans-monstre(?:&|$)/.test(location.hash),
@@ -456,6 +537,8 @@ async function main() {
       },
       // Matériaux prêts avant la première image de l'étage (pas d'à-coup en entrant dans une salle).
       floorBuilt() { renderer.compile(scene, camera); },
+      save,
+      camp: showCamp,
       wornChanged: () => applyWorn(),
       gained({ piece, worn }) {
         if (piece && !worn) bag.mark();
@@ -474,36 +557,103 @@ async function main() {
       notice: showNotice, hideNotice, hint: showHint,
     },
   });
-  // `#flammes=N` (test) : N torches dans la salle de départ au lieu de celles de l'étage.
-  const forced = flameOverride(location.hash);
-  if (forced !== null) {
-    const r = game.floor.rooms.find(o => o.kind === 'start');
-    adventure.level.torches.flames = Array.from({ length: forced }, (_, i) => {
-      const gx = r.x + i % r.w, gy = r.y + Math.floor(i / r.w) % r.h, c = gridToScreen(gx, gy);
-      return { x: c.x, y: c.y - 20 * DK, gx, gy };
-    });
+  // L'étage de `game`, une fois ses fichiers là ; un échec (réseau) est oublié : la demande suivante recommence.
+  let floorJob = null;
+  const loadFloor = () => (floorJob ??= (async () => {
+    const assets = await loadFloorAssets();
+    decor = assets.decor;
+    adventure = makeFloor(assets.sheets);
+    // `#flammes=N` (test) : N torches dans la salle de départ au lieu de celles de l'étage.
+    const forced = flameOverride(location.hash);
+    if (forced !== null) {
+      const r = game.floor.rooms.find(o => o.kind === 'start');
+      adventure.level.torches.flames = Array.from({ length: forced }, (_, i) => {
+        const gx = r.x + i % r.w, gy = r.y + Math.floor(i / r.w) % r.h, c = gridToScreen(gx, gy);
+        return { x: c.x, y: c.y - 20 * DK, gx, gy };
+      });
+    }
+    for (const d of Object.values(decor)) renderer.initTexture(d.texture);
+    showDebug();
+  })().catch(err => { floorJob = null; throw err; }));
+
+  // --- le camp -------------------------------------------------------------------------------------
+  let leaving = false, floorNotice = null;
+  const setCamp = on => {
+    atCamp = on;
+    ui.classList.toggle('au-camp', on);
+    camp.root.hidden = !on;
+    if (on) camp.render();
+    else camp.hide();
+    relayout();
+  };
+  /** Le camp prend la place de l'étage (écran couvert). Résout une fois son image là, ou perdue. */
+  async function showCamp() {
+    setCamp(true);
+    await camp.load();
+    showDebug();
   }
-  for (const d of Object.values(decor)) renderer.initTexture(d.texture);
-  await applyWorn();
+  /** « Descendre » ou « Reprendre » : l'étage prend la place du camp dès qu'il est chargé ; sinon le camp revient, et le dit. */
+  async function leaveCamp() {
+    if (leaving || !atCamp) return;
+    leaving = true;
+    bag.toggle(false);
+    forge.toggle(false);
+    ui.hidden = true;
+    if (floorNotice) hideNotice(floorNotice);
+    sfx.step();
+    await transition.play('cover');
+    try {
+      await loadFloor();
+    } catch (err) {
+      console.error(err);
+      floorNotice = `L’étage n’a pas pu être chargé (${err.message}). Touchez « ${campView(game).go} » pour réessayer.`;
+      showNotice(floorNotice);
+      await transition.play('uncover');
+      ui.hidden = false;
+      leaving = false;
+      return;
+    }
+    lookElsewhere();              // un autre onglet a pu jouer pendant ce temps
+    beginRun(game);
+    setCamp(false);
+    await adventure.enter();
+    leaving = false;
+  }
+
+  if (atCamp) await Promise.all([showCamp(), applyWorn()]);
+  else {
+    await loadFloor();
+    await applyWorn();
+  }
   clock = performance.now();
 
-  // Première image dessinée : l'écran de lancement s'en va, les commandes arrivent, et la tenue de combat part d'avance
-  // (compressée : rien sur le GPU), après les planches des monstres proches : sans elles, pas de combat.
+  // Première image dessinée : l'écran de lancement s'en va, les commandes arrivent. Le reste part d'avance, dans l'ordre
+  // où il servira : l'étage (au camp, il se charge derrière), les planches des monstres proches (sans elles, pas de
+  // combat), puis la tenue de combat (compressée : rien sur le GPU).
   function firstImage() {
     launched();
     page.launched();
     ui.hidden = inBattle;
-    void adventure.creatures.pool.settled().then(() => {
+    if (!skipCamp && !slot.works()) tellNoSave(0);
+    void (async () => {
+      try {
+        await loadFloor();
+      } catch (err) {
+        console.warn(`étage : ${err.message}`);      // redemandé au départ du camp
+        return;
+      }
+      await (atCamp ? adventure.approach() : adventure.creatures.pool.settled());
       prefetchCombat(game.worn);
-    });
+      if (!atCamp) void camp.load();                 // `#graine` et autres tests : il servira à la fin de la partie
+    })();
   }
 
-  // Décor de combat de l'étage, demandé une fois l'étage affiché.
+  // Décor de combat de l'étage, demandé une fois l'étage affiché, ou chargé derrière le camp.
   let backdropAsked = null;
   function askBackdrop() {
-    if (backdropAsked === game.floorIndex) return;
+    if (!adventure || backdropAsked === game.floorIndex) return;
     backdropAsked = game.floorIndex;
-    void adventure.creatures.pool.settled().then(() => prefetchBackdrop(backdropAsked));
+    void (atCamp ? adventure.approach() : adventure.creatures.pool.settled()).then(() => prefetchBackdrop(backdropAsked));
   }
 
   const cost = { frames: 0, total: 0, max: 0, draws: 0 };   // temps CPU des images de l'étage (ms), appels de dessin
@@ -531,11 +681,14 @@ async function main() {
     if (battle.active) {
       battle.frame(dt);
       // Volet fermé pendant la mise en place : le combat apparaît dès qu'il est ouvert.
-      if (adventure.reveal && !transition.debug.running) { transition.clear(); adventure.reveal = false; }
+      if (adventure?.reveal && !transition.debug.running) { transition.clear(); adventure.reveal = false; }
     } else if (!inBattle) {
       const t = performance.now();
-      step(dt);
-      render(dt);
+      if (atCamp) camp.frame(dt);
+      else {
+        step(dt);
+        render(dt);
+      }
       hud.update(game);
       const ms = performance.now() - t;
       cost.frames++; cost.total += ms; cost.max = Math.max(cost.max, ms);
@@ -547,7 +700,8 @@ async function main() {
     dark = transition.closed ? dark || now : 0;
     waiting.hidden = !dark || now - dark < WAIT_MS;
     frames++;
-    if (adventure.creatures.pool.loaded.length !== sheetCount) { sheetCount = adventure.creatures.pool.loaded.length; showDebug(); }
+    const count = adventure?.creatures.pool.loaded.length ?? 0;
+    if (count !== sheetCount) { sheetCount = count; showDebug(); }
   }
   requestAnimationFrame(frame);
 
@@ -647,7 +801,11 @@ async function main() {
     /** Met `piece` au sac, comme un butin. */
     gain(piece) { grant(game, [piece]); bag.mark(); },
     get run() { return game.run; },
-    get paused() { return adventure.paused; },
+    get paused() { return !!adventure?.paused; },
+    /** Le camp : à l'écran ou non, étage chargé derrière. */
+    get atCamp() { return atCamp; },
+    get floorLoaded() { return !!adventure; },
+    get forgeOpen() { return forge.open; },
     get monsters() {
       return living(game).map(({ index, id, ai, encounter }) => {
         const c = gridToScreen(ai.gx, ai.gy), view = adventure.creatures.pool.get(id)?.views.get(index);

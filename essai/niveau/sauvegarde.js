@@ -1,5 +1,5 @@
 // Sauvegarde : or, pièces, niveaux, tenue et cycle survivent à la mort et à la fermeture de la page ; la partie en
-// cours reprend au début de son étage. Fonctions pures, sauf `load` et `store`, qui se passent de stockage.
+// cours reprend au début de son étage. Fonctions pures, sauf `load`, `store` et `openSlot`, qui se passent de stockage.
 //
 //   save { v, gold, owned: [pièce], levels: { pièce: 1 à 5 }, worn: [pièce], oneHanded, cycle, run | null }
 //        `oneHanded` : dernière arme à une main portée, celle que le bouclier fait reprendre.
@@ -13,6 +13,7 @@ import { PIECES } from './butin.js';
 
 const KEY = 'donjon.sauvegarde';
 const VERSION = 1;
+const TRIAL = 'donjon.essai', TRIAL_SIZE = 2000;       // plus long qu'une sauvegarde
 const STARTING_PIECE = 'epee_1';
 const MAX = { gold: 999999, hp: 999 };      // au-delà : valeur abîmée, ramenée là
 export const MAX_CYCLE = 99;                // au-delà, comme pour le niveau : valeur abîmée, ramenée au départ (jouable)
@@ -61,20 +62,64 @@ function repairRun(run) {
 }
 
 // `localStorage` se lit dans le `try` : cookies bloqués, le lire lève déjà une erreur.
-export function load(storage) {
+function read(storage) {
   try {
-    return repair(JSON.parse((storage ?? globalThis.localStorage).getItem(KEY)));
+    return (storage ?? globalThis.localStorage).getItem(KEY);
+  } catch {
+    return null;
+  }
+}
+
+function write(key, text, storage) {
+  try {
+    (storage ?? globalThis.localStorage).setItem(key, text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parse(text) {
+  try {
+    return repair(JSON.parse(text));
   } catch {
     return newSave();
   }
 }
 
+export const load = storage => parse(read(storage));
+
 /** Écrit `save` ; faux si le stockage est absent, interdit ou plein : le jeu continue sans. */
-export function store(save, storage) {
-  try {
-    (storage ?? globalThis.localStorage).setItem(KEY, JSON.stringify(save));
-    return true;
-  } catch {
-    return false;
-  }
+export const store = (save, storage) => write(KEY, JSON.stringify(save), storage);
+
+/**
+ * La sauvegarde vue d'un onglet, quand un autre peut l'avoir changée depuis : `load()` la lit ; `store(save)` ne l'écrit
+ * que si personne d'autre ne l'a fait depuis la dernière lecture ou écriture d'ici → 'ok', 'stale' (à relire d'abord) ou
+ * 'failed' ; `stale()` : elle a changé ailleurs. `works()` : le stockage accepte d'écrire.
+ */
+export function openSlot(storage) {
+  let seen = null;                          // son texte, tel que cet onglet l'a lu ou écrit
+  const stale = () => {
+    const text = read(storage);
+    return text !== null && text !== seen;       // effacée : la plus récente est ici
+  };
+  return {
+    stale,
+    load() {
+      seen = read(storage);
+      return parse(seen);
+    },
+    store(save) {
+      if (stale()) return 'stale';
+      const text = JSON.stringify(save);
+      if (!write(KEY, text, storage)) return 'failed';
+      seen = text;
+      return 'ok';
+    },
+    works() {
+      if (!write(TRIAL, '0'.repeat(TRIAL_SIZE), storage)) return false;
+      try { (storage ?? globalThis.localStorage).removeItem(TRIAL); } catch { /* il restera là */ }
+      return true;
+    },
+  };
 }

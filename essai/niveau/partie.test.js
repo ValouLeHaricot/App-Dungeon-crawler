@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  newGame, startRun, nextRun, snapshot, statsOf, enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, maxHpOf, grant, restHero,
+  newGame, openGame, beginRun, toCamp, startRun, nextRun, snapshot, statsOf, enterFloor, onVictory, onDefeat, onKingFallen, stairsOpen, isOver, living, foeAt, settle, maxHpOf, grant, restHero,
   nearbyTypes, opponentsOf, AtlasBudget, GUARD, SPAWN_CALM, LAST_FLOOR,
 } from './partie.js';
 import { generateFloor, isBlocked } from './etage.js';
@@ -267,4 +267,37 @@ test('espèces à préparer pour un combat : toutes celles des rencontres menée
   assert.deepEqual(opponentsOf(g, 'ghoul'), ['ghoul', 'skeleton']);
   assert.deepEqual(opponentsOf(g, 'jailer'), ['jailer']);
   assert.deepEqual(opponentsOf(g, 'king'), []);
+});
+
+// --- au camp ------------------------------------------------------------------------------------------
+
+test('au lancement sans partie : la première attend au camp, hors de la sauvegarde ; elle commence vie pleine de la tenue du moment', () => {
+  const g = openGame({ ...newSave(), gold: 9, owned: ['epee_1', 'plastron_2'] }, 4);
+  assert.deepEqual([g.waiting, g.seed, g.floorIndex, snapshot(g).run, snapshot(g).gold], [true, 4, 0, null, 9]);
+  g.worn = ['epee_1', 'plastron_2'];                       // habillé au camp
+  beginRun(g);
+  assert.deepEqual([g.waiting, g.run.hp, snapshot(g).run], [false, 120, { seed: 4, floorIndex: 0, hp: 120, level: 1, xp: 0, skills: {}, taken: [] }]);
+  assert.deepEqual(g.floor, generateFloor(4, 0));
+});
+
+test('au lancement avec une partie en cours : elle reprend telle quelle, sans soin', () => {
+  const g = newGame(8);
+  Object.assign(g.run, { hp: 31, level: 3 });
+  enterFloor(g, 1);
+  const save = snapshot(g), back = openGame(save, 99);
+  assert.ok(!back.waiting);
+  assert.deepEqual([back.seed, back.floorIndex, snapshot(back)], [8, 1, save]);
+  beginRun(back);
+  assert.deepEqual(snapshot(back), save);
+});
+
+test('retour au camp après la mort : partie suivante prête, rien dans la sauvegarde avant de redescendre', () => {
+  const g = newGame(5);
+  g.gold = 40;
+  const save = onDefeat(g);
+  toCamp(g);
+  assert.deepEqual([g.waiting, g.floorIndex, g.ended, snapshot(g)], [true, 0, false, save]);
+  beginRun(g);
+  assert.equal(snapshot(g).run.seed, g.seed);
+  assert.notEqual(g.seed, 5);
 });

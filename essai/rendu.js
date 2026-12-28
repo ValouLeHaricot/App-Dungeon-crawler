@@ -237,6 +237,20 @@ export function placeDecor(piece, name, center, lightUniforms, flip = false) {
   return { sprite, flames };
 }
 
+/** Ombre de contact : ellipse au sol en pixels (demi-axes `rx`, `ry`), plus dense au milieu. */
+export function shadowTexture(rx, ry) {
+  const px = new Uint8Array(4 * 2 * rx * 2 * ry);
+  for (let y = 0; y < 2 * ry; y++) {
+    for (let x = 0; x < 2 * rx; x++) {
+      const d = Math.hypot((x + 0.5 - rx) / rx, (y + 0.5 - ry) / ry);
+      px.set([3, 3, 11, d > 1 ? 0 : d > 0.72 ? 77 : 140], 4 * (y * 2 * rx + x));
+    }
+  }
+  const t = new THREE.DataTexture(px, 2 * rx, 2 * ry);
+  t.needsUpdate = true;
+  return t;
+}
+
 export function makeLightUniforms() {
   return {
     ambient: { value: AMBIENT },
