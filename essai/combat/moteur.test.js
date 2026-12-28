@@ -439,6 +439,7 @@ test('chevalier tué : le monstre finit son coup avant de reculer', () => {
   for (let i = 0; i < 30; i++) m.step();
   const after = () => calls.slice(dead()).filter(c => c[1] === 0 && (c[0] === 'play' || c[0] === 'moveTo'));
   assert.deepEqual(after(), [], 'une demi-seconde après, il est encore dans son coup');
-  for (let i = 0; i < 30; i++) m.step();
+  until(m, () => after().length === 2 || m.ended());
   assert.deepEqual(after().map(c => c[0]), ['play', 'moveTo']);
+  assert.equal(m.ended(), null, 'il recule avant la fin du combat');
 });
