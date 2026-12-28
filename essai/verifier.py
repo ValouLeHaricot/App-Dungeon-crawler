@@ -680,7 +680,8 @@ def interface_top(page) -> float:
 def check_backdrop(page, game: np.ndarray, label: str, failures: list, name: str = "crypte") -> None:
     """Le décor peint de l'étage est à l'écran tel quel (ni éclairé, ni assombri) jusqu'aux bords : l'image de jeu
     au-dessus de l'interface, comparée pixel à pixel au fichier. Les personnages, leurs ombres et le halo des torches le
-    recouvrent en partie : ils ne comptent pas (leur boîte, élargie de ce qu'ils bougent entre-temps)."""
+    recouvrent en partie : les personnages ne comptent pas (leur boîte, élargie de ce qu'ils bougent entre-temps), ni,
+    au bord, le halo d'une torche qui s'y trouve."""
     b, view = page.evaluate(BATTLE), page.evaluate("window.__essai.view")
     entry = json.loads((ROOT / "assets/fonds/index.json").read_text())[name]
     with Image.open(ROOT / "assets/fonds" / entry["file"]) as im:
@@ -703,6 +704,8 @@ def check_backdrop(page, game: np.ndarray, label: str, failures: list, name: str
         bare[max(0, int(y0) - 10 - js[0]):int(y1) + 10 - js[0], max(0, int(x0) - 12 - is_[0]):int(x1) + 12 - is_[0]] = False
     ring = np.zeros_like(same)
     ring[:, :6] = ring[:, -6:] = ring[0] = True
+    for t in entry["torches"]:                     # ce que le halo éclaircit (mesuré : 26 px au plus)
+        ring &= np.hypot(x[None, :] + 0.5 - t["x"], (y[:, None] + 0.5 - t["y"]) * 1.25) > 27
     seen_part, edges = same[bare].mean(), same[ring & bare].mean()
     check(bare.mean() >= 0.3 and seen_part >= 0.8 and edges >= 0.97, f"{label} : décor peint à l'écran, pixel pour pixel, jusqu'aux bords "
           f"({seen_part:.0%} du décor à découvert, {bare.mean():.0%} de la vue ; {edges:.1%} des bords)", failures)
