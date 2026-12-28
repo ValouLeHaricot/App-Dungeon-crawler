@@ -2543,6 +2543,8 @@ def check_camp_tabs(pw, base: str, args, failures: list) -> None:
         tap_el(b, touch_b, "[data-forge=epee_1]")
         b.wait_for_timeout(300)
         bought = saved(b)
+        tap_el(b, touch_b, "[data-fermer]")
+        b.wait_for_timeout(200)
         a.bring_to_front()
         a.wait_for_timeout(300)
         if not frozen:
